@@ -75,6 +75,11 @@ fn cli_tests_report_named_files_and_directory_entries_separately() {
     let test = pages.join("page.test.loom");
     fs::write(&test, r#"test "page" { expect(true) }"#).unwrap();
     let physical = test.canonicalize().unwrap();
+    let physical = if cfg!(windows) {
+        std::path::PathBuf::from(physical.to_str().unwrap().strip_prefix(r"\\?\").unwrap())
+    } else {
+        physical
+    };
     let named = if cfg!(target_os = "macos") {
         let path = dir
             .canonicalize()
@@ -1338,6 +1343,46 @@ test "fractional delay" {
         summary.contains("beyond the limit: mock delivery limit exceeded"),
         "{summary}"
     );
+}
+
+#[test]
+fn a_local_inside_a_throttle_does_not_replace_a_later_local() {
+    let dir = support::Folder::new();
+    let page = dir.join("save.loom");
+    fs::write(
+        &page,
+        r#"state saved = 0
+state shown = ""
+on save(id) {
+    throttle("save", 1) {
+        let copy = id * 10
+        saved = copy
+    }
+    let label = "Item \(id)"
+    shown = label
+}
+on handle(id) {
+    let timer = throttle("save", 1) {
+        let copy = id * 10
+        saved = copy
+    }
+    let label = "Item \(id)"
+    shown = timer == nil ? "nil" : label
+}
+Text(shown)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        page.with_extension("test.loom"),
+        r#"test "discarded" { handle("save", args: [3]) expect(saved == 30) expect(shown == "Item 3") }
+test "kept" { handle("handle", args: [4]) expect(saved == 40) expect(shown == "Item 4") }
+test "throttled" { handle("save", args: [3]) handle("save", args: [5]) expect(saved == 30) expect(shown == "Item 5") }
+"#,
+    )
+    .unwrap();
+    let report = runner::run(&page, &Environment::default(), None, None).unwrap();
+    assert_eq!(report.summary(), "3 passed, 0 failed");
 }
 
 #[test]
@@ -3279,6 +3324,8 @@ fn desktop_recipes_run_through_the_headless_commands() {
         let base = std::slice::from_ref(&screen);
         let fonts = Fonts::Fixed;
         assert!(!drive::tree(base, fonts).unwrap().is_empty());
+        let texts = drive::query(&[screen.clone(), "kind=text".into()], fonts).unwrap();
+        assert!(json::parse(&texts).unwrap().integer("count") > Some(0), "{name}");
         let validation = json::parse(&drive::validate(base, fonts).unwrap()).unwrap();
         for issue in validation.as_list().unwrap() {
             assert!(matches!(issue.string("theme"), Some("light" | "dark")));
@@ -3688,5 +3735,59 @@ fn developer_run_applies_the_host_profile_and_trust() {
         run.extend(["--journal", dir.join("badge.json").to_str().unwrap()].map(str::to_owned));
         let result = runner::run::command(&run, runner::Fonts::Fixed);
         assert_eq!(result.is_ok(), allowed, "{name}: {result:?}");
+    }
+}
+
+#[test]
+fn a_test_file_names_its_screen_and_filters_its_tests() {
+    let dir = support::Folder::new();
+    let file = dir.join("chat.test.loom");
+    fs::write(dir.join("chat.loom"), r#"Text(env.rtl ? "right" : "left").id("a")"#).unwrap();
+    fs::write(dir.join("chat.mock.json"), r#"{"direction":"rtl"}"#).unwrap();
+    fs::write(&file, "").unwrap();
+    let run = |filter| runner::run(&file, &Environment::default(), filter, None);
+    let empty = run(None).unwrap().summary();
+    assert!(empty.starts_with("0 passed, 1 failed") && empty.ends_with("expected at least one test"), "{empty}");
+    fs::write(
+        &file,
+        "test \"Send Message\" { expect(element(\"a\").text == \"right\") }\ntest \"Scroll List\" { expect(true) }",
+    )
+    .unwrap();
+    for (filter, passed) in [(None, 2), (Some(""), 2), (Some("send"), 1)] {
+        assert_eq!(run(filter).unwrap().summary(), format!("{passed} passed, 0 failed"), "{filter:?}");
+    }
+    assert_eq!(run(Some("missing")).err().as_deref(), Some("no tests matched missing"));
+}
+
+#[test]
+fn a_timer_is_reported_only_when_its_block_never_runs() {
+    use loom_compiler::{Options, Trust, compile, libraries::Libraries};
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: true, pixels: false,
+    };
+    let dir = support::Folder::new();
+    let path = dir.join("timer.loom");
+    fs::write(path.with_extension("test.loom"), "test \"runs\" { handle(\"go\") advance(1100000) expect(n == 1) }\n").unwrap();
+    let delays = [
+        "2", "+2", "2.", ".5", "0.2", "1e3", "1E3", "2e-1", "0x2", "+0x2", "0x1p1", "0x1.8", " 2 ", "2 ", " 2", "\u{a0}2", "", " ", ".", "+", "e3",
+        "+-2", "--2", "1_0", "1,5", "2s", "2f", "0x", "0xg", "0x 2", "\u{968}", "inf", "+inf", "infinity", "nan", "NaN", "snan", "nan(1)", "nan()",
+    ];
+    let mut timers: Vec<(String, bool)> = delays
+        .iter()
+        .map(|text| (format!("after(\"{text}\")"), matches!(text.trim_start_matches('+'), "2" | "2." | ".5" | "0.2" | "1e3" | "1E3" | "2e-1" | "0x2" | "0x1p1" | "0x1.8")))
+        .collect();
+    timers.extend([
+        ("var k = 1\n    k = \"a\"\n    debounce(k, 0.3)".to_owned(), true),
+        ("var k = 1\n    k = \"a\"\n    let j = k\n    debounce(j, 0.3)".to_owned(), true),
+        ("debounce(1, 0.3)".to_owned(), false),
+        ("let k = 1\n    debounce(k, 0.3)".to_owned(), false),
+    ]);
+    for (timer, expected) in timers {
+        let page = format!("state n: int = 0\non go() {{\n    {timer} {{ n += 1 }}\n}}\nText(str(n))\n");
+        fs::write(&path, &page).unwrap();
+        let runs = runner::run(&path, &Environment::default(), None, None).unwrap().failed() == 0;
+        let found = compile(&page, &options).unwrap().warnings;
+        assert_eq!((runs, found.is_empty()), (expected, expected), "{timer}: {found:?}");
     }
 }

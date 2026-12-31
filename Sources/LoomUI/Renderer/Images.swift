@@ -8,8 +8,8 @@ public struct HostPicture {
     let id: UInt32
     var next: Double?
     var scale = 1.0
-    var isLent = false
-    var leaving: (id: UInt32, scale: Double, arrival: Double)?
+    var animated = false
+    var source: UInt64 = 0
 
     public init(id: UInt32, next: Double? = nil, scale: Double = 1.0) {
         (self.id, self.next, self.scale) = (id, next, scale)
@@ -98,7 +98,6 @@ public final class Images {
     private(set) var generation = 0
     private var iconSet: LoomIconCatalog?
     var inkPalette: Palette?
-    @_spi(PixelProof) public var proofCatalogDark: Bool?
     private var themed: ((String) -> ThemePicture?)?
     private var themePictures: [String: (picture: OwnedDerivedImage, scale: Double)?] = [:]
     private var named: ((String) -> NamedPicture?)?
@@ -108,22 +107,31 @@ public final class Images {
     var close: (UInt32) -> Void = loom_image_close
     private var session = loom_image_session()
 
-    #if LOOM_PORTABLE
     static let inkKey = "LoomRenderer.inkResources"
     private static var inkResources: Images? { Thread.current.threadDictionary[inkKey] as? Images }
     private static var pageOwner: Screen? { inkResources == nil ? Screen.rustResourceOwner : nil }
-    static func requestImage(_ name: String, _ mode: String, _ width: Double, _ height: Double, _ scale: Double, _ current: UInt32, media: Bool) -> LoomPageImage {
+    static var request: UInt64 = 0
+    static func requestImage(_ name: String, _ mode: String, _ width: Double, _ height: Double, _ scale: Double, _ current: UInt32, _ number: UInt64, media: Bool) -> LoomPageImage {
+        if name.isEmpty {
+            DesktopStage.release(number)
+            return LoomPageImage()
+        }
+        request = number
+        defer { request = 0 }
+        func signed(_ image: LoomPageImage) -> LoomPageImage {
+            var image = image
+            if image.id == 0 { DesktopStage.sign(&image, as: number) }
+            return image
+        }
         if let images = inkResources {
-            return images.pageImage(name, mode: mode, size: CGSize(width: width, height: height), scale: scale, current: Ink(rgba: current), media: media)
+            return signed(images.pageImage(name, mode: mode, size: CGSize(width: width, height: height), scale: scale, current: Ink(rgba: current), media: media))
         }
         guard let screen = Screen.rustResourceOwner else { return LoomPageImage() }
-        return screen.images.pageImage(name, mode: mode, size: CGSize(width: width, height: height), scale: scale,
-                                       current: Ink(rgba: current), painter: screen.painter, flights: screen.top.flights, media: media)
+        return signed(screen.images.pageImage(name, mode: mode, size: CGSize(width: width, height: height), scale: scale,
+                                              current: Ink(rgba: current), painter: screen.painter, flights: screen.top.flights, media: media))
     }
-    #endif
 
     public init(icons: URL?, media: URL?) throws {
-        #if LOOM_PORTABLE
         _ = Environment.answersClusters
         loom_host_page_text_images_source { host, generation, request in
             guard let text = Images.pageOwner?.rustHostText(String(cString: host)), text.generation == generation else { return }
@@ -141,7 +149,7 @@ public final class Images {
         registrationsChanged = loom_host_page_registered_image_changed
         loom_host_page_image_versions { name in
             let name = String(cString: name)
-            guard let screen = Images.pageOwner, screen.images.supplementalMedia == nil, screen.images.host == nil || screen.images.hostUsesDeclaredNames else { return LoomRegisteredAsset() }
+            guard let screen = Images.pageOwner, screen.images.host == nil || screen.images.hostUsesDeclaredNames else { return LoomRegisteredAsset() }
             guard let source = screen.painter.mediaPlayers.source(name), let id = source.dataID, !screen.images.hostHandles(name) else { return LoomRegisteredAsset(version: .max, handle: 0) }
             let image = screen.images.registeredImages[id]
             return LoomRegisteredAsset(version: UInt64(source.payload?.revision ?? 0) + 1, handle: image.flatMap { $0.session == loom_image_session() ? $0.image.id : nil } ?? 0)
@@ -159,10 +167,9 @@ public final class Images {
                 if let p = picture { loom_host_page_inline_reply(UInt32(i), p.id, p.frame.minX, p.frame.minY, p.frame.width, p.frame.height) }
             }
         }
-        loom_host_page_media_source { Images.requestImage(String(cString: $0), String(cString: $1), $2, $3, $4, $5, media: true) }
-        loom_host_page_image_source { Images.requestImage(String(cString: $0), String(cString: $1), $2, $3, $4, $5, media: false) }
+        loom_host_page_media_source { Images.requestImage(String(cString: $0), String(cString: $1), $2, $3, $4, $5, $6, media: true) }
+        loom_host_page_image_source { Images.requestImage(String(cString: $0), String(cString: $1), $2, $3, $4, $5, $6, media: false) }
         loom_host_page_model_source { Images.pageOwner?.requestModel(String(cString: $0), $1) }
-        #endif
         let isSet = icons?.pathExtension.lowercased() == "lvt"
         iconSet = isSet ? try icons.map(LoomIconCatalog.init(file:)) : nil
         folder = isSet ? nil : icons
@@ -324,34 +331,18 @@ public final class Images {
         generation += 1
     }
 
-    private func themePicture(_ name: String, sized: Bool = false) -> Art? {
-        if proofCatalogDark != nil, name.hasPrefix("\u{1f}") != sized { return nil }
-        guard !name.isEmpty, lookup(name) == nil, themed != nil || proofCatalogDark != nil else { return nil }
+    private func themePicture(_ name: String) -> Art? {
+        guard !name.isEmpty, lookup(name) == nil, themed != nil else { return nil }
         if let made = themePictures[name] { return made.map { .bitmap($0.picture.id, scale: $0.scale) } }
         themePictures[name] = .some(nil)
         asking(name, true)
-        let result: (OwnedDerivedImage, Double)?
-        if let dark = proofCatalogDark, case let entry = loom_proof_catalog_picture(name, dark), entry.id != 0,
-           let picture = OwnedDerivedImage(owning: LoomDerivedImage(id: entry.id, ticket: entry.ticket)) {
-            result = (picture, Double(loom_image_width(entry.id)) / entry.width)
-        } else {
-            result = themed?(name).flatMap { source in OwnedDerivedImage(source.pixels, width: UInt32(source.width)).map { ($0, source.scale) } }
-        }
+        let result = themed?(name).flatMap { source in OwnedDerivedImage(source.pixels, width: UInt32(source.width)).map { ($0, source.scale) } }
         guard themePictures[name] != nil else { return nil }
         themePictures[name] = .some(result)
         return result.map { .bitmap($0.0.id, scale: $0.1) }
     }
 
     static func isSymbol(_ name: String) -> Bool { !name.isEmpty && name.utf8.allSatisfy { 97...122 ~= $0 || 48...57 ~= $0 || $0 == 46 } }
-
-    public func prepare(_ names: [String]) {
-        for name in names where arts[name] == nil {
-            if let file = lookup(name) { _ = open(file) }
-            else if let (file, _) = icon(name), !Self.isDrawing(file) { _ = open(file) }
-        }
-    }
-
-    private static func isDrawing(_ file: URL) -> Bool { file.pathExtension.lowercased() == "svg" }
 
     private func icon(_ name: String) -> (file: URL, entry: Icon)? {
         guard let folder else { return nil }
@@ -364,7 +355,7 @@ public final class Images {
     private func load(_ name: String) -> Art? {
         if let file = lookup(name) { return .bitmap(open(file), scale: 1) }
         guard let (file, entry) = icon(name) else { return nil }
-        guard Self.isDrawing(file) else { return .bitmap(open(file), scale: bitmapScale) }
+        guard file.pathExtension.lowercased() == "svg" else { return .bitmap(open(file), scale: bitmapScale) }
         do {
             return .vector(try LoomSVG.compile(String(contentsOf: file, encoding: .utf8)).vector, entry)
         } catch {
@@ -388,16 +379,14 @@ public final class Images {
         return file.map { mediaFolder.appendingPathComponent($0) }
     }
 
-    @_spi(PixelProof) public var unboundMedia: ((String) -> Void)?
     private var registrationsChanged: () -> Void = {}
     var hostUsesDeclaredNames = false
-    @_spi(PixelProof) public var supplementalMedia: ((String, CGSize) -> HostPicture?)? { didSet { registrationsChanged() } }
     public var host: ((String, CGSize) -> HostPicture?)? { didSet { hostUsesDeclaredNames = false; registrationsChanged() } }
     private(set) var hostMode = "fill"
     var asksHost: (String) -> Bool = { _ in false }
     private var asked: (name: String, handles: Bool, frame: Int)?
     var sameContent: (_ one: String, _ other: String) -> Bool? = { _, _ in nil }
-    var hostLoads: (_ name: String, _ size: CGSize, _ mode: String) -> UInt32? = { _, _, _ in nil }
+    var hostLoads: (_ name: String, _ size: CGSize, _ mode: String) -> HostPicture? = { _, _, _ in nil }
     var isWatched: (String) -> Bool = { _ in false }
     var isDrawn: () -> Bool = { true }
     var asking: (_ name: String, _ isAsking: Bool) -> Void = { _, _ in }
@@ -413,21 +402,13 @@ public final class Images {
     func hosted(_ name: String, _ size: CGSize, mode: String) -> HostPicture? {
         hostMode = Images.hostMode(mode)
         defer { hostMode = "fill" }
-        if let live = host?(name, size) ?? supplementalMedia?(name, size) { return live }
-        func bits(_ n: CGFloat) -> String { String(Double(n).bitPattern, radix: 16) }
-        guard proofCatalogDark != nil, !name.isEmpty, !name.hasPrefix("\u{1f}"),
-              size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
-              case let .bitmap(id, scale)? = themePicture("\u{1f}\(bits(size.width))x\(bits(size.height))\u{1f}\(name)", sized: true) else { return nil }
-        return HostPicture(id: id, scale: scale)
+        return host?(name, size)
     }
 
     func pageImage(_ name: String, mode: String, size: CGSize, scale: Double, current: Ink, painter: Painter? = nil, flights: Flights? = nil, media: Bool = false) -> LoomPageImage {
         func borrowed(_ picture: HostPicture, template: Bool = false, isHosted: Bool = false) -> LoomPageImage {
-            let leaving = picture.leaving
-            return loom_host_page_borrowed_picture(picture.id, picture.scale, template, isHosted, picture.isLent,
-                                                   leaving?.id ?? 0, leaving?.scale ?? 1, leaving?.arrival ?? 0)
+            return loom_host_page_borrowed_picture(picture.id, picture.scale, template, isHosted, picture.animated, picture.source)
         }
-        if let id = painter?.artworks[name] { return loom_page_artwork(id, size.width, size.height) }
         if name == "\u{1f}wallpaper" {
             if let painter { return painter.themeWallpaperPicture().map { borrowed(HostPicture(id: $0)) } ?? LoomPageImage() }
             if let known = themePictures[name] { return known.map { borrowed(HostPicture(id: $0.picture.id)) } ?? LoomPageImage() }
@@ -440,7 +421,7 @@ public final class Images {
         if !mask, let picture = painter?.swipes.picture(named: name).map({ HostPicture(id: $0) }) ?? flights?.picture(named: name) { return borrowed(picture, isHosted: true) }
         if !mask, let picture = hosted(name, size, mode: mode) {
             let image = borrowed(picture, isHosted: true)
-            return hostUsesDeclaredNames && picture.leaving == nil && image.id != 0 ? loom_page_registered(image) : image
+            return hostUsesDeclaredNames && image.id != 0 ? loom_page_registered(image) : image
         }
         if !mask, let source = painter.map({ $0.mediaPlayers.source(name) }) ?? LoomMediaSource(name) {
             if source.isData, source.kind == "lottie" {
@@ -474,9 +455,10 @@ public final class Images {
             switch painter?.stand(name) ?? .empty {
             case .empty:
                 guard !media, hostHandles(name) else { return loom_page_image_miss(LoomPictureAbsent) }
-                guard let slot = hostLoads(name, size, mode) else { return loom_page_registered(loom_page_image_miss(LoomPictureFailed)) }
-                if loom_image_width(slot) == 0 { _ = loom_image_show(slot, 1, 1, [0, 0, 0, 0], 4) }
-                var waiting = borrowed(HostPicture(id: slot), isHosted: true)
+                guard let owed = hostLoads(name, size, mode) else { return loom_page_registered(loom_page_image_miss(LoomPictureFailed)) }
+                if owed.id == 0 { return loom_page_registered(borrowed(owed, isHosted: true)) }
+                if loom_image_width(owed.id) == 0 { _ = loom_image_show(owed.id, 1, 1, [0, 0, 0, 0], 4) }
+                var waiting = borrowed(owed, isHosted: true)
                 (waiting.width, waiting.height, waiting.miss) = (size.width, size.height, UInt8(LoomPictureReserved.rawValue))
                 return loom_page_registered(waiting)
             case .track: image.fallback_tint = painter?.placeholderTrack.packed ?? 0

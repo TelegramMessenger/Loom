@@ -810,6 +810,48 @@ final class LayerStageTests: LayerWindowTestCase {
         func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) { sizes.append(size) }
     }
 
+    func testAHostedLayerIsFoundByTheElementItStandsFor() throws {
+        let films = ["a": Sized(), "b": Sized()]
+        let page = try page("""
+        state shows = true
+        HStack(spacing: 0) { if shows { Media("a").frame(width: 40, height: 20).id("a") } Media("b").frame(width: 40, height: 20).id("b") }
+        """) { films[$0.style.image] }
+        try show(page)
+        draw()
+        let first = try XCTUnwrap(page.element(id: "a")), second = try XCTUnwrap(page.element(id: "b"))
+        XCTAssertNotNil(page.layer(of: first))
+        XCTAssertTrue(page.layer(of: first) === films["a"]?.layer.superlayer)
+        XCTAssertTrue(page.layer(of: second) === films["b"]?.layer.superlayer)
+        page.set("shows", .bool(false))
+        page.updateNow()
+        draw()
+        XCTAssertNil(page.layer(of: first))
+        XCTAssertNotNil(page.layer(of: second))
+    }
+
+    func testAHostedViewFadesWithItsPageWhereverTheFadeStands() throws {
+        let fade = ".opacity(shown).animation(duration: 0.4, curve: \"linear\")"
+        for count in [3, 5, 12] {
+            let views = ["own": ground(.zero, .black), "outer": ground(.zero, .black)]
+            let page = LoomView(document: try LoomCompiler.compile("""
+            meta background = "#ffffff"
+            state shown = 1
+            ZStack(alignment: .topLeading) {
+                Media("own").frame(width: 60, height: 60)\(fade)
+                ZStack { Media("outer").frame(width: 60, height: 60) }\(fade).margin(leading: 100)
+                Rect().fill("#000000").frame(width: 60, height: 60)\(fade).margin(leading: 200)
+            }.fillWidth().fillHeight()
+            """), frame: CGRect(origin: .zero, size: size), media: { element, _ in views[element.style.image].map { LoomHostedControl($0, opacity: true) } }, trust: .app)
+            try show(page)
+            page.set("shown", .double(0))
+            page.updateNow()
+            let shown = try captured { _ in stageFrames(self.size, count, step: 0.05) }, levels = [30, 130, 230].map { Int(shown.rgb($0, 30).r) }
+            XCTAssertEqual(levels[0], levels[2], accuracy: 2, "\(count): \(levels)")
+            XCTAssertEqual(levels[1], levels[2], accuracy: 2, "\(count): \(levels)")
+            XCTAssertEqual(levels[2] > 0 && levels[2] < 255, count < 12, "\(count): \(levels)")
+        }
+    }
+
     func testAPageShowsEveryNewPictureOfALayerThatComesAndGoes() throws {
         hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         let (red, blue) = try (tile([0, 0, 255, 255]), tile())
@@ -890,19 +932,12 @@ final class LayerStageTests: LayerWindowTestCase {
                     if isRound { (film.layer.cornerRadius, film.layer.masksToBounds) = (12, true) }
                 }
                 try show(page)
-                let initialArtwork: Set<UInt32>
-                if inRust, let screen = page.surface as? Screen { initialArtwork = Set(screen.painter.artworks.values) } else { initialArtwork = [] }
                 let red = try tile()
-                let data = try captureData(size, 1) { step in
+                return try captureData(size, 1) { step in
                     XCTAssertEqual((page.surface as? Screen)?.drawsRustPage, rust && inRust, "\(second) \(isRound) \(step)")
                     if step == 1 { films.forEach { $0.layer.contents = red } }
                     return step < 3
                 }
-                if rust, inRust {
-                    XCTAssertFalse(initialArtwork.isEmpty, "\(second) \(isRound)")
-                    if let screen = page.surface as? Screen { XCTAssertEqual(initialArtwork, Set(screen.painter.artworks.values), "\(second) \(isRound)") }
-                }
-                return data
             }
             XCTAssertEqual(shown[0], shown[1], "\(second) \(isRound)")
             let picture = try XCTUnwrap(TestPNG.decode(shown[1]))

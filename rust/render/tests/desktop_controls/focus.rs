@@ -17,7 +17,7 @@ impl Screen {
             .unwrap_or_else(|| panic!("{id}"))
     }
 
-    fn id_of(&self, instance: u32) -> String {
+    pub fn id_of(&self, instance: u32) -> String {
         let session = self.page.session();
         let node = &session.instances()[instance as usize];
         let mut properties = node.properties.slice(session.properties()).unwrap().iter();
@@ -367,4 +367,21 @@ fn rows_are_visited_in_the_order_of_the_document_however_they_came() {
     screen.send("insert", &[]);
     screen.frame();
     assert_eq!(screen.order()[..5], ["r100", "r0", "r1", "r2", "r3"]);
+}
+
+#[test]
+fn tab_moves_between_fields_inside_a_tappable_view() {
+    let mut screen = show(
+        r#"VStack(spacing: 0) {
+            Button("Before") { }.id("before")
+            VStack(spacing: 0) { TextField("First").id("first"); TextField("Second").id("second") }.onTap { }.id("around")
+        }"#,
+    );
+    let first = screen.named("first");
+    screen.input(&[Touch::Focus(Some(first))]);
+    for (forward, expected) in [(true, "second"), (false, "first")] {
+        screen.traverse(forward);
+        let named = screen.named(expected);
+        assert_eq!(screen.page.focused_identity(), Some(screen.page.session().instances()[named as usize].identity), "{expected}");
+    }
 }

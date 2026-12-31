@@ -114,12 +114,7 @@ pub fn route(code: u32, c: Context, mut interacted: bool) -> Route {
     }
 }
 
-pub fn monitor(same: bool, drag: bool, up: bool) -> u32 {
-    let (swallow, remove) = menu_events::outside_monitor(same, drag, up);
-    u32::from(swallow) + 2 * u32::from(remove)
-}
-
-fn entry(bits: u8) -> Entry {
+pub(crate) fn entry(bits: u8) -> Entry {
     Entry {
         selectable: bits & 3 == 0,
         enabled: bits & 4 != 0,
@@ -648,23 +643,7 @@ mod return_key_tests {
     #[test]
     fn existing_letter_equivalents_and_search_remain_available() {
         assert_eq!(match_index(&[4, 68], 2, -1, false, true), 1);
-        assert_eq!(command(u32::from('\r'), 1, 8, true), 2);
         assert_eq!(match_index(&[4, 68], 0, -1, false, true), 1);
-    }
-
-    #[test]
-    fn letter_equivalents_follow_the_keyboard_layout() {
-        for (code, character, shortcut) in [
-            (1, "r", 4),
-            (2, "s", 1),
-            (34, "c", 2),
-            (8, "j", 0),
-            (14, ".", 0),
-            (8, "с", 2),
-        ] {
-            let first = character.chars().next().map_or(0, u32::from);
-            assert_eq!(command(first, character.len(), code, true), shortcut, "{character}");
-        }
     }
 }
 
@@ -800,40 +779,10 @@ pub fn purify(bits: &[u8], result: &mut [u8]) -> bool {
     }
     true
 }
-pub fn command(first: u32, length: usize, code: u16, command: bool) -> u8 {
-    if !command {
-        return 0;
-    }
-    if (33..=126).contains(&first) {
-        if length != 1 {
-            return 0;
-        }
-        return match (first as u8).to_ascii_lowercase() {
-            b's' => 1,
-            b'c' => 2,
-            b'e' => 3,
-            b'r' => 4,
-            _ => 0,
-        };
-    }
-    match code {
-        1 => 1,
-        8 => 2,
-        14 => 3,
-        15 => 4,
-        _ => 5,
-    }
-}
 
 #[cfg(test)]
 mod levels_tests {
     use super::*;
-    #[test]
-    fn letters_and_key_codes_name_a_command() {
-        assert_eq!(command(0, 0, 14, true), 3);
-        assert_eq!(command(88, 1, 14, true), 0);
-        assert_eq!(command(83, 1, 14, true), 1);
-    }
     #[test]
     fn separators_are_only_between_groups() {
         for (rows, expected) in [
@@ -920,48 +869,9 @@ fn the_live_page_gives_the_frame_of_a_menu_row() {
 
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
-pub struct SliderBounds {
-    pub value: f64,
-    pub middle: f64,
-    pub valid: bool,
-}
-
-#[repr(C)]
-#[derive(Default, Clone, Copy)]
 pub struct Span {
     pub start: usize,
     pub end: usize,
-}
-
-pub fn slider(low: f64, high: f64, value: f64, has_mid: bool, mid: f64) -> SliderBounds {
-    let low = if low.is_finite() { low } else { 0. };
-    let high = if high.is_finite() { high } else { 1. };
-    if !(high > low) {
-        return SliderBounds::default();
-    }
-    let current = if value.is_finite() { value.clamp(low, high) } else { low };
-    let middle = if has_mid && mid.is_finite() {
-        mid.clamp(low, high)
-    } else {
-        low + (high - low) / 2.
-    };
-    SliderBounds { value: current, middle, valid: true }
-}
-
-pub fn segment_slot(x: f64, frames: &[ControlRect]) -> isize {
-    frames
-        .iter()
-        .position(|f| x >= f.x && x < f.x + f.width)
-        .map_or(-1, |i| i as isize)
-}
-
-pub fn menu_point(frame: ControlRect, has_local: bool, lx: f64, ly: f64) -> ControlRect {
-    let (x, y) = if has_local {
-        (lx, ly)
-    } else {
-        (frame.width / 2., frame.height / 2.)
-    };
-    ControlRect { x, y, width: frame.x + x, height: frame.y + y }
 }
 
 pub fn typed_span(text: &str) -> Span {
@@ -971,24 +881,7 @@ pub fn typed_span(text: &str) -> Span {
 }
 
 #[test]
-fn menu_control_geometry_and_validation_match_swift() {
-    let invalid = slider(2., 1., 1.5, false, 0.);
-    assert!(!invalid.valid);
-    let ok = slider(0., 2., 3., true, -1.);
-    assert!(ok.valid && ok.value == 2. && ok.middle == 0.);
-    let half = slider(1., 3., f64::NAN, false, 0.);
-    assert!(half.valid && half.value == 1. && half.middle == 2.);
-    let slots = [
-        ControlRect { x: 0., y: 0., width: 80., height: 30. },
-        ControlRect { x: 80., y: 0., width: 80., height: 30. },
-    ];
-    assert_eq!(segment_slot(79.9, &slots), 0);
-    assert_eq!(segment_slot(80., &slots), 1);
-    assert_eq!(segment_slot(160., &slots), -1);
-    let mid = menu_point(ControlRect { x: 10., y: 20., width: 100., height: 40. }, false, 0., 0.);
-    assert_eq!((mid.x, mid.y, mid.width, mid.height), (50., 20., 60., 40.));
-    let at = menu_point(ControlRect { x: 10., y: 20., width: 100., height: 40. }, true, 30., 12.);
-    assert_eq!((at.x, at.y, at.width, at.height), (30., 12., 40., 32.));
+fn typed_span_trims_to_alphanumeric_bounds() {
     let span = typed_span(" (FoL) ");
     assert_eq!(&" (FoL) "[span.start..span.end], "FoL");
     let empty = typed_span(" () ");

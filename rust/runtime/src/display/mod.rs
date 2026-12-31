@@ -97,7 +97,8 @@ pub(crate) use row_moves::RowMoves;
 mod row_slides;
 pub use row_slides::RowSlide;
 pub use motion::{ExitColor, ExitSlides, FadeTurn, Slid, SlidEdge, SlidSides, Uneven};
-pub use voice_blob::{LeavingWave, VoiceBand, VoicePlayback};
+pub use glass_wave::WaveLoop;
+pub use voice_blob::{LeavingWave, VoiceBand, VoiceLoop, VoicePlayback};
 mod keyframes;
 mod loops;
 pub use loops::{Loop, LoopPart};
@@ -145,13 +146,16 @@ pub use spinner::Fin;
 mod outline;
 pub use outline::{Outline, PathSource};
 mod sparks;
-pub use sparks::ParticleLoop;
+pub use sparks::{EmitterBudget, HostedCell, HostedEmitter, ParticleLoop};
 mod media_dust;
 pub use media_dust::{DustLoop, Speck};
 mod shader;
 mod shader_glide;
 mod shimmer;
 pub use shimmer::ShimmerLoop;
+mod leaf;
+pub use leaf::{Leaf, LeafLoop};
+pub use linear_bar::LineLoop;
 mod space;
 mod theme;
 mod defaults;
@@ -174,6 +178,7 @@ mod kept;
 pub use kept::{KeptCommands, KeptRange};
 pub use list::{Display, DisplayLayer, Grid, Op};
 pub use paint::{Paint, Pose};
+pub(crate) use paint::Paints;
 pub(crate) use scene::game_art::GameQueries;
 pub use scene::game_art::images::{MapImages, TileImage};
 pub use scene::{
@@ -183,7 +188,7 @@ pub(crate) use scene::EffectTable;
 pub use shader::{
     EffectFrames,
     SceneShader, ShaderArguments, ShaderGlyphAtlas, ShaderInstance, ShaderPass, ShaderPlacement, ShaderTexture, TextureFilter, TextureSource, TextureWrap,
-    effect_reach, read_textures, scatter_dimensions, scatter_limit,
+    effect_reach, read_textures,
 };
 pub use space::GradientSpace;
 pub(crate) use space::{GradientSpaces, Source as GradientSource};

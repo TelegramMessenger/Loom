@@ -11,7 +11,13 @@ final class LoomSurface {
     var material: LoomMaterial?
     var variableBlur: LoomVariableBlur?
     var displacement: LoomBackdropDisplacement?
-    var hostChanged = false
+    weak var page: LoomPageLayers?
+
+    deinit {
+        guard let page else { return }
+        if let hostedGlass { page.recycleHostedGlass(hostedGlass) }
+        if let glassGroup { page.recycleGlassGroup(glassGroup, reattachMembers: false) }
+    }
 }
 
 extension LoomLayer {
@@ -28,12 +34,6 @@ extension LoomSurfaceValues {
 
     static func lineCap(_ s: String) -> CAShapeLayerLineCap { LoomStrokeCap(named: s).layerCap }
     static func lineJoin(_ s: String) -> CAShapeLayerLineJoin { LoomStrokeJoin(named: s).layerJoin }
-
-    static func elementCount(_ path: CGPath?) -> Int {
-        var n = 0
-        path?.applyWithBlock { _ in n += 1 }
-        return n
-    }
 }
 
 enum LoomLayerOrder {
@@ -50,6 +50,6 @@ enum LoomLayerOrder {
     }
 
     static func isUnderlay(_ l: CALayer) -> Bool {
-        l is LoomGradientLayer || l is LoomWallpaperLayer || l is LoomPathLayer || l is LoomGlassLayer || l is LoomGlassHostLayer || l is LoomBakedGlassLayer || l is LoomMaterialLayer || l is LoomGroupBand || l is LoomRippleLayer || (l.superlayer as? LoomLayer)?.surface?.hostedGlass?.layer === l
+        l is LoomGradientLayer || l is LoomWallpaperLayer || l is LoomPathLayer || l is LoomGlassLayer || l is LoomGlassHostLayer || l is LoomBakedGlassLayer || l is LoomMaterialLayer || l is LoomRippleLayer || (l.superlayer as? LoomLayer)?.surface?.hostedGlass?.layer === l
     }
 }

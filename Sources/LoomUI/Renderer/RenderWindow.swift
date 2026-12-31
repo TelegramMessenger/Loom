@@ -2,10 +2,8 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomGeometry
-#if LOOM_PORTABLE
 import LoomNavigation
 import LoomUI
-#endif
 
 public struct RenderedField {
     public var session: UInt32
@@ -42,12 +40,10 @@ public protocol LoomRenderWindow: AnyObject {
     func retitle(_ title: String)
     func redraw(_ reason: UInt32)
     func wake(after seconds: Double, reason: UInt32)
-    func pace(_ seconds: Double)
     func shield(_ isShielded: Bool)
     func signal()
     func setFullScreen(_ wanted: Bool?)
-    func show(cursor: UInt32)
-    func hold(cursor: UInt32?)
+    func show(cursor: UInt32, held: Bool)
     func publish(_ field: RenderedField)
     func offerSelection(_ text: String)
     func pasteSelection()
@@ -70,23 +66,20 @@ public extension LoomRenderWindow {
 
     func redraw(_ reason: UInt32 = 40) { CLoomHost.loom_host_redraw(reason) }
     func wake(after seconds: Double, reason: UInt32 = 100) { loom_host_wake(seconds, reason) }
-    func pace(_ seconds: Double) { loom_host_pace(seconds) }
     func shield(_ isShielded: Bool) { loom_host_shield(isShielded) }
     func signal() { loom_host_signal() }
     func setFullScreen(_ wanted: Bool?) { perform { loom_host_full_screen(wanted.map { $0 ? 1 : 0 } ?? 2) } }
-    func show(cursor: UInt32) { loom_cursor(cursor) }
-    func hold(cursor: UInt32?) { if let cursor { loom_cursor_hold(cursor) } else { loom_cursor_release() } }
+    func show(cursor: UInt32, held: Bool = false) { loom_cursor(cursor, held) }
     func offerSelection(_ text: String) { loom_host_select(text) }
-    func pasteSelection() { loom_host_paste_selection() }
+    func pasteSelection() { loom_host_paste(true) }
     func copy(_ text: String) { loom_host_copy(text) }
     func dragText(_ text: String) { _ = loom_host_drag_text(text) }
-    func paste() { loom_host_paste() }
+    func paste() { loom_host_paste(false) }
     func open(link: String) { loom_host_open_url(link) }
 
     func publish(_ field: RenderedField) {
         loom_host_keyboard(field.session, field.opensKeyboard != nil, field.opensKeyboard == true)
-        if field.isOffered { return loom_host_offer_field(field.session) }
-        loom_host_field(field.session, field.text, field.isSecret, field.anchor, field.caret, field.marked?.lowerBound ?? .max, field.marked?.upperBound ?? .max,
+        loom_host_field(field.session, field.isOffered, field.text, field.isSecret, field.anchor, field.caret, field.marked?.lowerBound ?? .max, field.marked?.upperBound ?? .max,
                         Float(field.frame.minX), Float(field.frame.minY), Float(field.frame.width), Float(field.frame.height))
     }
 }
@@ -122,7 +115,6 @@ public enum RenderWindows {
     static func holding(_ screen: Screen) -> LoomRenderWindow { all.first { $0.shown.contains { $0 === screen } } ?? current }
 }
 
-#if LOOM_PORTABLE
 public extension LoomRenderWindow {
     func whenOpen(_ work: () -> Void) {
         perform { if loom_host_select_window(id) == id { work() } }
@@ -149,10 +141,5 @@ extension Screen {
         if let window = hostingView?.window { RenderWindows.redraw(window, reason: reason) } else { RenderWindows.current.redraw(reason) }
     }
 }
-#else
-extension Screen {
-    func redraw(_ reason: UInt32 = 44) { RenderWindows.current.redraw(reason) }
-}
-#endif
 
 func requestHostFrame(_ reason: UInt32) { RenderWindows.current.redraw(reason) }

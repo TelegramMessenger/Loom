@@ -320,10 +320,6 @@ public struct LoomRun: Hashable, @unchecked Sendable {
         return bytes
     }
 
-    func sameStyle(_ o: LoomRun) -> Bool {
-        flags == o.flags && sizeRaw == o.sizeRaw && rgbaColor == o.rgbaColor && LoomRun.sameRare(rare, o.rare)
-    }
-
     public static func == (a: LoomRun, b: LoomRun) -> Bool {
         a._location == b._location && a._length == b._length && a.flags == b.flags && a.sizeRaw == b.sizeRaw && a.rgbaColor == b.rgbaColor && LoomRun.sameRare(a.rare, b.rare)
     }
@@ -389,11 +385,11 @@ public struct LoomRichText: Hashable {
               range.length <= source.length - range.location, source.rangeOfComposedCharacterSequences(for: range) == range else { return nil }
         var selected: [LoomRun] = []
         selected.reserveCapacity(min(64, runs.count, range.length))
-        for run in runs {
-            let slice = loom_span_clip(range.location, range.length, run.location, run.length)
-            guard slice.length != 0 else { continue }
+        for run in runs where run.location >= 0 {
+            let lo = max(range.location, run.location), hi = min(range.location + range.length, run.length > Int.max - run.location ? .max : run.location + run.length)
+            guard hi > lo else { continue }
             var part = run
-            (part.location, part.length) = (slice.start, slice.length)
+            (part.location, part.length) = (lo - range.location, hi - lo)
             selected.append(part)
         }
         return LoomRichText(string: source.substring(with: range), runs: selected)
@@ -423,7 +419,7 @@ public struct LoomRichText: Hashable {
         for r in runs {
             guard let q = r.quote else { continue }
             if out.isEmpty { out.reserveCapacity(min(32, runs.count)) }
-            if let last = out.last, loom_span_region(r.location, r.length, last.range.upperBound, -1) == 2, last.quote == q { out[out.count - 1].range.length += r.length } else { out.append((r.range, q)) }
+            if let last = out.last, last.range.upperBound == r.location, last.quote == q { out[out.count - 1].range.length += r.length } else { out.append((r.range, q)) }
         }
         return out
     }
@@ -432,7 +428,7 @@ public struct LoomRichText: Hashable {
         var out: [NSRange] = []
         for r in runs where r.spoiler {
             if out.isEmpty { out.reserveCapacity(min(32, runs.count)) }
-            if let last = out.last, loom_span_region(r.location, r.length, last.upperBound, -1) == 2 { out[out.count - 1].length += r.length } else { out.append(r.range) }
+            if let last = out.last, last.upperBound == r.location { out[out.count - 1].length += r.length } else { out.append(r.range) }
         }
         return out
     }
@@ -583,14 +579,6 @@ private extension LoomRustReader {
 public enum LoomSpans {
     public static let maxSpans = 512
 
-    public static func hasSpoiler(_ v: Value) -> Bool {
-        contains(v, { $0.hasSpoiler }, { $0["spoiler"]?.isTruthy == true })
-    }
-
-    public static func hasEmoji(_ v: Value) -> Bool {
-        contains(v, { $0.hasEmoji }, { $0["emoji"]?.isNull == false })
-    }
-
     public static func hasUnderline(_ v: Value) -> Bool {
         contains(v, { $0.hasUnderline }, { $0["underline"]?.isTruthy == true })
     }
@@ -659,9 +647,9 @@ public enum LoomRichMarkdown {
         return LoomRichText(string: text, runs: runs)
     }
 
-    private static let markers = (UInt8.min...UInt8.max).map { loom_markdown_marker($0) }
+    private static let markers = (UInt8.min...UInt8.max).map { "*~[`\\|".utf8.contains($0) }
 
-    private static func hasMarker(_ text: String) -> Bool {
+    static func hasMarker(_ text: String) -> Bool {
         let table = markers
         if #available(macOS 26, *) {
             let bytes = text.utf8.span

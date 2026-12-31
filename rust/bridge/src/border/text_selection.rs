@@ -19,14 +19,7 @@ fn paragraph(text: &str, offset: isize, utf16: bool) -> Range<isize> {
 }
 
 fn copy(text: &str, range: Range<isize>, utf16: bool) -> String {
-    let answer = loom_shown_copy(text.as_ptr(), text.len(), range.start, range.end, utf16);
-    assert_eq!(answer.state, DONE);
-    let mut bytes = vec![0; answer.length];
-    if answer.id != 0 {
-        assert!(loom_bridge_read(answer.id, bytes.as_mut_ptr(), bytes.len()));
-        assert!(loom_bridge_free(answer.id));
-    }
-    String::from_utf8(bytes).unwrap()
+    shown_text::copy(text, range.start as usize..range.end as usize, utf16).unwrap().to_string()
 }
 
 fn length(text: &str, utf16: bool) -> isize {
@@ -43,6 +36,23 @@ fn a_word_is_the_same_at_every_position_in_both_encodings() {
                 assert_eq!(word(&text, offset, utf16), Some(whole.clone()), "{shown} {offset}");
             }
             assert_eq!(copy(&text, whole, utf16), shown);
+        }
+    }
+}
+
+#[test]
+fn a_word_of_a_text_without_spaces_is_the_one_of_the_dictionary() {
+    crate::page::interaction::tests::install_field_host();
+    let text = "(我们明天去北京)";
+    for utf16 in [UNITS, BYTES] {
+        let mut at = 1;
+        for shown in ["我们", "明天", "去", "北京"] {
+            let whole = at..at + length(shown, utf16);
+            for offset in whole.clone() {
+                assert_eq!(word(text, offset, utf16), Some(whole.clone()), "{shown} {offset}");
+            }
+            assert_eq!(copy(text, whole.clone(), utf16), shown);
+            at = whole.end;
         }
     }
 }
@@ -139,7 +149,7 @@ fn a_paragraph_ends_at_a_line_feed_in_both_encodings() {
 
 #[test]
 fn the_corner_of_a_selection_is_a_quarter_of_its_line() {
-    assert_eq!([20., 3., 0., f64::NAN].map(|height| loom_selection_radius(height)), [5., 0.75, 0., 0.]);
+    assert_eq!([20., 3., 0., f64::NAN].map(|height| selection_shape::radius(height)), [5., 0.75, 0., 0.]);
 }
 
 fn groups(rects: [Frame; 2]) -> Vec<Vec<Frame>> {

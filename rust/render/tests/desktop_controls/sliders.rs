@@ -42,8 +42,7 @@ fn a_track_slider_has_a_flat_knob_with_a_ring() {
 #[test]
 fn a_click_on_a_padded_slider_follows_its_track() {
     for (option, track) in [("", 200.), (", knob: 20", 180.), (", lineWidth: 3", 200.)] {
-        for right_to_left in [false, true] {
-            let (padding, inset) = if right_to_left { ("h: 25", 25.) } else { ("leading: 40, trailing: 10", 40.) };
+        for (right_to_left, padding, inset) in [(false, "leading: 40, trailing: 10", 40.), (true, "h: 25", 25.), (true, "leading: 40, trailing: 10", 40.)] {
             let source = format!("state v = 50.0\nSlider(value: $v, min: 0, max: 100{option}).padding({padding}).frame(width: 250, height: 22)");
             let mut screen = Screen::open(&source, Surface { right_to_left, ..surface(250., 22.) });
             let start = inset + (200. - track) / 2. + track / 4.;
@@ -117,6 +116,86 @@ fn a_click_follows_a_rotated_track_with_padding_on_one_side() {
     screen.click(x, y);
     let Value::Double(value) = screen.value("v") else { panic!("{:?}", screen.value("v")) };
     assert!(near(value, 25., 0.5), "{value}");
+}
+
+fn value(screen: &Screen) -> f64 {
+    let Value::Double(value) = screen.value("v") else { panic!("{:?}", screen.value("v")) };
+    value
+}
+
+fn reading(slider: &str, right_to_left: bool) -> Screen {
+    let source = format!("state v = 50.0\nVStack(spacing: 10) {{ Slider(value: $v, min: 0, max: 100{slider} }}");
+    Screen::open(&source, Surface { right_to_left, ..surface(200., 20.) })
+}
+
+#[test]
+fn a_click_maps_from_the_leading_end_of_the_reading_direction() {
+    let sized = ").frame(width: 200, height: 20)";
+    for (option, direction, right_to_left, x, expected, accuracy) in [
+        ("", "", true, 50., 75., 0.5),
+        (", lineWidth: 3", "", true, 50., 75., 1.),
+        (", knob: 17", "", true, 8.5 + 183. * 0.25, 75., 1.),
+        ("", "", false, 50., 25., 0.5),
+        ("", ".layoutDirection(.leftToRight)", true, 50., 25., 0.5),
+    ] {
+        let mut screen = reading(&format!("{option}{sized}{direction}"), right_to_left);
+        screen.click(x, 10.);
+        assert!(near(value(&screen), expected, accuracy), "{option}{direction} {right_to_left}: {}", value(&screen));
+    }
+}
+
+#[test]
+fn arrow_keys_move_the_knob_the_way_they_point() {
+    let mut screen = reading(", step: 10).frame(width: 200, height: 20)", true);
+    screen.tab();
+    screen.key("left");
+    assert!(near(value(&screen), 60., 0.001), "{}", value(&screen));
+    screen.key("right");
+    screen.key("right");
+    assert!(near(value(&screen), 40., 0.001), "{}", value(&screen));
+}
+
+#[test]
+fn a_vertical_slider_is_not_mirrored() {
+    let source = "state v = 0.25\nVStack { Slider(v, step: 0.1, vertical: true).frame(width: 30, height: 120) }";
+    let shot = |right_to_left| Screen::open(source, Surface { right_to_left, ..surface(30., 120.) }).picture();
+    assert_eq!(shot(true), shot(false));
+}
+
+#[test]
+fn a_progress_bar_fills_from_the_leading_end_of_the_reading_direction() {
+    let shots = |view: String, right_to_left| {
+        let source = format!("state v = 0.25\nVStack {{ {view} }}.margin(10)");
+        let mut screen = Screen::open(&source, Surface { right_to_left, ..surface(140., 30.) });
+        [0.25, 0.5].map(|value| {
+            screen.set("v", Input::Double(value));
+            screen.picture()
+        })
+    };
+    let bar = |color, width| format!("Rect().background({color}).cornerRadius(3).frame(width: {width}, height: 6).offset(x: 40, y: 4)");
+    let bars = format!("ZStack(alignment: .topLeading) {{ {}; {} }}", bar(".blue", "80"), bar(".red", "80 * v"));
+    let progress = "Progress(v).tint(.red).background(.blue).padding(leading: 40, top: 4)";
+    let ltr = ".layoutDirection(.leftToRight)";
+    for right_to_left in [false, true] {
+        for (modifier, same) in [("", ""), (".flipsForRightToLeft()", ""), (ltr, ltr)] {
+            let [shown, expected] = [progress.to_owned() + modifier, bars.clone() + same]
+                .map(|view| shots(view + ".frame(width: 120, height: 10)", right_to_left));
+            assert_eq!(shown, expected, "{modifier} {right_to_left}");
+        }
+    }
+}
+
+#[test]
+fn a_mirrored_slider_leaves_clicks_beside_its_frame_to_the_next_view() {
+    let source = r#"state v = 50.0
+        HStack(spacing: 0) {
+            Rect().frame(width: 60, height: 22).onTap { v = 1 }.id("next")
+            Slider(value: $v, min: 0, max: 100).padding(trailing: 40).frame(width: 200)
+        }"#;
+    let mut screen = Screen::open(source, Surface { right_to_left: true, ..surface(260., 22.) });
+    let next = screen.place("next");
+    screen.click(next.x + 10., next.y + next.height / 2.);
+    assert_eq!(screen.value("v"), Value::Int(1));
 }
 
 fn frame(x: f64, y: f64, width: f64, height: f64) -> Frame {
@@ -318,6 +397,26 @@ fn a_slider_returns_to_its_plain_appearance() {
 }
 
 #[test]
+fn turning_off_the_scrubber_knob_restores_plain_slider_clicks() {
+    let area = surface(200., 22.);
+    let open = |option: &str| Screen::open(&format!(r#"state k = 16.0
+            state v = 0.5
+            Slider(value: $v{option}).frame(width: 200, height: 22).onScrub {{ emit("scrub", phase) }}"#), area);
+    let mut plain = open("");
+    let picture = plain.picture();
+    plain.click(50., 11.);
+    let events = plain.take();
+    for diameter in [-20., 0.] {
+        let mut screen = open(", knob: k");
+        screen.set("k", Input::Double(diameter));
+        assert_eq!(screen.picture(), picture);
+        screen.click(50., 11.);
+        assert_eq!(screen.value("v"), Value::Double(0.25));
+        assert_eq!(screen.take(), events);
+    }
+}
+
+#[test]
 fn a_click_on_the_middle_of_the_knob_keeps_the_value() {
     for value in [0., 0.3, 0.5, 1.] {
         for (option, width) in [(", knob: 16", 216.), ("", 200.)] {
@@ -501,4 +600,18 @@ fn vertical_drags_use_the_padded_knob_limits_or_the_whole_short_track() {
         screen.click(15., height / 4.);
         assert_eq!(volumes(&mut screen), [3.]);
     }
+}
+
+#[test]
+fn a_right_click_during_a_drag_keeps_the_drag() {
+    let mut screen = Screen::open(
+        r#"state volume = 0
+        Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 100).onChange { emit("changed", newValue) }"#,
+        surface(200., 100.),
+    );
+    screen.down(8., 50.);
+    screen.right_click(8., 50.);
+    screen.drag_to(150., 50.);
+    screen.up(150., 50.);
+    assert_eq!(screen.take(), ["changed 0.16", "changed 3"]);
 }

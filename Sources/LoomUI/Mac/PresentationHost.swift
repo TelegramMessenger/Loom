@@ -294,8 +294,6 @@ extension NSView: ModalHeldSource {
         get { layer?.opacity }
         set { if let newValue { layer?.opacity = newValue } }
     }
-
-    func holdDidChange(_ isHeld: Bool) { (self as? LoomMorphHoldObserving)?.morphHoldDidChange(isHeld) }
 }
 
 public typealias LoomPlatformLayer = CALayer
@@ -331,12 +329,11 @@ extension LoomDocumentModalView {
     func prepareContentRefresh() {}
 
     public static func joinRunLoopCommit() {
-        CATransaction.setValue(true, forKey: LoomDocumentModalViewPlan.chromeTransactionKey)
+        CATransaction.setValue(true, forKey: "modal.chrome")
     }
 }
 
 extension NSWindow {
-    static var closeNotification: Notification.Name { NSWindow.willCloseNotification }
     func rect(fromScreen rect: CGRect) -> CGRect { convertFromScreen(rect) }
     func rect(toScreen rect: CGRect) -> CGRect { convertToScreen(rect) }
 }

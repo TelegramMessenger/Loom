@@ -98,10 +98,10 @@ final class NativeControlStageTests: OpenStageTestCase {
             let make: LoomNativeControlFactory? = isOfTheApp ? { _, _ in nil } : nil
             let (view, screen) = try show(source, LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: make, measureNativeControl: { _, _ in nil }))
             let places = try ["line", "lines", "padded"].map { id -> [CGFloat] in
-                let e = try XCTUnwrap(view.element(id: id)), layout = FieldLayout(e, screen.type, field: nil, texts: screen.painter.texts)
-                return [layout.caret(0).minX, layout.area.minX, layout.area.maxX]
+                let e = try XCTUnwrap(view.element(id: id)), sides = Field.sides(e, screen.type)
+                return [sides.leading, e.frame.width - sides.trailing]
             }
-            XCTAssertEqual(places, isOfTheApp ? [[0, 0, 192], [0, 0, 192], [30, 30, 192]] : [[10, 10, 190], [10, 10, 190], [30, 30, 190]])
+            XCTAssertEqual(places, isOfTheApp ? [[0, 192], [0, 192], [30, 192]] : [[10, 190], [10, 190], [30, 190]])
             Desktop.leaveStage()
         }
     }
@@ -118,6 +118,76 @@ final class NativeControlStageTests: OpenStageTestCase {
         XCTAssertTrue(screen.focus(on: "city"))
         XCTAssertFalse(view.window?.focusTarget === input.field)
         XCTAssertEqual(view.focusedFieldId, "city")
+    }
+
+    func testTheHostFindsAndFocusesEachOfItsControlsByName() throws {
+        var made: [String: Input] = [:]
+        func hosting(_ theme: LoomTheme) -> LoomUIContext {
+            LoomUIContext(theme: theme, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { element, _ in
+                guard element.kind == .textField else { return nil }
+                let input = Input()
+                made[element.style.id] = input
+                return input
+            })
+        }
+        let (view, _) = try show("""
+        state name = ""
+        state city = ""
+        VStack { Text(focusedField); TextField("Name", text: $name).id("name"); TextField("City", text: $city).id("city") }
+        """, hosting(.light))
+        draw()
+        XCTAssertTrue(view.firstTextInputResponder() === made["name"]?.field)
+        for id in ["name", "city", "name"] {
+            XCTAssertTrue(view.textInputResponder(id: id) === made[id]?.field, id)
+            XCTAssertTrue(view.focusField(id: id), id)
+            XCTAssertTrue(view.window?.focusTarget === made[id]?.field, id)
+            draw()
+            XCTAssertTrue(view.window?.focusTarget === made[id]?.field, "\(id) after a frame")
+            XCTAssertEqual(view.focusedFieldId, id)
+            XCTAssertEqual(view.runtime.value(of: "$focusedField"), .string(id))
+        }
+        let old = try XCTUnwrap(made["name"])
+        view.update(context: hosting(.dark))
+        draw()
+        XCTAssertFalse(made["name"] === old)
+        XCTAssertTrue(view.window?.focusTarget === made["name"]?.field)
+    }
+
+    func testASecretFieldIsNeverAskedOfTheHostAndThePageTakesItsText() throws {
+        var made: [String] = []
+        let context = LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: { element, _ in
+            made.append(element.style.id)
+            return Input()
+        })
+        let (view, screen) = try show("""
+        state log = []
+        state busy = false
+        TextField("Password").disabled(busy).secretField("password").onChange { log = log + [newValue] }.onTap { log = log + ["sent"] }.id("password")
+        """, context)
+        draw()
+        let secret = view.secretField("password")
+        var sent: [String] = []
+        secret.onSubmit = { sent.append($0) }
+        XCTAssertEqual(made, [])
+        XCTAssertTrue(secret.isAttached)
+        XCTAssertTrue(secret.focus())
+        draw()
+        XCTAssertEqual(view.focusedFieldId, "password")
+        screen.type("hunter2")
+        XCTAssertEqual(secret.text, "hunter2")
+        XCTAssertEqual(view.runtime.value(of: "log"), .list([LoomSecretEdit.report("hunter2")]))
+        secret.submit()
+        XCTAssertEqual(sent, ["hunter2"])
+        view.runtime.set("busy", .bool(true))
+        screen.unfocus()
+        draw()
+        view.runtime.set("busy", .bool(false))
+        draw()
+        XCTAssertNil(view.focusedFieldId)
+        view.shake(id: "password")
+        draw()
+        XCTAssertEqual(screen.hostedPage?.observe([.string("shaking"), .string("password"), .bool(false)])?.firstFlag, true)
+        XCTAssertEqual(view.focusedFieldId, "password")
     }
 
     func testAPageInASlotKeepsTheCaretWhenThePageAroundItChanges() throws {
@@ -244,5 +314,26 @@ final class NativeControlStageTests: OpenStageTestCase {
         XCTAssertEqual(Double(outside.field.shownFrame.minX - outside.field.frame.minX), 0)
         XCTAssertEqual(inside.shakes, 0)
         XCTAssertFalse(view.window?.focusTarget === inside.field)
+    }
+
+    func testAHostedViewIsNotPicturedOnceItsProtectionIsAsked() throws {
+        for content in ["TextField(\"Name\", text: $name)", "Media(\"video\")"] {
+            for (own, around) in [("", ""), (".preventsCapture(secret)", ""), ("", ".preventsCapture(secret)")] {
+                let input = Input(), note = "\(content)\(own) in a view\(around)"
+                let (view, _) = try show("""
+                state secret = false
+                state name = "Hosted"
+                ZStack { \(content).frame(width: 200, height: 40)\(own).id("name") }\(around)
+                """, context(hosted: input))
+                view.media = { _, _ in input }
+                view.updateNow()
+                draw()
+                let anchor = try XCTUnwrap(InteractionContentAnchor(region: { .init(view: input.field, rect: input.field.bounds) }).resolve(), note)
+                XCTAssertNotNil(anchor.transitionImage(), note)
+                view.set("secret", .bool(true))
+                XCTAssertTrue(input.field.superview === view, note)
+                XCTAssertEqual(anchor.transitionImage() != nil, own + around == "", note)
+            }
+        }
     }
 }

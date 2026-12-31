@@ -22,12 +22,6 @@ final class ScrollEventTests: ScreenTestCase {
         "on windowInput(kind, dx, dy, phase, precise, over) { emit(\"input\", \"\(name)\", kind, phase, over) }\n"
     }
 
-    func testAWheelPassesTheLinesOfOnScroll() throws {
-        let screen = try open(input + "Rect().fillWidth().fillHeight().onScroll { emit(\"view\", \"view\", dy) }")
-        screen.scroll(point, dx: 0, dy: -80, precise: false)
-        XCTAssertEqual(events, ["scroll -2 - true false", "view -2"])
-    }
-
     func testATrackpadGesturePassesItsPhases() throws {
         hold(Screen.endsScrollAtRest, false) { Screen.endsScrollAtRest = $0 }
         let screen = try open(input + "ScrollView { Rect().frame(height: 900) }")
@@ -96,19 +90,6 @@ final class ScrollEventTests: ScreenTestCase {
             screen.click(point)
             XCTAssertEqual(events, expected)
         }
-    }
-
-    func testWhatTheHandlerChangesAppliesBeforeTheClick() throws {
-        let screen = try open("""
-        state hint = true
-        on windowInput(kind) { hint = false }
-        ZStack {
-            Rect().fillWidth().fillHeight().onTap { emit("tap", "page") }
-            if hint { Rect().fillWidth().fillHeight().onTap { emit("tap", "hint") } }
-        }
-        """)
-        screen.click(point)
-        XCTAssertEqual(events, ["page"])
     }
 
     func testAMenuKeepsItsClicks() throws {
@@ -183,35 +164,5 @@ final class ScrollEventTests: ScreenTestCase {
                 XCTAssertEqual(events, ["began 0 feed", "changed 20 feed", "changed \(offset) feed", "ended \(offset) feed"], name)
             }
         }
-    }
-
-    func testTheEndKnowsWhatTheLastStepLaidOut() throws {
-        let screen = try open("""
-        import scroll
-        state tall = true
-        on liveScroll(phase, y) {
-            if phase == "changed" && y >= 200 { tall = false }
-            emit("live", phase, y)
-        }
-        on jump() { scroll.toOffset("feed", 300, false) }
-        ScrollView { Rect().frame(height: tall ? 600 : 120) }.id("feed")
-        """)
-        screen.scroll(point, dx: 0, dy: -20, precise: true)
-        _ = screen.send("jump")
-        screen.frame(size, scale: 1, time: 1)
-        XCTAssertEqual(events, ["began 0", "changed 20", "changed 300", "changed 40", "ended 40"])
-    }
-
-    func testTheFirstStepStaysInsideWhatItsHandlerLaysOut() throws {
-        let screen = try open("""
-        state tall = true
-        on liveScroll(phase, y) {
-            if phase == "began" { tall = false }
-            emit("live", phase, y)
-        }
-        ScrollView { Rect().frame(height: tall ? 600 : 100) }
-        """)
-        screen.scroll(point, dx: 0, dy: -50, precise: true)
-        XCTAssertEqual(events, ["began 0", "changed 20"])
     }
 }

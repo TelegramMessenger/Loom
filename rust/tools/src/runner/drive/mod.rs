@@ -10,6 +10,7 @@ mod report;
 pub(in crate::runner) mod theme;
 mod tree;
 pub(super) mod validation;
+use super::elements::Elements;
 use super::{
     Environment, Prepared, Screen, compiled, compiled_with_observer, prepare, screen_check,
     screen::{Drawn, RowWindow, Surface},
@@ -28,8 +29,7 @@ pub use inspector::command as inspect;
 pub use command::{Request, command, run};
 pub(crate) use command::{command_with_fonts, is_survey};
 use loom_compiler::{Compiled, NodeKind, PropKey, libraries::Libraries};
-use loom_runtime::display::Ink;
-use loom_runtime::host::PictureSource;
+use loom_runtime::{controls::field_capture::withheld, display::Ink};
 use loom_runtime::model::{Frame, SlotId};
 use loom_runtime::number::parse_double;
 pub use query::{command as query, tool as query_tool};
@@ -61,7 +61,7 @@ impl From<String> for InspectionError {
 impl From<InspectionError> for String {
     fn from(error: InspectionError) -> Self {
         match error {
-            InspectionError::Compile(e) => e.to_string(),
+            InspectionError::Compile(e) => super::placed(&e),
             InspectionError::Request(e) => e,
         }
     }
@@ -118,7 +118,7 @@ fn open<T>(
         let surface = Surface {
             scale: desktop.scale,
             palette,
-            pictures: desktop.pictures.clone(),
+            pictures: desktop.named.clone().map(|named| named.source()),
             is_window: true,
             ..Surface::default()
         };
@@ -202,15 +202,15 @@ fn chosen_at<T>(
     Ok(played(&prepared(file, env)?, &scenario, run)?)
 }
 
-fn string(screen: &Screen<'_>, i: usize, key: PropKey) -> String {
+fn string(screen: &impl Elements, i: usize, key: PropKey) -> String {
     screen
         .property(i, key)
         .map(|v| v.text())
         .unwrap_or_default()
 }
 
-fn foreground(screen: &Screen<'_>, index: usize) -> (usize, Ink) {
-    let page = &screen.viewport.page;
+fn foreground(screen: &impl Elements, index: usize) -> (usize, Ink) {
+    let page = screen.page();
     screen
         .ancestors(index)
         .find_map(|owner| {
@@ -220,21 +220,21 @@ fn foreground(screen: &Screen<'_>, index: usize) -> (usize, Ink) {
         .unwrap_or((index, Ink::NONE))
 }
 
-pub(super) fn kind_of(screen: &Screen<'_>, i: usize) -> Option<NodeKind> {
-    let kind = screen.runtime.instances()[i].kind;
+pub(super) fn kind_of(screen: &impl Elements, i: usize) -> Option<NodeKind> {
+    let kind = screen.runtime().instances()[i].kind;
     NodeKind::ALL.iter().copied().find(|k| *k as u8 == kind)
 }
 fn scrolls(screen: &Screen<'_>, i: usize) -> bool {
     matches!(kind_of(screen, i), Some(NodeKind::Scroll | NodeKind::List))
         || screen.flag(i, PropKey::Pager)
 }
-fn name_of(screen: &Screen<'_>, i: usize) -> String {
+fn name_of(screen: &impl Elements, i: usize) -> String {
     let name = string(screen, i, PropKey::Id);
     if !name.is_empty() {
         return name;
     }
     let kind = kind_of(screen, i).map_or("", |kind| kind.name());
-    format!("{kind}@{}", screen.runtime.instances()[i].node.0)
+    format!("{kind}@{}", screen.runtime().instances()[i].node.0)
 }
 
 pub(super) struct Row {
@@ -242,6 +242,9 @@ pub(super) struct Row {
     pub fields: Value,
 }
 impl Row {
+    pub fn index(&self) -> usize {
+        self.index
+    }
     pub fn is(&self, name: &str) -> bool {
         self.fields.field(name).is_truthy()
     }
@@ -257,10 +260,10 @@ impl Row {
     }
 }
 
-pub(super) fn bounds(screen: &Screen<'_>) -> Frame {
+pub(super) fn bounds(screen: &impl Elements) -> Frame {
     Frame {
-        width: screen.viewport.size.width,
-        height: screen.viewport.size.height,
+        width: screen.size().width,
+        height: screen.size().height,
         ..Default::default()
     }
 }
@@ -274,6 +277,10 @@ fn rows(screen: &mut Screen<'_>) -> Result<Vec<Row>, String> {
     inspected_rows(screen, &query)
 }
 pub(super) fn everything(screen: &mut Screen<'_>, detailed: bool) -> Result<Vec<Row>, String> {
+    let drawn = screen.drawn()?;
+    Ok(all_rows(screen, &drawn, detailed))
+}
+pub(super) fn all_rows(screen: &impl Elements, drawn: &[Drawn], detailed: bool) -> Vec<Row> {
     const LIMIT: usize = 5000;
     let query = Query {
         limit: LIMIT + 1,
@@ -281,12 +288,25 @@ pub(super) fn everything(screen: &mut Screen<'_>, detailed: bool) -> Result<Vec<
         detailed,
         ..Default::default()
     };
-    let mut rows = inspected_rows(screen, &query)?;
+    let mut rows = drawn_rows(screen, drawn, &query);
     if rows.len() > LIMIT {
         rows.truncate(LIMIT);
         rows[LIMIT - 1].cut()
     }
-    Ok(rows)
+    rows
+}
+pub(super) fn drawn_tree(screen: &impl Elements, drawn: &[Drawn]) -> String {
+    let rows = all_rows(screen, drawn, true);
+    let rows = rows.into_iter().map(|row| {
+        let is_withheld = withheld(screen.runtime(), row.index);
+        if is_withheld { without_words(&row.fields) } else { row.fields }
+    });
+    printed(&Value::list(rows.collect()))
+}
+pub(super) fn without_words(row: &Value) -> Value {
+    let fields = row.as_record().into_iter().flat_map(|fields| fields.iter());
+    let kept = fields.filter(|(name, _)| !matches!(name.as_ref(), "text" | "label" | "more"));
+    Value::Record(Record::from_pairs(kept.map(|(name, value)| (name.clone(), value.clone()))))
 }
 fn is_transparent(kind: NodeKind) -> bool {
     use NodeKind::{Bind, Conditional, ForEach, Group};
@@ -305,10 +325,13 @@ pub(super) fn inspected_rows(
     query: &Query<'_>,
 ) -> Result<Vec<Row>, String> {
     let drawn = screen.drawn()?;
+    Ok(drawn_rows(screen, &drawn, query))
+}
+fn drawn_rows(screen: &impl Elements, drawn: &[Drawn], query: &Query<'_>) -> Vec<Row> {
     let secrets = screen.redactor();
     let redact = |s: &str| secrets.hides(s);
     let mut result = Vec::<Row>::new();
-    let nodes = screen.runtime.instances();
+    let nodes = screen.runtime().instances();
     let mut tree = Vec::<Place>::with_capacity(nodes.len().min(query.limit));
     let mut remaining = query.budget;
     let mut found = query.element.is_none();
@@ -343,7 +366,7 @@ pub(super) fn inspected_rows(
         let Some(kind) = kind_of(screen, i) else {
             break;
         };
-        let active = screen.viewport.active(i);
+        let active = screen.is_shown(i);
         if !found && active && !place.closed {
             let name = string(screen, i, PropKey::Id);
             found = query.element == Some(&*name) || query.element == Some(&*place.path);
@@ -376,7 +399,7 @@ pub(super) fn inspected_rows(
                     .to_vec(),
             ),
         );
-        let site = screen.sites.get(node.node.0 as usize);
+        let site = screen.sites().get(node.node.0 as usize);
         if let Some(source) = site.and_then(|site| site.place.clone()) {
             fields.set("source", source)
         }
@@ -476,16 +499,16 @@ pub(super) fn inspected_rows(
             break;
         }
     }
-    Ok(result)
+    result
 }
 pub(super) struct Reach {
     pub frame: Frame,
     pub visible: Option<Frame>,
-    pub clipped_by: Option<(usize, bool)>,
+    pub clipped_by: Option<(Option<usize>, bool)>,
 }
 
 pub(super) fn drawn_reach(
-    screen: &Screen<'_>,
+    screen: &impl Elements,
     i: usize,
     drawn: impl Fn(usize) -> Frame,
     mut clipped: impl FnMut(Option<usize>),
@@ -498,7 +521,7 @@ pub(super) fn drawn_reach(
         clipped(None);
     }
     for parent in screen.ancestors(i).skip(1) {
-        let scroll = screen.viewport.scrollable(parent);
+        let scroll = screen.scrollable(parent);
         if !scroll && !screen.flag(parent, PropKey::Clip) {
             continue;
         }
@@ -507,7 +530,7 @@ pub(super) fn drawn_reach(
         if !contains(clip, frame) {
             clipped(Some(parent));
             if clipped_by.is_none() && shared(frame, clip).is_none() {
-                clipped_by = Some((parent, scroll));
+                clipped_by = Some((Some(parent), scroll));
             }
         }
     }
@@ -693,7 +716,7 @@ pub(crate) struct Desktop<'a> {
     scale: Option<f64>,
     theme: Option<String>,
     is_themed: bool,
-    pictures: Option<PictureSource>,
+    named: Option<Rc<screen_check::Named>>,
     output: Option<PathBuf>,
     paint: Option<&'a shot::Paint<'a>>,
 }
@@ -727,13 +750,13 @@ impl<'a> Desktop<'a> {
             None
         };
         let get = |name| parsed.values.get(name).copied();
-        let named = screen_check::Named::beside(file, get("--media"), get("--icons"))?;
+        let named = Rc::new(screen_check::Named::beside(file, get("--media").map(Path::new), get("--icons").map(Path::new))?);
         Ok(Self {
             data: get("--data"),
             scale: scale(parsed)?,
             theme: screen_check::theme_file(file, get("--theme")),
             is_themed: true,
-            pictures: Some(Rc::new(move |name| named.find(name))),
+            named: Some(named),
             output,
             paint,
         })

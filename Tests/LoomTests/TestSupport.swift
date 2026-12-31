@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomGeometry
 import XCTest
@@ -14,6 +15,19 @@ func referenceFormatter(_ locale: String, _ zone: TimeZone?, date: DateFormatter
     (formatter.locale, formatter.timeZone, formatter.dateStyle, formatter.timeStyle) = (Locale(identifier: locale), zone, date, time)
     formatter.dateFormat = LoomFormatters.spaced(formatter.dateFormat)
     return formatter
+}
+
+struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next(_ upperBound: Int) -> Int {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        return Int((state >> 33) % UInt64(upperBound))
+    }
+
+    mutating func next() -> UInt64 {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        return state ^ (state >> 29)
+    }
 }
 
 class FixedEnvironment: LoomEnvironment {
@@ -33,19 +47,6 @@ func texts(_ e: Element) -> [String] {
 }
 
 func texts(_ runtime: LoomRustSession) -> [String] { texts(runtime.root) }
-
-private func compilationFailure(_ source: String) -> Error? {
-    do { _ = try LoomCompiler.compile(source) }
-    catch { return error }
-    return nil
-}
-
-func diagnostic(_ source: String) -> String { compilationFailure(source).map { String(describing: $0) } ?? "compiled" }
-func compileError(_ source: String) -> CompileError? { compilationFailure(source) as? CompileError }
-
-func compileErrorMessage(_ source: String) -> String? {
-    compilationFailure(source).map { ($0 as? CompileError)?.message ?? String(describing: $0) }
-}
 
 func same(_ a: Value?, _ b: Value?) -> Bool {
     switch (a, b) {
@@ -85,9 +86,12 @@ func same(_ a: Value, _ b: Value) -> Bool {
     }
 }
 
-class Fonts: LoomTextFontProvider {
+class Fonts: LoomEnvironment, LoomTextFontProvider {
     let loomTextStyles = ["title"]
     var family = "Georgia"
+    var textFontsKey: Int? { family.hashValue }
+
+    func localized(_ key: String) -> String { key }
 
     func loomTextFont(style: String, weight: String?, size: CGFloat?) -> LoomFont? {
         guard style == "title" else { return nil }
@@ -139,10 +143,24 @@ extension XCTestCase {
     }
 }
 
-func shadow(_ dx: Float, _ dy: Float, _ blur: Float, _ color: UInt32, inner: Bool = false, solid: Bool = false, cutOut: Bool = false) -> VectorShadow {
-    var shadow = VectorShadow()
-    (shadow.dx, shadow.dy, shadow.blur, shadow.color, shadow.isInner, shadow.isSolid, shadow.isCutOut) = (dx, dy, blur, color, inner, solid, cutOut)
-    return shadow
+extension LoomLabelAsk {
+    static func wrapped(from start: Int = 0, above: Int = 0, width: CGFloat, limit: Int = 0, truncation: UInt8 = 0, indent: CGFloat = 0) -> Self {
+        var ask = Self()
+        (ask.start, ask.length, ask.above, ask.width, ask.indent) = (start, -1, above, Double(width), Double(indent))
+        ask.stack = LoomLabelStack(limit: limit, mode: LoomTextLineMode.standard.rawValue, wraps: false)
+        (ask.truncation, ask.cutsOnlyWhenTextRemains, ask.keepsWidestLine) = (truncation, true, true)
+        return ask
+    }
+}
+
+extension LoomClusterBreaker {
+    func wrapped(_ ask: LoomLabelAsk, mark: LoomClusterLine? = nil) throws -> Laid {
+        try XCTUnwrap(lay(ask, rows: max(1, length), places: length + 8) { _, _ in mark })
+    }
+
+    func lastLine(at start: Int = 0, width: CGFloat, truncation: LoomTextTruncation, mark: LoomClusterLine) throws -> LoomClusterLine {
+        try XCTUnwrap(wrapped(.wrapped(from: start, width: width, limit: 1, truncation: truncation.rawValue), mark: mark).lines.first)
+    }
 }
 
 extension LoomHostLayout {
@@ -169,16 +187,6 @@ extension LoomHostLayout {
 }
 
 extension LoomRustSession {
-    func projectedLocals(_ list: Element) -> [[Value]]? {
-        var result: [[Value]] = []
-        for i in 0..<list.rowCount where !list.isLazyRowRealized(i) {
-            guard var reply = handle?.observe([.string("findRowTree"), .int(Int(list.node)), .int(i), .null, .int(2048)]),
-                  reply.value() != nil, let row = reply.readTree(document) else { return nil }
-            result.append(row.locals)
-        }
-        return result
-    }
-
     func headers(_ list: Element) throws -> (sticky: [Int]?, fixed: Bool) {
         let id = try XCTUnwrap(list.scrollInstance)
         var reply = try XCTUnwrap(handle?.observe([.string("stickyRows"), .int(Int(truncatingIfNeeded: id))]))

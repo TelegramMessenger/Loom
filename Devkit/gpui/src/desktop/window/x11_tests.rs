@@ -2,7 +2,7 @@ use super::{
     super::{
         drag_out, field, pasteboard, place,
         window_icon::loom_window_icon_push,
-        wm::{LoomHostLimits, loom_host_bare_window, loom_host_limit_window, loom_host_stay_on_top},
+        wm::{LoomHostLimits, make_borderless, loom_host_limit_window, loom_host_stay_on_top},
     },
     loom_host_attend, loom_host_paste, loom_host_run, loom_host_signal,
 };
@@ -198,7 +198,7 @@ extern "C" fn mouse(kind: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
         drag_out::loom_host_drag_file(c"/tmp/a b.png".into());
     }
 }
-extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
 extern "C" fn key(_: u32, _: u32, _: u32) {}
 
 pub fn run<T: Send>(title: &str, check: impl FnOnce(&Desktop, Window) -> T + Send) -> T {
@@ -250,7 +250,7 @@ fn a_window_tells_the_window_manager_that_it_still_responds() {
 #[test]
 #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
 fn a_copied_cell_is_pasted_as_text_and_not_as_its_picture() {
-    extern "C" fn edited(kind: u32, _: u32, _: u32, _: u32, _: safer_ffi::prelude::char_p::Raw, _: u32, _: u32) {
+    extern "C" fn edited(kind: u32, _: u32, _: u32, _: u32, _: safer_ffi::prelude::char_p::Raw, _: u32, _: u32, _: u32) {
         PASTED.fetch_or(kind == 4, Ordering::Relaxed);
     }
     extern "C" fn rect(_: u32, _: u32, _: u32) -> field::LoomHostRect {
@@ -260,10 +260,10 @@ fn a_copied_cell_is_pasted_as_text_and_not_as_its_picture() {
         0
     }
     field::loom_host_text_input(edited, rect, index);
-    field::loom_host_field(1, c"".into(), false, 0, 0, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+    field::loom_host_field(1, false, c"".into(), false, 0, 0, u32::MAX, u32::MAX, 0., 0., 1., 16.);
     let table = Desktop::connect();
     table.copy_cell();
-    loom_host_paste();
+    loom_host_paste(false);
     let asked = run("Paste", |_, _| {
         let (mut asked, end) = (Vec::new(), Instant::now() + PATIENCE);
         while !PASTED.load(Ordering::Relaxed) && Instant::now() < end {
@@ -356,7 +356,7 @@ fn a_silent_clipboard_manager_does_not_hold_the_quit() {
 #[test]
 #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
 fn a_window_tells_the_window_manager_its_limits_and_that_it_has_no_border() {
-    loom_host_bare_window(0);
+    make_borderless(0);
     loom_host_limit_window(0, LoomHostLimits { least_width: 160., least_height: 90., most_width: 640., most_height: 360., ratio_width: 16., ratio_height: 9. });
     let (border, hints) = run("Limits", |desktop, window| {
         let end = Instant::now() + PATIENCE;

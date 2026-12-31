@@ -65,6 +65,8 @@ enum Part {
     BlurOpen,
     BlurClose(f32),
     Pattern([f32; 4], bool),
+    Paper([f32; 4]),
+    Cropped([f32; 4], f32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -242,7 +244,36 @@ fn show(part: &Part, time: f64) {
         Part::Pattern([x, y, w, h], effects) => {
             glass::set_window_effects(effects);
             let (picture, blend) = (INK.with(Rc::clone), blend::Blend::new(8, false).unwrap());
-            assert!(pattern(blend::Pattern { blend, bounds: rect(x, y, w, h), radii: Default::default(), tile: rect(0., 0., 16., 16.), columns: 8, opacity: 1., id: 1, picture, is_covered: false }));
+            assert!(pattern(blend::Pattern { blend, bounds: rect(x, y, w, h), radii: Default::default(), tile: rect(0., 0., 16., 16.), columns: 8, opacity: 1., id: 1, picture, is_covered: false, ground: None }));
+        }
+        Part::Cropped([x, y, w, h], radius) => {
+            assert!(loom_group_begin(x, y, w, h, false));
+            show(&Part::Block([x, y, w, h], 4., 0x2080e0ff), time);
+            show(&Part::Block([x + 9., y + 5., w - 20., h - 9.], 3., 0xffd04080), time);
+            loom_group_next();
+            if radius > 0. {
+                loom_quad(x, y, w, h, radius, radius, radius, radius, 0xff, 0., 0);
+            } else {
+                loom_gradient(90.);
+                for (at, color) in [(0., 0x000000ff), (0.25, 0x000000ff), (0.75, 0x00000040), (1., 0x00000000)] {
+                    loom_gradient_stop(at, color);
+                }
+                loom_quad(x, y, w, h, 0., 0., 0., 0., 0, 0., 0);
+            }
+            assert!(loom_group_end(0, 1.));
+        }
+        Part::Paper([x, y, w, h]) => {
+            let corners = [[219., 221., 187.], [107., 165., 135.], [213., 216., 141.], [136., 184., 132.]];
+            let bgra: Vec<u8> = (0..52 * 44).flat_map(|at| {
+                let (across, down) = ((at % 44) as f32 / 43., (at / 44) as f32 / 51.);
+                let color = [0, 1, 2].map(|c| {
+                    let [top, bottom] = [0, 2].map(|row| corners[row][c] + (corners[row + 1][c] - corners[row][c]) * across);
+                    (top + (bottom - top) * down).round() as u8
+                });
+                [color[2], color[1], color[0], 255]
+            }).collect();
+            let (dx, dy) = (w / 42., h / 50.);
+            assert!(media::pixels::loom_pixels_paint(bgra.as_slice().into(), 44, x, y, w, h, x - dx, y - dy, w + 2. * dx, h + 2. * dy, 0., 0., 0., 0., 1.));
         }
         Part::BlurOpen => loom_blur_begin(),
         Part::BlurClose(sigma) => assert!(loom_blur_end(sigma)),
@@ -432,7 +463,7 @@ extern "C" fn tick() -> f64 {
 }
 
 extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
 extern "C" fn key(_: u32, _: u32, _: u32) {}
 
 struct Stand {
@@ -885,6 +916,10 @@ impl Stand {
         self.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
         painted_items() - before
     }
+}
+
+fn is_close(a: &[u8], b: &[u8], step: u8) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= step)
 }
 
 fn whole(parts: &[Part], scale: f32) -> Vec<u8> {
@@ -1440,6 +1475,50 @@ fn an_occluded_background_stays_skipped_during_partial_steps() {
             })
             .collect();
         assert!(counts[0] < 30 && counts[1..].iter().all(|&count| count <= 2), "scale {scale}: {counts:?}");
+    }
+}
+
+#[test]
+fn a_rounded_or_faded_group_on_an_opaque_page_reads_the_page_once() {
+    let _guard = exclusive();
+    let shot = |page: &[Part], group: &[Part], scale: f32| {
+        PARTS.set([page, group].concat());
+        let mut stand = Stand::new(Content::Parts, scale);
+        let pixels = stand.pixels();
+        let effects = stand.cx.update_window(stand.window, |_, window, _| {
+            window.rendered_scene().customs.iter().filter_map(|custom| custom.effect().map(|placed| placed.effect.clone())).collect::<Vec<_>>()
+        }).unwrap();
+        let reads = effects.iter().filter(|effect| effect.steps.iter().any(|step| step.reads_frame())).count();
+        (pixels, effects.len(), reads)
+    };
+    let page = [Part::Block([0., 0., 120., 90.], 0., 0xe0f0d0ff), Part::Block([20., 20., 60., 30.], 3., 0x803020ff)];
+    for scale in [1., 1.5, 2., 3.] {
+        for (name, group) in [("round", Part::Cropped([8., 8., 72., 48.], 12.)), ("faded", Part::Cropped([4., 4., 64., 40.], 0.))] {
+            let (direct, effects, reads) = shot(&page, &[group], scale);
+            let apart = [&[Part::GroupOpen([0., 0., 120., 90.])], &page[..]].concat();
+            let (mixed, all, more) = shot(&apart, &[group, Part::GroupClose(1.)], scale);
+            assert_eq!((effects, reads, all, more), (2, 1, 4, 4), "{name} at {scale}");
+            assert!(is_close(&direct, &mixed, 1), "{name} at {scale}");
+        }
+    }
+}
+
+#[test]
+fn a_pattern_over_its_own_picture_shows_what_it_shows_over_the_frame() {
+    let _guard = exclusive();
+    let paper = [0., 0., 120., 90.];
+    let clear = Part::Mixed([0., 0., 1., 1.], 0xff000000);
+    for scale in [1., 1.25, 1.5, 2., 2.625, 3.] {
+        for under in [paper, [3.3, 4.6, 101.4, 71.2]] {
+            let alone = whole(&[Part::Paper(paper)], scale);
+            let read = whole(&[Part::Paper(paper), clear, Part::Pattern(under, true)], scale);
+            let drawn = whole(&[Part::Paper(paper), Part::Pattern(under, true)], scale);
+            assert!(read != alone, "no pattern at {scale}");
+            let rounded = read.iter().zip(&drawn).filter(|(a, b)| a != b).count();
+            let (step, share) = if cfg!(windows) { (2, 10) } else { (1, 500) };
+            assert!(is_close(&read, &drawn, step), "{under:?} at {scale}");
+            assert!(rounded * share <= read.len(), "{rounded} of {} at {scale}", read.len());
+        }
     }
 }
 
@@ -2782,7 +2861,7 @@ extern "C" fn draw_page(_: f32, _: f32, scale: f32, time: f64) {
     loom_host_page_begin();
     let [left, top, right, bottom] = [x, y, x + 200. * zoom, y + 100. * zoom].map(|v| f64::from(v * scale));
     assert!(radius == 0. || loom_host_page_clip(left, top, right, bottom, radius, radius, radius, radius, false));
-    assert!(loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, back, c"".into(), 0., 0., 0, 0, 0, None));
+    assert!(loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, back, c"".into(), 0., 0., 0, 0, 0).success);
 }
 
 fn scroll_page(page: u64, scale: f64, time: f64, distance: i64) {
@@ -3009,6 +3088,49 @@ fn a_cold_loop_takes_its_first_picture_on_the_next_turn_and_ignores_retired_answ
     loom_frames_open_failed(b"retired".as_slice().into());
     assert!(!loom_frames_deliver(ask, ask.width * 4, pixels.as_slice().into()));
     assert!(!PENDING.with_borrow(|p| p.redraw || p.updates || p.inline));
+}
+
+#[test]
+fn a_waiting_sticker_that_cannot_play_alone_leaves_the_others_playing_without_the_page() {
+    use media::frame_pictures::*;
+    let _guard = exclusive();
+    let page = Page { document: r#"VStack(spacing: 0) {
+        Media("frames:k:loop").frame(width: 16, height: 16)
+        Media("frames:late:loop").frame(width: 16, height: 16).opacity(0.5)
+    }"#, open: |doc, scale, flags| {
+        let id = open_words(doc, scale, flags);
+        loom_frames_never_key(id, true, false, false);
+        id
+    }, ..PAGE };
+    let mut stand = PageStand::new(page, 1.);
+    for tick in 1..=4 {
+        let mut key = [0u8; 16];
+        loop {
+            let ask = loom_frames_take_ask(key.as_mut_slice().into());
+            match ask.kind {
+                0 => break,
+                1 if key[..ask.key_length as usize] == *b"k" => loom_frames_opened(b"k".as_slice().into(), 16, 16, 2, 10, false),
+                2 => {
+                    let mut pixels = vec![255u8; (ask.width * ask.height * 4 * ask.count) as usize];
+                    pixels[0] = 0;
+                    assert!(loom_frames_deliver(ask, ask.width * 4, pixels.as_slice().into()));
+                }
+                _ => {}
+            }
+        }
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        emoji_tick(&mut stand, tick);
+    }
+    stand.0.repaint();
+    let start = stand.0.painted();
+    let first = stand.0.pixels();
+    let changed = (5..=40).filter(|&tick| {
+        emoji_tick(&mut stand, tick);
+        stand.0.pixels() != first
+    }).count();
+    assert!(changed > 0);
+    assert_eq!(stand.0.painted().0, start.0);
+    loom_frames_never_key(SPINS.get().unwrap().0, false, false, false);
 }
 
 #[test]
@@ -3241,6 +3363,23 @@ fn an_offscreen_page_with_an_animated_emoji_leaves_the_window_asleep() {
 }
 
 #[test]
+fn an_emoji_that_only_its_page_can_draw_wakes_the_page_once_for_every_frame() {
+    let _guard = exclusive();
+    let mut stand = emoji_page();
+    stand.change(|page| page.at[3] = 0.5);
+    stand.0.repaint();
+    let (start, mut looks) = (stand.0.painted().0, vec![stand.0.pixels()]);
+    for tick in 1..=90 {
+        display_tick(&mut stand, 10.002 + f64::from(tick) / 90.);
+        if tick % 9 == 5 { looks.push(stand.0.pixels()); }
+    }
+    media::frame_pictures::loom_frames_never_key(SPINS.get().unwrap().0, false, false, false);
+    let staged = stand.0.painted().0 - start;
+    assert!(looks.windows(2).filter(|pair| pair[0] != pair[1]).count() >= 9);
+    assert!((9..=11).contains(&staged), "{staged}");
+}
+
+#[test]
 fn a_resident_emoji_loop_repaints_only_its_picture() {
     let _guard = exclusive();
     let mut stand = emoji_page();
@@ -3277,7 +3416,7 @@ extern "C" fn draw_hosted(_: f32, _: f32, scale: f32, time: f64) {
     }
     loom_host_page_begin();
     assert!(loom_host_page_child(c"list".into(), list, 0, false));
-    assert!(loom_host_page_place(root, 200., 100., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None));
+    assert!(loom_host_page_place(root, 200., 100., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0).success);
 }
 
 fn play_hosted(list: &str, check: impl FnOnce(&mut Stand)) {
@@ -3344,6 +3483,218 @@ fn a_loop_in_a_hosted_list_repaints_only_its_picture_and_sleeps_out_of_view() {
             tick += 270;
         }
     });
+}
+
+const GUARDED: &str = r##"ScrollView { VStack(spacing: 0, alignment: .leading) {
+    Media("frames:k:loop").frame(width: 16, height: 16).preventsCapture()
+    Rect().fill("#3390ec").frame(width: 60, height: 400)
+} }.fillWidth().fillHeight()"##;
+
+fn keeps_private() -> bool {
+    let holds = |slot: &'static std::thread::LocalKey<RefCell<Option<Shown>>>| {
+        slot.with_borrow(|shown| shown.as_ref().is_some_and(|s| s.private_scene && (s.scene.len() > 0 || s.steps.is_some())))
+    };
+    holds(&SHOWN) || holds(&NEXT) || RUST_PAGE.with_borrow(|pages| pages.keeps_guarded())
+}
+
+fn play_guarded(check: impl FnOnce(&mut Stand)) {
+    play_hosted(GUARDED, |stand| {
+        super::super::shield::tests::raise();
+        scroll_hosted(stand, 0);
+        assert!(protected_surface() && keeps_private());
+        check(stand);
+        super::super::shield::tests::is_wanted();
+    });
+}
+
+#[test]
+fn a_guarded_loop_plays_from_kept_parts_only_while_the_shield_is_up() {
+    play_guarded(|stand| {
+        let before = stand.pixels();
+        for tick in 1..=12 {
+            play_tick(stand, 10. + f64::from(tick) / 90.);
+            assert!(protected_surface());
+        }
+        let after = stand.pixels();
+        assert_eq!(before.chunks_exact(4).zip(after.chunks_exact(4)).filter(|(old, new)| old != new).count(), 16 * 16);
+        assert_eq!(paints_in_a_second(stand, 13), (0, 10));
+        assert!(protected_surface());
+        super::super::shield::tests::is_wanted();
+        assert!(!SHOWN.with_borrow(|shown| shown.as_ref().unwrap().is_open()));
+        let staged = stand.painted().0;
+        for tick in 103..=125 { play_tick(stand, 10. + f64::from(tick) / 90.); }
+        assert!(stand.painted().0 > staged);
+        assert!(!SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|s| s.private_scene)));
+    });
+}
+
+#[test]
+fn guarded_parts_go_when_the_item_leaves_the_screen() {
+    play_guarded(|stand| {
+        scroll_hosted(stand, 280);
+        stand.cx.run_until_parked();
+        assert!(!protected_surface() && !keeps_private());
+    });
+}
+
+#[test]
+fn guarded_parts_go_when_the_window_is_hidden() {
+    play_guarded(|stand| {
+        let whole = stand.pixels();
+        let platform = stand.cx.platform().window(stand.window).unwrap();
+        platform.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        assert!(!keeps_private());
+        let staged = stand.painted().0;
+        for tick in 1..=30 { play_tick(stand, 10. + f64::from(tick) / 90.); }
+        assert_eq!(stand.painted().0, staged);
+        assert!(!keeps_private());
+        TEST_TIME.set(Some(10.));
+        platform.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        stand.repaint();
+        assert!(stand.pixels() == whole);
+    });
+}
+
+#[test]
+fn guarded_parts_go_when_a_lock_screen_replaces_the_page() {
+    extern "C" fn locked(_: f32, _: f32, _: f32, _: f64) {
+        loom_quad(0., 0., 120., 90., 0., 0., 0., 0., 0x1c2733ff, 0., 0);
+        loom_host_shield(false);
+    }
+    play_guarded(|stand| {
+        install_hooks(locked, mouse, scroll, key);
+        stand.repaint();
+        stand.cx.run_until_parked();
+        assert!(!protected_surface() && !keeps_private());
+        install_hooks(draw_hosted, mouse, scroll, key);
+    });
+}
+
+#[test]
+fn a_picture_that_reports_its_loops_builds_its_page_once_for_every_picture() {
+    play_hosted(r##"ScrollView { VStack(spacing: 0, alignment: .leading) {
+        Media("frames:k:loop").frame(width: 16, height: 16).onChange { }
+        Rect().fill("#3390ec").frame(width: 60, height: 400)
+    } }.fillWidth().fillHeight()"##, |stand| {
+        let (start, mut last, mut changes) = (stand.painted().0, stand.pixels(), 0);
+        for tick in 1..=90 {
+            play_tick(stand, 10. + f64::from(tick) / 90.);
+            let pixels = stand.pixels();
+            changes += u32::from(pixels != last);
+            last = pixels;
+        }
+        let staged = stand.painted().0 - start;
+        assert!(changes >= 9 && staged <= 11, "{changes} pictures, {staged} pages");
+    });
+}
+
+const SECRET: &str = r##"ZStack(alignment: .topLeading) {
+    Rect().fill("#3390ec").frame(width: 16, height: 16)
+    Media("frames:k:loop").frame(width: 16, height: 16)
+    ScrollView { VStack(spacing: 0, alignment: .leading) {
+        Spacer().frame(height: 60)
+        TextField("word").background("#00ff40").frame(width: 60, height: 12).margin(leading: AT) HIDDEN
+        Spacer().frame(height: 400)
+    } }.fillWidth().fillHeight()
+}.fillWidth().fillHeight()"##;
+
+fn shows_secret(stand: &mut Stand) -> [bool; 3] {
+    let kept = |slot: &'static std::thread::LocalKey<RefCell<Option<Shown>>>| slot.with_borrow(|s| s.as_ref().is_some_and(|s| s.scene.holds_fill(0x00ff40ff)));
+    let is_seen = stand.pixels().chunks_exact(4).any(|p| p[1] == 255 && p[0].min(p[2]) == 0 && p[0].max(p[2]) == 64);
+    [is_seen, kept(&SHOWN), kept(&NEXT)]
+}
+
+#[test]
+fn a_loop_beside_or_below_a_secret_plays_alone_and_no_kept_part_holds_the_secret() {
+    for at in [0, 8, 40] {
+        for hidden in ["", r#".secretField("word")"#, ".preventsCapture()"] {
+            play_hosted(&SECRET.replace("AT", &at.to_string()).replace("HIDDEN", hidden), |stand| {
+                let (mut tick, mut seen) = (1, 0);
+                for distance in [0, 20, 20, 16, 4, 40, -40, -60] {
+                    scroll_hosted(stand, distance);
+                    paints_in_a_second(stand, tick);
+                    tick += 90;
+                    let start = stand.painted();
+                    for _ in 0..90 {
+                        play_tick(stand, 10. + f64::from(tick) / 90.);
+                        tick += 1;
+                        let shown = shows_secret(stand);
+                        if hidden.is_empty() { seen += u32::from(shown[0] && shown[1]); } else { assert_eq!(shown, [false; 3], "{at} after {distance}"); }
+                    }
+                    let (pages, paints) = stand.painted();
+                    let parts = kept_parts();
+                    match hidden {
+                        "" => {}
+                        ".preventsCapture()" => assert_eq!(parts, 0, "{at} after {distance}"),
+                        _ => assert_eq!((pages - start.0, paints - start.1, parts), (0, 10, 1), "{at} after {distance}"),
+                    }
+                }
+                assert_eq!(super::super::shield::tests::is_wanted(), hidden == ".preventsCapture()");
+                assert_eq!(hidden.is_empty(), seen > 0);
+            });
+        }
+    }
+}
+
+fn plays_beside_a_secret(check: impl FnOnce(&mut Stand)) {
+    play_hosted(&SECRET.replace("AT", "0").replace("HIDDEN", r#".secretField("word")"#), |stand| {
+        scroll_hosted(stand, 60);
+        paints_in_a_second(stand, 1);
+        assert!(kept_parts() == 1 && keeps_filtered());
+        check(stand);
+        assert!(!super::super::shield::tests::is_wanted());
+    });
+}
+
+fn kept_parts() -> usize {
+    let count = |slot: &'static std::thread::LocalKey<RefCell<Option<Shown>>>| slot.with_borrow(|s| s.as_ref().map_or(0, |s| s.scene.played_parts()));
+    count(&SHOWN) + count(&NEXT)
+}
+
+fn keeps_filtered() -> bool { RUST_PAGE.with_borrow(|pages| pages.keeps_filtered()) }
+
+#[test]
+fn the_parts_of_a_page_with_a_secret_go_when_the_window_is_hidden() {
+    plays_beside_a_secret(|stand| {
+        let platform = stand.cx.platform().window(stand.window).unwrap();
+        platform.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        assert_eq!((kept_parts(), keeps_filtered()), (0, false));
+        let staged = stand.painted().0;
+        for tick in 1..=30 { play_tick(stand, 11. + f64::from(tick) / 90.); }
+        assert_eq!((stand.painted().0, kept_parts()), (staged, 0));
+        platform.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        stand.repaint();
+        assert_eq!((shows_secret(stand), kept_parts() > 0), ([false; 3], true));
+    });
+}
+
+#[test]
+fn the_parts_of_a_page_with_a_secret_go_when_a_lock_screen_replaces_it() {
+    extern "C" fn locked(_: f32, _: f32, _: f32, _: f64) {
+        loom_quad(0., 0., 120., 90., 0., 0., 0., 0., 0x1c2733ff, 0., 0);
+    }
+    plays_beside_a_secret(|stand| {
+        install_hooks(locked, mouse, scroll, key);
+        stand.repaint();
+        stand.cx.run_until_parked();
+        assert_eq!(kept_parts(), 0);
+        stand.repaint();
+        assert_eq!((kept_parts(), keeps_filtered()), (0, false));
+        install_hooks(draw_hosted, mouse, scroll, key);
+    });
+}
+
+#[test]
+fn a_loop_outside_its_clip_or_its_window_builds_no_page() {
+    for (y, clip, paints) in [(40, ".clip()", 10), (60, ".clip()", 0), (500, "", 0)] {
+        play_hosted(&format!(r##"ZStack(alignment: .topLeading) {{
+            Rect().fill("#3390ec").frame(width: 60, height: 50)
+            Media("frames:k:loop").frame(width: 16, height: 16).offset(x: 0, y: {y})
+        }}.frame(width: 60, height: 50){clip}"##), |stand| {
+            paints_in_a_second(stand, 1);
+            assert_eq!(paints_in_a_second(stand, 91), (0, paints), "at {y}");
+        });
+    }
 }
 
 #[test]
@@ -3485,12 +3836,20 @@ fn a_loop_in_a_row_prepared_below_the_view_starts_when_it_comes_in() {
 }
 
 #[test]
-fn stationary_strips_pause_offscreen_arcs_and_particles_until_they_return() {
+fn stationary_strips_pause_offscreen_arcs_particles_dust_and_bars_until_they_return() {
     use loom_render::presentation::Motion;
     let _guard = exclusive();
     crate::desktop::text::tests::install_bundled();
     let cut = r##"RadialProgress("fetching", progress: 0.3, cutout: true).background("#3390ec").frame(width: 40, height: 40)"##;
-    for page in [Page { document: ARC, ..PAGE }, Page { document: SMALL_DOTS, ..PAGE }, Page { open: open_words, document: cut, ..PAGE }] {
+    let photo = r##"Rect().frame(width: 100, height: 40).particles(style: "spoiler", revealed: false)"##;
+    for page in [
+        Page { document: ARC, ..PAGE },
+        Page { document: SMALL_DOTS, ..PAGE },
+        Page { open: open_words, document: cut, ..PAGE },
+        Page { open: open_words, document: HIDDEN_WORDS, ..PAGE },
+        Page { open: open_words, document: photo, ..PAGE },
+        SONG,
+    ] {
         let mut stand = PageStand::new(page, 1.);
         for tick in 1..=90 { emoji_tick(&mut stand, tick); }
         let last = SHOWN.with_borrow(|s| s.as_ref().unwrap().scene.len() as usize);
@@ -3771,6 +4130,26 @@ fn the_scroll_thumb_fades_then_stops_without_advancing_the_page() {
 }
 
 #[test]
+fn a_scroll_thumb_outside_the_clip_fades_without_drawing_the_page() {
+    let _guard = exclusive();
+    let document = r##"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            ScrollView { Rect().fill("#333639").frame(width: 100, height: 600) }.frame(width: 100, height: 80)
+        }.frame(width: 60, height: 80, alignment: .topLeading).clip()
+        Spinner().color("#ffffff").frame(width: 40, height: 40).offset(x: 110)
+    }.fillWidth().fillHeight()"##;
+    let mut stand = PageStand::new(Page { open: open_words, document, ..PAGE }, 2.);
+    SCROLL.set(20);
+    stand.0.repaint();
+    let frames = [10.2, 10.6, 11.05, 11.1, 11.15, 11.2, 11.25, 11.4].map(|time| {
+        let before = STAGED.get();
+        stand.0.pass(time);
+        STAGED.get() - before
+    });
+    assert_eq!(frames, [0; 8]);
+}
+
+#[test]
 fn a_spinner_turns_alone_while_a_scroll_thumb_in_a_rounded_clip_waits_to_fade() {
     let _guard = exclusive();
     let document = r##"ZStack(alignment: .topLeading) {
@@ -3839,7 +4218,7 @@ fn star_picture(enabled: bool) {
     use media::named_pictures::{HostPicture, loom_host_page_image_source};
     use safer_ffi::prelude::char_p;
     thread_local! { static STAR: RefCell<Option<runtime_render::resources::DecodedPicture>> = const { RefCell::new(None) }; }
-    extern "C" fn image(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+    extern "C" fn image(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
         let id = STAR.with_borrow_mut(|image| {
             if let Some(id) = image.as_ref().and_then(|picture| picture.handle().ok()) { return id; }
             image.insert(runtime_render::resources::DecodedPicture::rgba(2, 2, &[255; 16]).unwrap()).handle().unwrap()
@@ -3956,7 +4335,7 @@ fn check_arc_frames(document: &'static str) {
         let page = PARTICLES.get();
         let tick = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
         assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
-        assert!(loom_host_page_place(page, 200., 100., scale, 70., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None));
+        assert!(loom_host_page_place(page, 200., 100., scale, 70., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0).success);
     }
     let page = Page { document: ARC, ..PAGE };
     PARTICLES.set((page.open)(document, 2., 0));
@@ -4235,8 +4614,12 @@ impl HandImage {
     fn with_background<const BYTE: u8>() -> Self {
         extern "C" fn image<const BG: u8>(
             _: safer_ffi::prelude::char_p::Raw, _: safer_ffi::prelude::char_p::Raw,
-            _: f64, _: f64, _: f64, _: u32,
+            _: f64, _: f64, scale: f64, _: u32,
+            _: u64,
         ) -> media::named_pictures::HostPicture {
+            if scale == 0. {
+                return Default::default();
+            }
             let mut pixels = [BG; 24 * 24 * 4];
             for y in 2..14 {
                 let left = (y * 24 + 11) * 4;
@@ -4692,6 +5075,43 @@ fn software_backdrops_do_not_reuse_pixels_from_before_a_scroll() {
 }
 
 #[test]
+fn a_video_picture_paints_only_itself_beside_a_still_page() {
+    extern "C" fn draw(w: f32, h: f32, scale: f32, time: f64) {
+        draw_page(w, h, scale, time);
+        PARTS.with_borrow(|parts| parts.iter().for_each(|part| show(part, time)));
+    }
+    let _guard = exclusive();
+    PARTS.take();
+    SPINS.set(Some(((PAGE.open)(PAGE.document, 2., 0), Page { at: [300., 0., 1., 1.], ..PAGE })));
+    let mut stand = PageStand(Stand::of(draw, 2.));
+    let handle = media::loom_image_create();
+    assert!(media::show_snapshot(handle, 4, 4, vec![255; 64]));
+    let blocks: Vec<Part> = (0..60).map(|at| Part::Block([(at % 10) as f32 * 11., (at / 10) as f32 * 12., 9., 9.], 2., 0x3390ec80)).collect();
+    let page = [&blocks[..30], &[Part::Picture(handle, [30., 30., 20., 20.])], &blocks[30..]].concat();
+    stand.0.change(&page);
+    let staged = STAGED.get();
+    let mut painted = Vec::new();
+    let mut pictures = Vec::new();
+    for tick in 1..=8 {
+        let before = painted_items();
+        let pixels = [tick * 20, 30, 220 - tick, 255].repeat(16);
+        assert!(media::push_rows(handle, 4, 4, 16, Some(pixels.as_slice().into()), true, 0., 0., 0., 0.));
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        stand.0.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+        painted.push(painted_items() - before);
+        pictures.push(stand.0.pixels());
+    }
+    assert_eq!(STAGED.get(), staged);
+    assert!(painted[1..].iter().all(|items| *items == 1), "{painted:?}");
+    assert!(pictures.windows(2).all(|pair| pair[0] != pair[1]));
+    stand.0.repaint();
+    assert!(stand.0.pixels() == pictures[7]);
+    drop(stand);
+    PARTS.take();
+    media::loom_image_close(handle);
+}
+
+#[test]
 fn a_replacement_strip_reuses_the_lines_of_its_moving_rows() {
     use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
     let _guard = exclusive();
@@ -4860,6 +5280,7 @@ fn a_reason_stays_with_its_window_and_ends_with_the_log() {
     frame_log::system::open(false);
 }
 
+mod fill_tests;
 mod inline_tests;
 mod navigation_tests;
 
@@ -4905,7 +5326,11 @@ const HIDDEN_ROWS: &str = r##"VStack(spacing: 0) {
     }
 }.cornerRadius(12).clip()"##;
 
-fn open_words(document: &str, scale: f64, flags: u8) -> u64 {
+fn open_words(document: &str, scale: f64, flags: u8) -> u64 { open_scaled(document, [scale; 2], flags) }
+
+fn open_in_points(document: &str, scale: f64, flags: u8) -> u64 { open_scaled(document, [1., scale], flags) }
+
+fn open_scaled(document: &str, [factor, scale]: [f64; 2], flags: u8) -> u64 {
     let options = loom_compiler::Options {
         trust: loom_compiler::Trust::App, prelude: None, libraries: &loom_compiler::libraries::Libraries::standard(),
         resolver: None, source_id: None, lints: false, pixels: false,
@@ -4913,7 +5338,8 @@ fn open_words(document: &str, scale: f64, flags: u8) -> u64 {
     let bytes = loom_compiler::compile(document, &options).unwrap().document.encoded().unwrap();
     let measurements: Vec<_> = (0..4).flat_map(|at| [100., 200.].map(|width| (at, width, 80., 20.))).collect();
     let renders_frames = 4096;
-    let config = super::tests::text_page_config(scale, i64::from(flags) | renders_frames, "private", &measurements);
+    let mut config = super::tests::text_page_config(scale, i64::from(flags) | renders_frames, "private", &measurements);
+    config[42..50].copy_from_slice(&factor.to_le_bytes());
     let page = loom_bridge::loom_page_open(bytes.as_ptr(), bytes.len(), 2, config.as_ptr(), config.len());
     assert_eq!(page.state, 0);
     page.id
@@ -5020,6 +5446,222 @@ fn a_shimmer_moves_without_the_page_and_matches_full_frames() {
     }
 }
 
+const LIGHTS_IN_GROUPS: [(&str, Option<bool>); 12] = [
+    (r##"ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.6)"##, Some(true)),
+    (r##"ZStack { Rect().fill("#20a040").frame(width: 60, height: 30) Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.6)"##, Some(true)),
+    (r##"Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40).mask { Path("M4 30 C20 2 40 2 76 20").border("#ffffff", 8).frame(width: 80, height: 40) }"##, Some(true)),
+    (r##"ZStack { ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.5) Rect().fill("#20a040").frame(width: 20, height: 50) }.opacity(0.7)"##, Some(true)),
+    (r##"ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40).mask { Circle().fill("#ffffff").frame(width: 40, height: 40) } Rect().fill("#20a040").frame(width: 20, height: 50) }.opacity(0.7)"##, Some(true)),
+    (r##"ZStack { ZStack { Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.blur(2) Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.mask { Circle().fill("#ffffff").frame(width: 80, height: 40) }"##, Some(false)),
+    (r##"ZStack { ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.frame(width: 80, height: 40).cornerRadius(16).clip() }.mask { Rect().fill("#ffffff").frame(width: 80, height: 40) }"##, Some(false)),
+    (r##"ZStack { ZStack(alignment: .topLeading) { Path("M0 0 L24 24").border("#ffffff", 4).frame(width: 24, height: 24) Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 40, height: 20).margin(leading: 30, top: 16) }.frame(width: 100, height: 60).cornerRadius(16).clip() }.mask { Rect().fill("#ffffff").frame(width: 100, height: 60) }"##, Some(false)),
+    (r##"ZStack { Rect().fill("#ffffff").frame(width: 100, height: 60) Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) ZStack { Rect().fill("#0000ff").frame(width: 28, height: 20) Rect().fill("#00ff00").frame(width: 28, height: 20) }.opacity(0.5) }.opacity(0.8)"##, None),
+    (r##"ZStack(alignment: .topLeading) { Rect().fill("#ffffff").frame(width: 400, height: 300) ZStack(alignment: .topLeading) { Rect().fill("#ff0000").frame(width: 12, height: 12) Rect().fill("#000000").frame(width: 400, height: 300) Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.6) }"##, None),
+    (r##"ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40).transition("|fade/1/linear") }.mask { Rect().fill("#ffffff").frame(width: 80, height: 40) }"##, Some(false)),
+    (r##"ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.6).transition("|fade/0.1/easeOut")"##, Some(true)),
+];
+
+#[test]
+fn a_light_in_a_group_moves_without_the_page_and_matches_full_frames() {
+    let _guard = exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let mut report = String::new();
+    for (document, plays) in LIGHTS_IN_GROUPS {
+        for (scale, at) in [(1., [7.5, 3., 1., 1.]), (1.25, [0., 0., 1., 1.]), (2., [7.5, 3., 1., 1.])] {
+            let page = Page { open: open_words, document, at, ..PAGE };
+            let mut stand = PageStand::new(page, scale);
+            stand.0.pass(moment(1));
+            let before = (STAGED.get(), ADVANCED.get());
+            let steps = [2, 6, 11, 24, 39, 49, 80, 120];
+            let shown = steps.map(|step| {
+                stand.0.pass(moment(step));
+                stand.0.pixels()
+            });
+            assert!(shown.windows(2).any(|pair| pair[0] != pair[1]), "{document}");
+            let rests = (STAGED.get(), ADVANCED.get()) == before;
+            if plays.is_some_and(|plays| plays != rests) { report += &format!("rests {rests}, scale {scale}, {document}\n"); }
+            drop(stand);
+            for (step, image) in steps.into_iter().zip(&shown) {
+                let whole = page_without_turns(page, scale, moment(step));
+                let worst = whole.iter().zip(image).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or_default();
+                if worst > 1 { report += &format!("{worst} at step {step}, scale {scale}, rests {rests}, {document}\n"); }
+            }
+        }
+    }
+    assert!(report.is_empty(), "\n{report}");
+}
+
+const SPARKS_IN_ROUNDS: [(&str, bool); 9] = [
+    (r##"ZStack { Rect().fill("#ffffff").frame(width: 110, height: 70) Rect().particles(size: 6, colors: ["#ff000000", "#ff0000", "#ff000000"], shape: "circle", mode: "surface", birthRate: 40, lifetime: 1, velocity: 12, emissionRange: 360).frame(width: 30, height: 20) }
+        .frame(width: 110, height: 70).cornerRadius(16).clip()"##, true),
+    (r##"state n = 0
+    ZStack { if n == 0 { ZStack { Rect().fill("#ffffff").frame(width: 110, height: 70) Rect().particles(size: 6, colors: ["#ff000000", "#ff0000", "#ff000000"], shape: "circle", mode: "surface", birthRate: 40, lifetime: 1, velocity: 12, emissionRange: 360).frame(width: 30, height: 20) }
+        .frame(width: 110, height: 70).cornerRadius(16).clip().transition("|fade/1/linear") } }"##, true),
+    (r##"ZStack { Rect().fill("#ffffff").frame(width: 60, height: 40) Rect().particles(size: 6, colors: ["#ff000000", "#ff0000", "#ff000000"], shape: "circle", mode: "surface", birthRate: 40, lifetime: 1, velocity: 12, emissionRange: 360).frame(width: 50, height: 30) }
+        .frame(width: 60, height: 40).cornerRadius(16).clip()"##, true),
+    (r##"state n = 0
+    ZStack { if n == 0 { ZStack { Rect().fill("#ffffff").frame(width: 60, height: 40) Rect().particles(size: 6, colors: ["#ff000000", "#ff0000", "#ff000000"], shape: "circle", mode: "surface", birthRate: 40, lifetime: 1, velocity: 12, emissionRange: 360).frame(width: 50, height: 30) }
+        .frame(width: 60, height: 40).cornerRadius(16).clip().transition("|fade/1/linear") } }"##, true),
+    (r##"state n = 0
+    ZStack { if n == 0 { ZStack { Rect().fill("#ffffff").frame(width: 110, height: 70) Rect().particles(image: "star", scale: 0.3, scaleRange: 0.2, colors: ["#0000ff", "#0000ff"], shape: "circle", mode: "surface", birthRate: 40, lifetime: 1, velocity: 12, emissionRange: 360).frame(width: 20, height: 10) }
+        .frame(width: 110, height: 70).cornerRadius(16).clip().transition("|fade/1/linear") } }"##, true),
+    (r##"state n = 0
+    ZStack { if n == 0 { ZStack { Rect().fill("#ffffff").frame(width: 110, height: 70) Rect().particles(image: "star", scale: 0.3, scaleRange: 0.2, colors: ["#ff000000", "#ff0000", "#ff000000"], shape: "circle", mode: "surface", birthRate: 40, lifetime: 1, velocity: 12, emissionRange: 360).frame(width: 20, height: 10) }
+        .frame(width: 110, height: 70).cornerRadius(16).clip().transition("|fade/1/linear") } }"##, true),
+    (r##"ZStack { Rect().fill("#ffffff").frame(width: 60, height: 40) Rect().particles(image: "star", scale: 0.3, scaleRange: 0.2, colors: ["#0000ff", "#0000ff"], shape: "circle", mode: "surface", birthRate: 40, lifetime: 1, velocity: 12, emissionRange: 360).frame(width: 50, height: 30) }
+        .frame(width: 60, height: 40).cornerRadius(16).clip()"##, true),
+    (r##"state n = 0
+    ZStack { if n == 0 { ZStack { Rect().fill("#ffffff").frame(width: 60, height: 40) Rect().particles(image: "star", scale: 0.3, scaleRange: 0.2, colors: ["#0000ff", "#0000ff"], shape: "circle", mode: "surface", birthRate: 40, lifetime: 1, velocity: 12, emissionRange: 360).frame(width: 50, height: 30) }
+        .frame(width: 60, height: 40).cornerRadius(16).clip().transition("|fade/1/linear") } }"##, false),
+    (r##"state n = 0
+    ZStack { if n == 0 { ZStack { ZStack { Rect().fill("#ffffff").frame(width: 100, height: 60) Rect().particles(size: 6, colors: ["#ff000000", "#ff0000", "#ff000000"], shape: "circle", mode: "surface", birthRate: 40, lifetime: 1, velocity: 12, emissionRange: 360).frame(width: 50, height: 30) }
+        .frame(width: 100, height: 60).cornerRadius(24).clip() }.frame(width: 60, height: 60).cornerRadius(30).clip().transition("|fade/1/linear") } }"##, true),
+];
+
+#[test]
+fn sparks_in_a_rounded_view_move_without_the_page_and_match_full_frames() {
+    let _guard = exclusive();
+    crate::desktop::text::tests::install_bundled();
+    star_picture(true);
+    let mut report = String::new();
+    for (document, plays) in SPARKS_IN_ROUNDS {
+        for (scale, at) in [(1., [7.5, 3., 1., 1.]), (1.25, [0., 0., 1., 1.]), (2., [7.5, 3., 1., 1.])] {
+            let page = Page { open: open_words, document, at, ..PAGE };
+            let steps = [2, 6, 11, 24, 39, 49, 80, 120];
+            let shown = |refuses: bool| {
+                REFUSES.set(refuses);
+                let mut stand = PageStand::new(page, scale);
+                stand.0.pass(moment(1));
+                let before = (STAGED.get(), ADVANCED.get());
+                let pixels = steps.map(|step| {
+                    stand.0.pass(moment(step));
+                    stand.0.pixels()
+                });
+                REFUSES.set(false);
+                (pixels, (STAGED.get(), ADVANCED.get()) == before)
+            };
+            let ((own, rests), (whole, _)) = (shown(false), shown(true));
+            assert!(own.windows(2).any(|pair| pair[0] != pair[1]), "{document}");
+            if rests != plays { report += &format!("rests {rests}, scale {scale}, {document}\n"); }
+            for (step, (own, whole)) in steps.into_iter().zip(own.iter().zip(&whole)) {
+                let worst = own.iter().zip(whole).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or_default();
+                if worst > 0 { report += &format!("{worst} at step {step}, scale {scale}, {document}\n"); }
+            }
+        }
+    }
+    star_picture(false);
+    assert!(report.is_empty(), "\n{report}");
+}
+
+const LEAVES_WHILE_IT_PLAYS: [&str; 11] = [
+    r##"state n = 0
+    ZStack { if n == 0 { Spinner().color("#ffffff").frame(width: 40, height: 40).transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { InfiniteProgress(nil, lineWidth: 4).color("#ff4040").frame(width: 40, height: 40).transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { ZStack {
+        Rect().fill("#20a040").frame(width: 90, height: 40)
+        Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"], band: 40).frame(width: 80, height: 30).cornerRadius(6)
+    }.transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { VStack(spacing: 6) {
+        Rect().fill("#204060").frame(width: 100, height: 40).particles(style: "spoiler", revealed: false)
+        Rect().fill("#ff4040").frame(width: 30, height: 12)
+    }.transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { ZStack(alignment: .topLeading) {
+        Path("M4 4 L22 12").contentMode("original").border("#ff4040", 3).frame(width: 26, height: 20)
+            .keyframes(path: ["M4 4 L22 12", "M4 16 L30 2"], duration: 0.7, repeat: true, curve: "linear")
+        Circle().fill("#ff4040").frame(width: 14, height: 14).margin(top: 22).keyframes(x: [0, 30, 4], opacity: [1, 0.3, 0.8], duration: 1.1, repeat: true)
+    }.frame(width: 60, height: 40).background("#ffffff").transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { ZStack {
+        Rect().fill("#20a040").frame(width: 90, height: 40)
+        ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"], band: 40).frame(width: 80, height: 30).cornerRadius(6) }.opacity(0.6)
+    }.transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { ZStack {
+        Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"], band: 40).frame(width: 90, height: 14)
+            .mask { Path("M2 7 C8 1 14 1 20 7 C26 13 32 13 40 7 L88 5").border("#ffffff", 3).frame(width: 90, height: 14) }
+    }.opacity(0.8).transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { VoiceBlob(level: 0.5, max: 1, animated: true, blobs: [[0.5, 0.6], [0.7, 0.8], [0.8, 0.9]]).color("#ff4040")
+        .frame(width: 60, height: 60).transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { GlassWave(level: 0.6, max: 1, seed: 3, rest: 20, colors: ["#0078ff", "#59c7f8"]).frame(width: 110, height: 50)
+        .transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { ZStack { Rect().fill("#ffffff").frame(width: 60, height: 40) Rect().particles(size: 6, colors: ["#ff000000", "#ff0000", "#ff000000"], shape: "circle", mode: "surface", birthRate: 40, lifetime: 1, velocity: 12, emissionRange: 360).frame(width: 50, height: 30) }
+        .frame(width: 60, height: 40).cornerRadius(16).clip().transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { ZStack { Rect().fill("#ffffff").frame(width: 110, height: 70) Rect().particles(image: "star", scale: 0.3, scaleRange: 0.2, colors: ["#0000ff", "#0000ff"], shape: "circle", mode: "surface", birthRate: 40, lifetime: 1, velocity: 12, emissionRange: 360).frame(width: 20, height: 10) }
+        .frame(width: 110, height: 70).cornerRadius(16).clip().transition("|fade/0.4/linear") } }"##,
+];
+
+#[test]
+fn what_the_window_plays_goes_on_while_its_view_leaves() {
+    fn leave(page: u64, scale: f64, time: f64) {
+        let list = |items: &[Vec<u8>]| [vec![6], (items.len() as u32).to_le_bytes().to_vec(), items.concat()].concat();
+        let int = |value: i64| [vec![3], value.to_le_bytes().to_vec()].concat();
+        let number = |value: f64| [vec![4], value.to_le_bytes().to_vec()].concat();
+        let surface = list(&[number(200.), number(100.), number(time), number(scale), number(scale), int(4096), vec![0], int(0)]);
+        let packet = [b"LPI1".to_vec(), list(&[surface, list(&[]), list(&[list(&[int(0), int(0), int(1)])]), list(&[])])].concat();
+        assert_eq!(loom_bridge::loom_page_advance(page, packet.as_ptr(), packet.len()).state, 0);
+    }
+    let _guard = exclusive();
+    crate::desktop::text::tests::install_bundled();
+    star_picture(true);
+    for (document, scale) in LEAVES_WHILE_IT_PLAYS.into_iter().flat_map(|document| [(document, 1.), (document, 1.5)]) {
+        let shown = |leaves: bool| {
+            let mut stand = PageStand::new(Page { open: open_words, document, ..PAGE }, scale);
+            stand.0.pass(moment(1));
+            let before = STAGED.get();
+            for step in [2, 6, 11, 24, 39] { stand.0.pass(moment(step)); }
+            assert_eq!(STAGED.get(), before, "{document}");
+            TEST_TIME.set(Some(moment(40)));
+            if leaves { leave(SPINS.get().unwrap().0, scale.into(), moment(40)); }
+            stand.0.repaint();
+            [42, 45, 48, 60].map(|step| {
+                stand.0.pass(moment(step));
+                stand.0.pixels()
+            })
+        };
+        let (stays, leaves) = (shown(false), shown(true));
+        assert!(stays[0] != stays[1]);
+        for (at, opacity) in [(0, 0.8), (1, 0.5), (2, 0.2)] {
+            let expected = stays[at].iter().zip(&leaves[3]).map(|(&shown, &back)| f64::from(back) + (f64::from(shown) - f64::from(back)) * opacity);
+            let worst = leaves[at].iter().zip(expected).map(|(&left, expected)| (f64::from(left) - expected).abs()).fold(0., f64::max);
+            assert!(worst < 3., "{worst} at {at}, scale {scale}, {document}");
+        }
+    }
+    star_picture(false);
+    let slid = [
+        r##"state n = 0
+        ZStack { Rect().fill("#ffffff").frame(width: 120, height: 80) if n == 0 {
+            ZStack { Rect().fill("#204060").frame(width: 80, height: 40) }.opacity(0.5).transition("|slideBottom/0.4/linear")
+        } }"##,
+        r##"state n = 0
+        ZStack { Rect().fill("#ffffff").frame(width: 120, height: 80) if n == 0 {
+            ZStack { Rect().gradient(type: "shimmer", colors: ["#204060", "#204060", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.5).transition("|slideBottom/0.4/linear")
+        } }"##,
+    ].map(|document| {
+        let mut stand = PageStand::new(Page { open: open_words, document, ..PAGE }, 1.);
+        for step in [1, 2, 6, 11, 24, 39] { stand.0.pass(moment(step)); }
+        TEST_TIME.set(Some(moment(40)));
+        leave(SPINS.get().unwrap().0, 1., moment(40));
+        stand.0.repaint();
+        [42, 45, 48, 60].map(|step| {
+            stand.0.pass(moment(step));
+            stand.0.pixels()
+        })
+    });
+    assert!(slid[0][0] != slid[0][1]);
+    for (plain, lit) in slid[0].iter().zip(&slid[1]) {
+        let worst = plain.iter().zip(lit).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or_default();
+        assert!(worst <= 1, "{worst}");
+    }
+}
+
 #[test]
 fn a_shimmer_draws_nothing_while_it_rests_or_the_window_is_hidden() {
     let _guard = exclusive();
@@ -5043,6 +5685,207 @@ fn a_shimmer_draws_nothing_while_it_rests_or_the_window_is_hidden() {
     assert_eq!(STAGED.get(), before.0);
     assert!(waits.iter().any(|wait| *wait > 0.9));
     assert!((1..=60).contains(&presented), "{presented}");
+}
+
+const PLAYED_ALONE: [&str; 11] = [
+    r##"ZStack(alignment: .topLeading) {
+        for arc in [["M4 13 C4 13 4 13 4 13", "M8.6 11.5 C9 12.5 9 13.5 8.6 14.5"], ["M13.5 10 C14.2 12 14.2 14 13.5 16", "M18 8.4 C19 11.4 19 14.6 18 17.6"]] key arc[0] {
+            Path(arc[1]).contentMode("original").border("#ff4040", 3).lineCap("round").frame(width: 26, height: 20)
+                .keyframes(path: arc, opacity: [0, 0.3, 0.9, 0.5], duration: 0.7, repeat: true, curve: "linear")
+        }
+    }.frame(width: 26, height: 20)"##,
+    r##"ZStack(alignment: .topLeading) {
+        Rect().fill("#ff4040").opacity(0.3).frame(width: 13, height: 5)
+        Rect().fill("#ff4040").cornerRadius(2).frame(width: 13, height: 5).margin(leading: -13)
+            .keyframes(x: [0, 25.7524], duration: 1.75, repeat: true, curve: "linear")
+    }.frame(width: 13, height: 5).background("#ffffff").cornerRadius(2).clip()"##,
+    r##"ZStack(alignment: .topLeading) {
+        for bar in [[5, 6, 2, 10, 2, 6], [9, 2, 10, 2, 6, 2], [13, 6, 2, 10, 2, 6]] key bar[0] {
+            Rect().fill("#ff4040").cornerRadius(1).frame(width: 2, height: 4).margin(leading: bar[0], top: 8).anchor(.center)
+                .keyframes(height: [bar[1], bar[2], bar[3], bar[4], bar[5]], duration: 1.6, repeat: true, curve: "easeOut")
+        }
+    }.frame(width: 20, height: 20).background("#ffffff").cornerRadius(10)"##,
+    r##"Circle().fill("#ff4040").frame(width: 14, height: 14).keyframes(x: [0, 30, 4], opacity: [1, 0.4, 0.8], duration: 1.1, repeat: true)"##,
+    r##"Rect().fill("#ff404080").frame(width: 30, height: 12).keyframes(y: [0, 17.3], duration: 0.6, repeat: true, autoreverse: true)"##,
+    r##"ZStack(alignment: .topLeading) {
+        Rect().fill("#ff4040").frame(width: 30, height: 30).keyframes(x: [-20, 60], duration: 1.4, repeat: true)
+    }.frame(width: 70, height: 40).background("#ffffff").cornerRadius(18).clip().transition("|fade/1/linear")"##,
+    r##"ZStack(alignment: .topLeading) {
+        Path("M4 4 L22 12").contentMode("original").border("#ff4040", 3).frame(width: 26, height: 20)
+            .keyframes(path: ["M4 4 L22 12", "M4 16 L30 2"], opacity: [0.0015, 0.0015, 0.9, 0.5], duration: 0.7, repeat: true, curve: "linear")
+        ZStack(alignment: .topLeading) {
+            Path("M0 0 L40 20").contentMode("original").border("#40ff40", 9).frame(width: 40, height: 20)
+        }.frame(width: 40, height: 20).margin(leading: 40, top: 40).background("#ffffff").cornerRadius(10).clip()
+    }.frame(width: 90, height: 70).transition("|fade/1/linear")"##,
+    r##"ZStack(alignment: .topLeading) {
+        Rect().fill("#ff4040").frame(width: 30, height: 12).keyframes(x: [0, 30, 4], opacity: [0.0015, 0.0015, 0.9, 0.5], duration: 0.7, repeat: true, curve: "linear")
+        ZStack { Rect().fill("#40ff40").frame(width: 40, height: 20) }.frame(width: 40, height: 20).margin(leading: 40, top: 40)
+            .mask { Circle().fill("#ffffff").frame(width: 30, height: 30) }
+    }.frame(width: 90, height: 70)"##,
+    r##"ZStack(alignment: .topLeading) {
+        Rect().frame(width: 60, height: 40).gradient(colors: ["#ffffff00", "#ffffff80", "#ffffff00"], angle: 0)
+            .keyframes(x: [-60, 80, 80], times: [0, 0.8, 1], duration: 2, repeat: true, curves: ["easeOut", "linear"])
+    }.frame(width: 80, height: 40).gradient(colors: ["#3390ec", "#ec33a0"], start: [0, 1], end: [1, 0]).cornerRadius(20).clip()"##,
+    r##"Circle().frame(width: 40, height: 40).gradient(type: "radial", colors: ["#ffffff", "#ff4040"]).keyframes(x: [0, 25], opacity: [1, 0.4], duration: 1.3, repeat: true, autoreverse: true)"##,
+    r##"Spacer().frame(width: 12, height: 12).background("#ff4040").cornerRadius(6).keyframes(opacity: [1, 0.3, 1], duration: 1.5, repeat: true)"##,
+];
+
+#[test]
+fn a_mark_moves_without_the_page_and_matches_full_frames() {
+    let _guard = exclusive();
+    for document in PLAYED_ALONE {
+        for (scale, at) in [(1., [7.5, 3., 1., 1.]), (2., [7.5, 3., 1., 1.]), (2., [0., 0., 1., 0.5])] {
+            let page = Page { open: open_words, document, at, ..PAGE };
+            let play = |refuses| {
+                REFUSES.set(refuses);
+                let mut stand = PageStand::new(page, scale);
+                stand.0.pass(moment(1));
+                let before = (STAGED.get(), ADVANCED.get());
+                let shown = [2, 6, 11, 24, 39, 49, 80, 120].map(|step| {
+                    stand.0.pass(moment(step));
+                    stand.0.pixels()
+                });
+                REFUSES.set(false);
+                (shown, (STAGED.get(), ADVANCED.get()) != before)
+            };
+            let ((shown, is_staged), (whole, _)) = (play(false), play(true));
+            assert!(shown.windows(2).filter(|pair| pair[0] != pair[1]).count() > 5, "{document}");
+            assert!(shown.iter().zip(&whole).all(|(a, b)| is_close(a, b, 1)), "scale {scale}, {at:?}, {document}");
+            assert_eq!(is_staged, at[3] != 1., "scale {scale}, {document}");
+        }
+    }
+}
+
+#[test]
+fn a_growing_clip_wakes_the_page_once_for_every_pixel() {
+    let _guard = exclusive();
+    let document = r##"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) { Rect().fill("#ff4040").frame(width: 100, height: 20) }.frame(width: 100, height: 20).clip()
+            .keyframes(width: [0, 100], duration: 12.5, curve: "linear", since: 10)
+    }.frame(width: 110, height: 30)"##;
+    let time = |step: u32| 10.001 + f64::from(step) / 60.;
+    let pass = |stand: &mut Stand, time: f64| {
+        let before = TEST_TIME.replace(Some(time)).unwrap();
+        stand.cx.advance_clock(Duration::from_secs_f64(time - before) + Duration::from_micros(1));
+        stand.cx.run_until_parked();
+        stand.tick(RequestFrameOptions::default());
+    };
+    for (scale, x) in [(1., 8.), (1.5, 8.), (2., 7.5), (1., 7.5)] {
+        let page = Page { open: open_in_points, document, at: [x, 4., 1., 1.], ..PAGE };
+        let mut stand = PageStand::new(page, scale);
+        pass(&mut stand.0, time(1));
+        let before = ADVANCED.get();
+        let shown: Vec<_> = (2..=121).map(|step| {
+            pass(&mut stand.0, time(step));
+            (step, stand.0.pixels())
+        }).collect();
+        let passes = ADVANCED.get() - before;
+        drop(stand);
+        if (x * scale).fract() != 0. {
+            assert!(passes > 50, "{passes}");
+            continue;
+        }
+        assert!((15. * scale..=18. * scale).contains(&(passes as f32)), "scale {scale}: {passes}");
+        for (step, image) in shown.iter().step_by(3) {
+            let mut whole = PageStand::new(page, scale);
+            pass(&mut whole.0, time(*step));
+            assert!(whole.0.pixels() == *image, "step {step}, scale {scale}");
+        }
+        assert!(shown[0].1 != shown[119].1, "scale {scale}");
+    }
+}
+
+#[test]
+fn a_playing_line_grows_without_the_page() {
+    let _guard = exclusive();
+    let document = r##"ZStack(alignment: .topLeading) {
+        Slider(0, lineWidth: 6).linear(["round": true]).playback(["duration": 3.5, "begin": 9.5])
+            .tint("#ff4040").background("#00000033").frame(width: 130, height: 12)
+    }.frame(width: 150, height: 30)"##;
+    for scale in [1., 2.] {
+        let page = Page { open: open_words, document, at: [7.5, 3., 1., 1.], ..PAGE };
+        let mut stand = PageStand::new(page, scale);
+        stand.0.pass(moment(1));
+        let before = (STAGED.get(), ADVANCED.get());
+        let steps = [2, 8, 14, 20, 26, 32, 38];
+        let shown = steps.map(|step| {
+            stand.0.pass(moment(step));
+            stand.0.pixels()
+        });
+        assert_eq!((STAGED.get(), ADVANCED.get()), before, "scale {scale}");
+        drop(stand);
+        let widths = shown.each_ref().map(|image| image.chunks_exact(4).filter(|p| p[1] < 100 && p[0].abs_diff(p[2]) > 100).count());
+        assert!(widths[0] > 0 && widths.windows(2).all(|pair| pair[0] < pair[1]), "scale {scale}: {widths:?}");
+        for (step, image) in steps.into_iter().zip(&shown) {
+            assert!(page_without_turns(page, scale, moment(step)) == *image, "step {step}, scale {scale}");
+        }
+    }
+}
+
+const WAVES: [&str; 6] = [
+    r##"VoiceBlob(level: 0.7, max: 1, animated: true).color("#ff4040").frame(width: 70, height: 70)"##,
+    r##"ZStack(alignment: .topLeading) {
+        VoiceBlob(level: 0.4, max: 1, animated: true, blobs: [[0.5, 0.6], [0.7, 0.8], [0.8, 0.9]]).color("#ff4040")
+            .frame(width: 41, height: 41).margin(leading: 7.3, top: 5.7)
+        Rect().fill("#20a040").frame(width: 12, height: 12)
+    }.frame(width: 60, height: 60)"##,
+    r##"ZStack(alignment: .topLeading) {
+        VoiceBlob(level: 1, max: 1, animated: true, blobs: [[0, 0], [0.7, 0.8], [0.8, 0.9]]).color("#ff4040")
+            .frame(width: 50, height: 50).margin(leading: 24, top: 6)
+    }.frame(width: 100, height: 62).background("#ffffff").cornerRadius(10).clip()"##,
+    r##"GlassWave(level: 0.6, max: 1, seed: 3, rest: 20, colors: ["#0078ff", "#59c7f8"]).frame(width: 110, height: 50)"##,
+    r##"ZStack(alignment: .topLeading) {
+        GlassWave(level: 0.6, max: 1, disc: true, seed: 5, colors: ["#0078ff"]).frame(width: 60, height: 60).margin(leading: 9, top: 4)
+        Rect().fill("#20a040").frame(width: 12, height: 12)
+    }.frame(width: 80, height: 70)"##,
+    r##"ZStack(alignment: .topLeading) {
+        GlassWave(level: 0.6, max: 1, seed: 3, rest: 20, colors: ["#0078ff", "#59c7f8"]).frame(width: 80, height: 40).margin(leading: 12, top: 12)
+    }.frame(width: 104, height: 64).background("#ffffff").cornerRadius(10).clip()"##,
+];
+
+#[test]
+fn the_waves_of_a_voice_move_without_the_page_and_match_full_frames() {
+    let _guard = exclusive();
+    let steps = [2, 3, 8, 14, 20, 60, 61, 62, 200];
+    for (document, scale) in WAVES.into_iter().flat_map(|document| [(document, 1.), (document, 1.5), (document, 2.)]) {
+        let shown = |refuses: bool| {
+            REFUSES.set(refuses);
+            let mut stand = PageStand::new(Page { open: open_words, document, at: [7.5, 3., 1., 1.], ..PAGE }, scale);
+            stand.0.pass(moment(1));
+            let before = ADVANCED.get();
+            let shown = steps.map(|step| {
+                stand.0.pass(moment(step));
+                stand.0.pixels()
+            });
+            REFUSES.set(false);
+            (shown, ADVANCED.get() - before)
+        };
+        let ((alone, none), (whole, all)) = (shown(false), shown(true));
+        assert_eq!((none, all), (0, steps.len() as u32), "scale {scale}, {document}");
+        assert!(alone.windows(2).all(|pair| pair[0] != pair[1]), "scale {scale}, {document}");
+        for (step, (alone, whole)) in steps.into_iter().zip(alone.iter().zip(&whole)) {
+            let wrong = alone.iter().zip(whole).filter(|&(&a, &b)| a.abs_diff(b) > 1).count();
+            assert_eq!(wrong, 0, "step {step}, scale {scale}, {document}");
+        }
+    }
+}
+
+#[test]
+fn a_mark_keeps_its_place_when_the_window_is_built_around_its_page() {
+    let _guard = exclusive();
+    crate::desktop::text::tests::install_bundled();
+    for document in PLAYED_ALONE.into_iter().chain([SHIMMERS[0]]) {
+        let mut stand = PageStand::new(Page { open: open_words, document, at: [7.5, 3., 1., 1.], ..PAGE }, 2.);
+        stand.0.pass(moment(1));
+        stand.change(|page| page.is_late = true);
+        for step in [5, 17, 40, 41] {
+            stand.0.pass(moment(step));
+            let (shown, before) = (stand.0.pixels(), (STAGED.get(), ADVANCED.get()));
+            stand.0.repaint();
+            assert_eq!((STAGED.get(), ADVANCED.get()), (before.0 + 1, before.1));
+            assert!(is_close(&stand.0.pixels(), &shown, 1), "step {step}, {document}");
+        }
+    }
 }
 
 #[test]

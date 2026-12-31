@@ -79,13 +79,6 @@ final class TooltipTests: LoomUITestCase {
         XCTAssertEqual(plain.tooltipNodeScans, 1)
     }
 
-    func testTooltipAndHelpSurviveTheBinaryRoundTrip() throws {
-        for source in ["Text(\"a\").tooltip(\"x\")", "Text(\"a\").help(\"x\")"] {
-            let decoded = try Document(data: try LoomCompiler.compile(source).encoded())
-            XCTAssertTrue(decoded.nodes.contains { $0.prop(.tooltip) != nil }, source)
-        }
-    }
-
     func testReplacingDocumentRefreshesTooltipRegions() throws {
         let view = try makeView(Self.stack)
         let context = LoomUIContext(theme: .light, localize: { $0 })
@@ -133,11 +126,6 @@ final class TooltipTests: LoomUITestCase {
         view.renderMargins = (100, 250)
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 120)
-        let deadline = Date().addingTimeInterval(5)
-        while view.hasPendingPrefetch && Date() < deadline {
-            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
-        }
-        XCTAssertFalse(view.hasPendingPrefetch)
         let renders = view.renderer.renders
         let previous = try XCTUnwrap(region(view, "row 4"))
 

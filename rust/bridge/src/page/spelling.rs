@@ -14,20 +14,34 @@ pub(super) struct Field {
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-#[repr(C)]
 pub(crate) struct Progress {
     revision: usize,
     start: usize,
     end: usize,
-    waiting: bool,
     changed: bool,
     pending: bool,
     tracked: bool,
     settled: bool,
+    pub(crate) word: crate::LoomBridgeAnswer,
+}
+
+impl Progress {
+    pub(super) fn write(&self, out: &mut Writer) -> Option<()> {
+        out.u64(self.revision as u64)?;
+        out.u64(self.start as u64)?;
+        out.u64(self.end as u64)?;
+        let flags = u8::from(self.changed)
+            | (u8::from(self.pending) << 1)
+            | (u8::from(self.tracked) << 2)
+            | (u8::from(self.settled) << 3);
+        out.byte(flags)?;
+        let word = if self.word.state == 0 { self.word.id } else { 0 };
+        out.u64(word)
+    }
 }
 
 impl Field {
-    fn update(&mut self, edit: Option<&TextEdit>, speller: &Speller, waits: bool, lookup: Option<usize>, result: &mut Progress) -> bool {
+    fn update(&mut self, edit: Option<&TextEdit>, speller: &Arc<Speller>, waits: bool, lookup: Option<usize>, result: &mut Progress) -> bool {
         self.left = edit.is_none();
         let letters = edit.and_then(|edit| {
             let text = edit.shared_text();
@@ -47,15 +61,16 @@ impl Field {
         };
         let seen = if lookup.is_some() { 0..usize::MAX } else { self.seen.clone() };
         if let Some(turn) = self.spelling.prepare(edit, result.revision, seen) {
-            let found = crate::spelling::inspect(speller, self.spelling.letters(), &turn, waits);
+            let letters = self.spelling.letters();
+            let found = if waits { crate::spelling::inspect(speller, letters, &turn, true) } else { crate::spelling::checked(speller, letters, &turn) };
             if waits { result.revision = found.revision }
-            result.waiting |= found.is_waiting;
             changed |= self.spelling.finish(found.checked, found.typed, found.misspellings);
         }
         if !self.spelling.composing() {
             result.pending |= self.spelling.waits_in(self.seen.clone());
             if let Some(word) = lookup.and_then(|offset| self.spelling.mark_at(offset)) {
                 (result.start, result.end) = (word.start, word.end);
+                result.word = crate::text_editor::proposal(None, Some(speller.clone()), self.spelling.letters()[word].to_vec());
             }
         }
         changed
@@ -77,7 +92,8 @@ impl Field {
 }
 
 impl LivePage {
-    fn spell(&mut self, speller: &Speller, revision: usize, waits: bool, focused: bool, lookup: Option<usize>) -> Option<Progress> {
+    pub(super) fn spell(&mut self, speller: &Arc<Speller>, revision: usize, waits: bool, focused: bool, lookup: Option<usize>) -> Option<Progress> {
+        let revision = if waits { revision } else { speller.news().0 };
         let mut result = Progress { revision, settled: true, ..Progress::default() };
         let active = if focused && !self.page.types_secret() { self.page.focused_identity() } else { None };
         if let Some(identity) = active
@@ -115,6 +131,11 @@ impl LivePage {
             }
         }
         result.tracked = !self.spelling.is_empty();
+        if !waits {
+            let (latest, is_busy) = speller.news();
+            result.pending |= is_busy || latest != revision;
+            result.revision = latest;
+        }
         Some(result)
     }
 }
@@ -128,15 +149,27 @@ pub(crate) fn check(page: u64, speller: u64, revision: usize, waits: bool, focus
     live.spell(&speller, revision, waits, focused, lookup)
 }
 
+pub struct Spelled {
+    pub revision: usize,
+    pub is_pending: bool,
+    pub is_changed: bool,
+}
+
+pub fn spell_page(page: u64, speller: u64, revision: usize, waits: bool) -> Option<Spelled> {
+    let is_typing = super::program::with_page(page, |page| page.field_edit().is_some_and(|edit| edit.multiline))?;
+    let found = check(page, speller, revision, waits, is_typing, None)?;
+    Some(Spelled { revision: found.revision, is_pending: found.pending, is_changed: found.changed })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use loom_runtime::controls::field::EditKind;
     use loom_spelling::{Dictionary, Script, Turn};
 
-    fn checker() -> Speller {
+    fn checker() -> Arc<Speller> {
         let words = Dictionary::read(b"SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n", b"3\nhello\nworld/S\nthe\n").unwrap();
-        Speller::of(Script::Latin, words)
+        Arc::new(Speller::of(Script::Latin, words))
     }
 
     #[test]

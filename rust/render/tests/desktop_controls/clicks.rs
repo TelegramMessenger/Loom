@@ -6,6 +6,7 @@ use loom_runtime::{
         keyboard::{COMMAND, OPTION, SHIFT},
         wheel::Phase,
     },
+    identity::InstanceId,
     session::Input,
 };
 
@@ -40,6 +41,10 @@ impl Screen {
 
     fn pinch(&mut self, x: f64, y: f64, phase: Phase) {
         self.input(&[Touch::Pinch { kind: Pinch::Magnify, point: Point { x, y }, phase, amount: 0. }]);
+    }
+
+    fn searched(&mut self, x: f64, y: f64) -> Option<InstanceId> {
+        self.page.search_press(Point { x, y }, 1.).unwrap().map(|(field, _)| field)
     }
 
     fn turn_to(&mut self, time: f64, name: &str, on: bool) {
@@ -634,4 +639,103 @@ fn an_explicit_long_press_on_a_transparent_target_still_works() {
     screen.hold_until(100., 100., 1.);
     assert_eq!(screen.take(), ["hold"]);
     screen.up(100., 100.);
+}
+
+#[test]
+fn a_click_and_a_screen_reader_find_the_new_place_while_a_matched_view_moves() {
+    let place = "Rect().fill(\"#0000ff\").matchedGeometry(\"m\").accessibility(\"Box\", role: \"button\").frame(width: 40, height: 40)";
+    let source = format!(
+        "state on = false
+        ZStack(alignment: .topLeading) {{
+            if on {{ {place}.margin(leading: 150, top: 100).animation(\"linear\", duration: 1).onTap {{ emit(\"tap\") }} }} else {{ {place} }}
+        }}.fillWidth().fillHeight()"
+    );
+    let mut screen = open(&source, 200., 160.);
+    screen.set_at(1., "on", Input::Bool(true));
+    screen.frame_at(1.1);
+    screen.click(20., 20.);
+    assert!(screen.events.is_empty(), "{:?}", screen.events);
+    screen.click(170., 120.);
+    assert_eq!(screen.events, ["tap"]);
+    let boxes: Vec<_> = screen.spoken_rows().iter().map(|row| row.frame).filter(|frame| frame.width == 40.).map(|frame| (frame.x, frame.y)).collect();
+    assert_eq!(boxes, [(150., 100.)]);
+}
+
+#[test]
+fn a_click_and_a_screen_reader_meet_the_new_content_during_a_swap() {
+    let mut screen = open(r#"
+        state page = 0
+        ZStack {
+            ZStack {
+                if page == 0 { Text("one").frame(width: 80, height: 40).onTap { emit("old") } }
+                else { Text("two").frame(width: 80, height: 40).onTap { emit("new") } }
+            }.contentTransition("pushFromRight")
+        }.fillWidth().fillHeight()"#, 200., 120.);
+    screen.set("page", Input::Int(1));
+    screen.frame_at(1.);
+    screen.click(100., 60.);
+    assert_eq!(screen.take(), ["new"]);
+    assert_eq!(screen.spoken_rows().iter().map(|row| row.label.as_str()).collect::<Vec<_>>(), ["two"]);
+
+    let mut screen = open("state text = \"one\"\nVStack { Text(text).contentTransition(\"push\").frame(width: 200, height: 100) }", 200., 100.);
+    screen.set("text", Input::Text("two"));
+    screen.frame_at(1.);
+    assert_eq!(screen.spoken_rows().iter().map(|row| row.label.as_str()).collect::<Vec<_>>(), ["two"]);
+}
+
+#[test]
+fn an_empty_counter_says_nothing() {
+    let mut screen = open("VStack { Text(\"\").counter() }", 200., 100.);
+    assert_eq!(screen.spoken_rows().len(), 0);
+}
+
+#[test]
+fn a_rolling_text_is_read_as_its_end() {
+    let mut screen = open("VStack { Text(\"$1,234.56\").roll(pending: true, at: 0) }", 200., 100.);
+    assert_eq!(screen.spoken_rows().iter().map(|row| row.label.as_str()).collect::<Vec<_>>(), ["$1,234.56"]);
+}
+
+#[test]
+fn other_views_leave_the_press_to_the_control_under_them() {
+    let button = r##"Rect().fill("#336699").frame(width: 200, height: 100).onTap { emit("button") }"##;
+    for (control, x) in [
+        (r#"SearchField("Find")"#, 60.),
+        (r#"TokenField("To", text: $text, tokens: [])"#, 60.),
+        (r##"ColorPicker(color: "#ff0000").onChange { emit("color") }"##, 60.),
+        (r#"TimePicker(time: ["hours": 9, "minutes": 5])"#, 160.),
+        ("CodeField(count: 2)", 60.),
+        (r#"KeyEntry(text: "12", selection: [0, 0]).onChange { emit("entry") }"#, 60.),
+    ] {
+        for cover in [
+            button.to_owned(),
+            format!("{button}.aboveNatives().hitThrough()"),
+            format!("{button}.opacity(0).aboveNatives()"),
+            "HStack { Spacer() }.frame(width: 200, height: 100).aboveNatives()".to_owned(),
+        ] {
+            let source = format!("state text = \"\"\nZStack {{ {control}.frame(width: 200, height: 100)\n{cover} }}");
+            let mut screen = open(&source, 200., 100.);
+            screen.tap(x, 50.);
+            assert!(!screen.events.iter().any(|event| event == "button"), "{control} {cover}");
+            assert!(screen.edits() || !screen.events.is_empty() || screen.searched(x, 50.).is_some(), "{control} {cover}");
+        }
+    }
+}
+
+#[test]
+fn a_field_inside_a_view_above_natives_takes_its_press() {
+    let stack = |content: &str| format!(r##"VStack(spacing: 0) {{ {content} }}.background("#336699").aboveNatives()"##);
+    let labelled = |field: &str| format!(r##"ZStack {{ {field}.id("inside").frame(width: 200, height: 100); Text("Name").frame(width: 200, height: 100) }}.background("#336699").aboveNatives()"##);
+    for cover in [
+        stack(r#"SearchField("Name").id("inside").frame(width: 200, height: 100)"#),
+        labelled(r#"TextField("")"#),
+        labelled(r#"SearchField("")"#),
+    ] {
+        let source = format!("ZStack {{ SearchField(\"Find\").frame(width: 200, height: 100)\n{cover} }}");
+        let mut screen = open(&source, 200., 100.);
+        screen.tap(60., 50.);
+        let inside = screen.page.named_instance("inside").unwrap() as usize;
+        let inside = screen.page.session().instances()[inside].identity;
+        let taken = screen.page.focused_identity().or(screen.searched(60., 50.));
+        assert_eq!(taken, Some(inside), "{cover}");
+    }
 }

@@ -197,6 +197,7 @@ pub struct HitWalk {
     ancestors: Vec<u32>,
     pub(crate) panel_point: Option<Point>,
     pub(crate) panel_hits: Vec<Hit>,
+    by_own_paint: bool,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -771,6 +772,44 @@ impl HitWalk {
         .unwrap_or_default()
     }
 
+    pub fn place(&mut self, tree: &HitTree<'_>, root: u32, instance: u32, slid: impl Fn(u32) -> f64) -> Option<crate::display::Affine> {
+        use crate::display::Affine as Place;
+        let mut place = Place::scaled(1., 1.);
+        let mut id = instance;
+        loop {
+            let node = tree.nodes.get(id as usize)?;
+            let f = node.frame;
+            if !node.transparent {
+                if id != instance {
+                    if let Some(i) = node.content_pose {
+                        let super::hit::Affine { a, b, c, d, tx, ty } = *tree.content_poses.get(i as usize)?;
+                        place = place.then(Place { a, b, c, d, tx, ty }.inverse()?);
+                    }
+                    if let Some(offset) = node.scroll_offset {
+                        place = place.then(Place::moved(-offset.x, -offset.y));
+                    }
+                }
+                place = place.then(Place::moved(f.x + f.width.min(0.), f.y + f.height.min(0.)));
+            }
+            if let Some(slot) = node.pose
+                && (node.plugin_pose || !node.transparent)
+            {
+                let middle = Point { x: f.x + f.width * 0.5 - slid(id), y: f.y + f.height * 0.5 };
+                place = place.then(tree.poses.get(slot as usize)?.tangent(middle)?);
+            }
+            if id == root {
+                return Some(place);
+            }
+            let parent = node.parent.filter(|parent| *parent < id)?;
+            let above = tree.nodes.get(parent as usize)?;
+            let edge = above.pinned_children.slice(tree.edges)?.iter().chain(above.children.slice(tree.edges)?.iter()).find(|e| e.child == id)?;
+            if let Some(shift) = edge.pinned_shift.map(|s| s.screen(tree.pin_offset)) {
+                place = place.then(Place::moved(0., shift));
+            }
+            id = parent;
+        }
+    }
+
     pub fn point_inside(
         &mut self,
         tree: &HitTree<'_>,
@@ -897,10 +936,14 @@ impl HitWalk {
         if (node.clips || node.scroll_offset.is_some()) && !inside {
             return false;
         }
-        if self.painted_children(tree, &node, inner, budget) {
+        let content = match node.scroll_offset {
+            Some(offset) => Point { x: inner.x + offset.x, y: inner.y + offset.y },
+            None => inner,
+        };
+        if self.painted_children(tree, &node, content, budget) {
             return true;
         }
-        inside && in_shape(&node, inner) && node.paints_at(inner)
+        inside && in_shape(&node, inner) && if self.by_own_paint { node.paints_itself } else { node.paints_at(inner) }
     }
 
     fn header_cover(&mut self, tree: &HitTree<'_>, node: &HitNode, p: Point) -> Option<usize> {
@@ -964,7 +1007,11 @@ impl HitWalk {
         is_raised: impl Fn(u32) -> bool,
     ) -> bool {
         let mut budget = tree.nodes.len();
-        self.foreground_hit_at(tree, root, point, &is_raised, &mut budget)
+        // Raised content takes a press with a gesture even where its box draws nothing.
+        self.by_own_paint = true;
+        let hit = self.foreground_hit_at(tree, root, point, &is_raised, &mut budget);
+        self.by_own_paint = false;
+        hit
     }
 
     fn foreground_hit_at(
@@ -1283,5 +1330,41 @@ mod tests {
             let hit = HitWalk::default().first(&tree, 0, Point { x: 63., y }, |_| true).unwrap();
             assert_eq!((hit.instance, hit.point.x, hit.point.y), expected);
         }
+    }
+
+    #[test]
+    fn painted_hit_applies_scroll_offset_only_to_children() {
+        let mut nodes = [
+            HitNode {
+                frame: rect(0., 0., 100., 100.),
+                children: range(0, 1),
+                ..Default::default()
+            },
+            HitNode {
+                frame: rect(0., 0., 100., 100.),
+                parent: Some(0),
+                children: range(1, 1),
+                scroll_offset: Some(Point { x: 0., y: 200. }),
+                above_natives: true,
+                surface: Surface::Border([4., 0., 0., 0.]),
+                ..Default::default()
+            },
+            HitNode {
+                frame: rect(0., 210., 100., 40.),
+                parent: Some(1),
+                paints_itself: true,
+                ..Default::default()
+            },
+        ];
+        let edges = [
+            HitEdge { child: 1, pinned_shift: None },
+            HitEdge { child: 2, pinned_shift: None },
+        ];
+        let mut walk = HitWalk::default();
+        let ht = tree(&mut nodes, &edges, &[]);
+        assert!(walk.painted_hit(&ht, 1, Point { x: 20., y: 30. }));
+        assert!(walk.foreground_hit(&ht, 0, Point { x: 20., y: 30. }, |i| i == 1));
+        assert!(!walk.painted_hit(&ht, 1, Point { x: 20., y: 80. }));
+        assert!(walk.painted_hit(&ht, 1, Point { x: 20., y: 2. }));
     }
 }

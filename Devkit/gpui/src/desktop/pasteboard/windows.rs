@@ -35,7 +35,7 @@ const PICTURE_LIMIT: usize = 64 << 20;
 const BITMAP_LIMIT: usize = 128 << 20;
 const HEADER: usize = 124;
 const FIELDS: usize = 12;
-const PATIENCE: Duration = Duration::from_millis(100);
+const PATIENCE: Duration = Duration::from_millis(200);
 const PAUSE: Duration = Duration::from_millis(5);
 
 pub(super) trait System: Send + Sync {
@@ -54,6 +54,11 @@ pub(super) trait System: Send + Sync {
 }
 
 type Offers = Vec<(u32, Arc<[u8]>)>;
+
+#[cfg(target_os = "windows")]
+pub(in crate::desktop) fn clean_path(path: &str) -> Option<String> {
+    files::normalize_path(path).map(String::from)
+}
 
 pub(in crate::desktop) fn file_address(path: &str) -> Option<String> {
     files::normalize_path(path).map(|path| types::address(&path))
@@ -124,7 +129,7 @@ impl<S: System> Board<S> {
             return None;
         }
         let done = self.turn(false) == Turn::Done;
-        self.stage.set(if done { Stage::Read } else { Stage::Failed });
+        self.stage.set(if done { Stage::Read } else { Stage::Trying(end) });
         result.filter(|_| done)
     }
 
@@ -165,9 +170,8 @@ impl<S: System> Board<S> {
         }
         contents.sort_by_key(|(name, _)| !MARKS.contains(&name.as_str()));
         let offer = |(name, bytes): (String, Arc<[u8]>)| {
+            let format = taken(&name, &bytes).then(|| self.format(&name)).flatten()?;
             let bytes = if TERMINATED.contains(&name.as_str()) { [&bytes, &[0][..]].concat().into() } else { bytes };
-            let fits = !bytes.is_empty() && bytes.len() <= limit(&name);
-            let format = fits.then(|| self.format(&name)).flatten()?;
             Some((format, bytes))
         };
         contents.into_iter().map(offer).collect()
@@ -257,6 +261,11 @@ impl<S: System> Board<S> {
     pub(super) fn offer(&self, contents: Contents) -> bool {
         self.publish(contents, None)
     }
+}
+
+fn taken(name: &str, bytes: &[u8]) -> bool {
+    let size = bytes.len() + usize::from(TERMINATED.contains(&name));
+    size > 0 && size <= limit(name)
 }
 
 fn limit(name: &str) -> usize {

@@ -90,6 +90,18 @@ fn preedit_then_commit_is_one_undo_step() {
     assert_eq!(edit.selection(), 1..1);
 }
 #[test]
+fn a_marked_selection_follows_the_text_across_normalized_line_breaks() {
+    for (multiline, expected) in [(true, "xA\n!Cy"), (false, "xA!Cy")] {
+        let mut edit = TextEdit::new("xy", 0, multiline);
+        edit.select(1, 1);
+        edit.mark("A\r\nBC", Some(3..4));
+        edit.unmark(&FixtureCharacters).unwrap();
+        replace(&mut edit, None, "!");
+        assert_eq!(edit.text(), expected);
+    }
+}
+
+#[test]
 fn composition_over_selection() {
     let mut edit = TextEdit::new("hello world", 0, false);
     edit.select(5, 0);
@@ -1072,6 +1084,22 @@ fn limited(text: &str, limit: usize) -> TextEdit {
 
 fn write(edit: &mut TextEdit, text: &str) -> bool {
     edit.replace_range(&UNICODE, None, text, EditKind::Other).unwrap()
+}
+
+#[test]
+fn reformatting_an_accent_keeps_the_next_keystroke_after_the_same_letter() {
+    for (typed, at, formatted, expected) in [
+        ("re\u{301}union", 3, "RÉUNION", "RÉ-UNION"),
+        ("réunion", 2, "re\u{301}union", "re\u{301}-union"),
+        ("réunion", 2, "reunion", "reunion-"),
+    ] {
+        let mut field = FieldEditor::new(typed, false, 0, 1);
+        field.edit.select(at, at);
+        let mut synced = crate::controls::caret::SyncedText::default();
+        assert!(synced.receive(&UNICODE, &mut field, formatted).unwrap());
+        assert!(write(&mut field.edit, "-"));
+        assert_eq!(field.edit.text(), expected);
+    }
 }
 
 #[test]

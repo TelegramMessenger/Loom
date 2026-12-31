@@ -407,13 +407,7 @@ public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeRepl
 
     public init() {}
 
-    @inlinable public init(_ array: borrowing [Int32]) {
-        guard let first = array.first else { return }
-        run = loom_document_run(array, array.count)
-        if run == 0 { list = copy array } else { base = first }
-    }
-
-    init(list: [Int32]) { self.list = list.isEmpty ? nil : list }
+    public init(_ list: [Int32]) { self.list = list.isEmpty ? nil : list }
 
     init(run first: Int32, count: Int) {
         base = first
@@ -472,25 +466,13 @@ public struct NodeChildren: RandomAccessCollection, MutableCollection, RangeRepl
     }
 
     public mutating func append(_ newElement: Int32) {
-        if list == nil {
-            if run == 0 {
-                base = newElement
-                run = 1
-                return
-            }
-            if run < UInt16.max, base &+ Int32(run) == newElement, base < Int32.max - Int32(run) {
-                run += 1
-                return
-            }
-            materialize()
-        }
+        materialize()
         list!.append(newElement)
     }
 
     public mutating func replaceSubrange<C: Collection>(_ subrange: Range<Int>, with newElements: C) where C.Element == Int32 {
-        var a = array
-        a.replaceSubrange(subrange, with: newElements)
-        self = NodeChildren(a)
+        materialize()
+        list!.replaceSubrange(subrange, with: newElements)
     }
 
     public mutating func reserveCapacity(_ n: Int) {}
@@ -614,11 +596,10 @@ public struct Handler: Hashable {
     public var parameters: Int
     public var action: Int32
     func arguments(_ values: [Value]) -> [Value] {
-        let plan = loom_handler_arguments(max(0, parameters), values.count)
-        if plan.take == values.count, plan.pad == 0 { return values }
-        var args = Array(values.prefix(plan.take))
-        args.append(contentsOf: repeatElement(.null, count: plan.pad))
-        return args
+        let count = max(0, parameters)
+        if values.count == count { return values }
+        if values.count > count { return Array(values.prefix(count)) }
+        return values + repeatElement(.null, count: count - values.count)
     }
     public init(name: String, parameters: Int, action: Int32) {
         self.name = name
@@ -642,7 +623,7 @@ public struct Action: Hashable {
     public var ops: [ActionOp] { didSet { wireTags = Action.tags(ops) } }
     public var exclusive: Bool
     private(set) var wireTags: UInt32
-    public var isAsync: Bool { loom_document_async(exclusive, wireTags) }
+    public var isAsync: Bool { exclusive || wireTags & ((1 << 14) | (1 << 15) | (1 << 16)) != 0 }
 
     public init(ops: [ActionOp], exclusive: Bool = false) {
         self.init(ops: ops, tags: Action.tags(ops))
@@ -720,13 +701,29 @@ public struct LoomEngineFeature: Hashable, Sendable {
     public let name: String
 }
 
-struct LoomNodeFacts {
+final class LoomNodeFacts {
     let flags: [UInt32]
     let secrets: Set<Int>
     var uses: [(Int, UInt8)]? = nil
     var kinds: UInt64 = 0
     var properties: [UInt32] = []
+    var directMacPage = false
     var features: [LoomEngineFeature] = []
+    var readsImageSizes = false
+    var expressions = 0, actions = 0
+    var exclusive: [Int] = []
+    var opening: [(String, Int)] = []
+    var plan: Int?
+    var program: [UInt8] = []
+
+    init(flags: [UInt32], secrets: Set<Int>) { (self.flags, self.secrets) = (flags, secrets) }
+}
+
+struct LoomPageNames {
+    var images: [String] = [], screens: [String] = [], ids: [String] = [], roles: [String] = []
+    var events: [(String, Int)] = []
+    var calls: [(function: Int, text: String?)] = [], sourceCalls: [(function: Int, text: String?)] = []
+    var fields: [String] = [], soleEvents: [String?] = []
 }
 
 struct LoomNodeFactsBox: Hashable {
@@ -763,7 +760,7 @@ package enum LoomSwiftTrial {
 
 public struct Document: Hashable {
     public static let magic: [UInt8] = Array("LOOM".utf8)
-    public static let formatVersion = DecodeLimits.defaults.version
+    public static let formatVersion: UInt16 = 10
 
     public var title: String { didSet { facts = LoomDocumentFactsBox() } }
     public var state: [StateSlot] { didSet { slotIndex = LoomSlotIndex(state); decoded = LoomNodeFactsBox(); facts = LoomDocumentFactsBox() } }
@@ -796,7 +793,7 @@ public struct Document: Hashable {
         set { symbolSlot.symbols = newValue }
     }
 
-    public init(title: String = "", state: [StateSlot] = [], exprs: [Expr] = [], actions: [Action] = [], nodes: [Node] = [], root: Int32 = 0, functions: [String] = [], handlers: [Handler] = [], sources: [Source] = [], meta: LoomRecord = LoomRecord(), vectors: [LoomVector] = []) {
+    public init(title: String = "", state: [StateSlot] = [], exprs: [Expr] = [], actions: [Action] = [], nodes: [Node] = [Node(kind: .spacer)], root: Int32 = 0, functions: [String] = [], handlers: [Handler] = [], sources: [Source] = [], meta: LoomRecord = LoomRecord(), vectors: [LoomVector] = []) {
         self.init(title: title, state: state, linked: exprs, actions: actions, nodes: nodes, root: root, functions: functions, handlers: handlers, sources: sources, meta: meta, vectors: vectors)
     }
 
@@ -841,6 +838,17 @@ public struct Document: Hashable {
 
     /// In the order in which an add-on's author is told about them.
     public var engineFeatures: [LoomEngineFeature] { nodeFacts.features }
+    package var supportsDirectMacPage: Bool { nodeFacts.directMacPage }
+
+    public var constantImageNames: [String] { names.images }
+
+    package var screenNames: [String] { names.screens }
+
+    public var actionCount: Int { nodeFacts.actions }
+
+    public var hostCalls: [(function: Int, text: String?)] { names.calls }
+
+    public var sourceCalls: [(function: Int, text: String?)] { names.sourceCalls }
 
     public func has(_ kind: NodeKind) -> Bool { nodeFacts.kinds & 1 << kind.rawValue != 0 }
 
@@ -871,6 +879,7 @@ public struct Document: Hashable {
     package var hasScrollPaths: Bool { uses(.scrollPath) }
 
     public var hasFlightTargets: Bool { uses(.flightTarget) }
+    package var hasFlights: Bool { uses(.flightSource, .flightTarget) }
 
     public var usesFractionalFrames: Bool { meta["pixelSnap"] != nil }
 

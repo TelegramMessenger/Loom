@@ -43,12 +43,6 @@ public struct LoomScenario: Equatable {
         let known = libraries.keys.filter { registry.function($0) != nil }
         _ = try LoomToolRequest.run("scenario", ["base": fields, "slots": document.state.map(\.name), "functions": Array(known)])
     }
-
-    mutating func apply(_ values: [String: Value]) throws {
-        self = try Self(LoomScenarioFile.request(["base": fields, "apply": values.mapValues(\.json)]))
-    }
-
-    static let testSetupCommands: Set<String> = ["scenario", "fixture"]
 }
 
 public struct LoomScenarioFile {

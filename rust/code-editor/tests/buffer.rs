@@ -35,6 +35,22 @@ fn typing_pairs_brackets_and_steps_over_the_closer() {
 }
 
 #[test]
+fn return_over_a_selection_indents_between_the_remaining_braces() {
+    let replace = |typed| {
+        let mut code = loom("  VStack {Text()}\r\n", 10);
+        code.select(NsRange::new(10, 6));
+        if typed {
+            code.type_text("\n");
+        } else {
+            code.newline();
+        }
+        (code.text(), code.head())
+    };
+    let expected = ("  VStack {\r\n      \r\n  }\r\n".to_owned(), 18);
+    assert_eq!([replace(false), replace(true)], [expected.clone(), expected]);
+}
+
+#[test]
 fn backspace_removes_an_empty_pair_and_whole_characters() {
     let mut code = loom("()", 1);
     code.delete(Move::Left);
@@ -151,6 +167,15 @@ fn every_edit_is_undone_and_redone_exactly() {
 }
 
 #[test]
+fn word_right_can_cross_an_accented_last_letter() {
+    let mut code = loom("cafe\u{301} x", 3);
+    code.move_caret(Move::WordRight, true);
+    assert_eq!(code.selected_text(), "e\u{301}");
+    code.move_caret(Move::WordRight, false);
+    assert_eq!(code.head(), code.length());
+}
+
+#[test]
 fn a_word_is_deleted_with_the_marks_of_its_last_letter() {
     let mut code = loom("cafe\u{301} x", 0);
     code.delete(Move::WordRight);
@@ -198,6 +223,16 @@ fn a_line_ends_before_its_carriage_return() {
     assert_eq!(code.head(), 4);
     code.newline();
     assert_eq!(code.text(), "ab\r\n\r\ncd");
+}
+
+#[test]
+fn an_emoji_between_words_is_its_own_double_click_target() {
+    let mut code = loom("pay📎now", 8);
+    assert_eq!(code.unit(2, 3), NsRange::new(3, 2));
+    assert_eq!(code.unit(2, 5), NsRange::new(5, 3));
+    code.delete(Move::WordLeft);
+    assert_eq!(code.text(), "pay📎");
+    assert_eq!(loom("a𐐀b", 0).unit(2, 1), NsRange::new(0, 4));
 }
 
 #[test]

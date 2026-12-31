@@ -22,7 +22,7 @@ pub struct TimeFields {
     pub items: Vec<TimeField>,
 }
 
-pub(crate) fn word(session: &Session<'_>, word: &str) -> String {
+pub fn word(session: &Session<'_>, word: &str) -> String {
     let key = format!("VoiceOver.Common.{word}");
     session.translated_text(&key).filter(|name| *name != key).unwrap_or_else(|| word.to_owned())
 }
@@ -76,11 +76,16 @@ pub(crate) fn time_layout(
     Ok(TimeLayout::measured(time(session, instance)?, size, line).ok())
 }
 
-pub(crate) fn change_time(session: &mut Session<'_>, instance: u32, action: AccessAction) -> Result<bool> {
+pub(crate) fn change_time(session: &mut Session<'_>, page: &mut PageLayout, instance: u32, action: AccessAction) -> Result<bool> {
     if !actions::acts(session, instance, key::ON_CHANGE)? {
         return Ok(false);
     }
-    let mut picker = TimePicker::default();
+    let mut idle = TimePicker::default();
+    let picker = if page.time_field(instance).is_some() {
+        page.time_entry().unwrap_or(&mut idle)
+    } else {
+        &mut idle
+    };
     picker.show(time(session, instance)?);
     let next = match action {
         AccessAction::StepField(field, up) => picker.step(field as usize, up, false, true),

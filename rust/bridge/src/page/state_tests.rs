@@ -1,4 +1,5 @@
 mod chat_selection_layout;
+mod flight_deck;
 mod keyed_rows;
 mod row_pins;
 mod patched_reads;
@@ -14,8 +15,51 @@ on more() { rows.append(["id": 7, "text": "made here"]) }
 "#;
 
 #[test]
-fn only_the_direct_mac_host_requests_frames_until_the_slide_finishes() {
+fn the_first_direct_scene_starts_its_clock_and_delivers_ticks() {
     use crate::mac_display::{open_with_controls, slide_tests::accept};
+    let page = PointerPage::at_size(r#"
+        state ticks = 0
+        on tick(dt) { ticks = ticks + 1 }
+        Scene3D(ticks: true, shadows: false) { Mesh(.box) }.frame(width: 100, height: 60)
+    "#, 0, [100, 60], 1., 1 << 25);
+    motion_tests::hosted(page.0);
+    let display = open_with_controls(true).id;
+    for time in [0., 1.01, 1.03, 1.05] {
+        let result = crate::border::loom_ca_present(display, page.0, 1., 0, Some(accept), time);
+        assert_eq!(result & 4, 4, "time {time} status {result}");
+    }
+    crate::with_page_snapshot(page.0, |s| {
+        assert!(s.session.values().integer(s.session.state()[0]).unwrap() > 0);
+    }).unwrap();
+    assert!(crate::free(display));
+}
+
+#[test]
+fn a_growing_pie_chart_stays_drawn_while_its_percentages_change() {
+    use crate::mac_display::{Style, open_with_controls, slide_tests::kind};
+    thread_local! { static SECTORS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+    extern "C" fn sectors(_: usize, event: u32, _: u64, _: u64, _: u32, style: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
+        if event == 0 && kind(style) == 21 { SECTORS.set(SECTORS.get() + 1); }
+        true
+    }
+    let page = PointerPage::at_size(r#"
+        PieChart([["id": "a", "count": 500, "color": "red"], ["id": "b", "count": 300, "color": "blue"]], text: "800 MB").frame(width: 300, height: 200)
+    "#, 0, [300, 200], 1., 1 << 25);
+    motion_tests::hosted(page.0);
+    let display = open_with_controls(true).id;
+    let show = |now| crate::border::loom_ca_present(display, page.0, 2., 0, Some(sectors), now);
+    assert_eq!(show(0.) & 4, 4);
+    for step in 1..=12 {
+        SECTORS.set(0);
+        assert!(show(1. + f64::from(step) / 60.) != crate::FAILED);
+        assert!(SECTORS.get() > 0, "tick {step}");
+    }
+    assert!(crate::free(display));
+}
+
+#[test]
+fn the_direct_mac_host_plays_a_row_slide_without_asking_for_frames() {
+    use crate::mac_display::{open_with_controls, painted_tracks, slide_tests::accept};
     let document = motion_tests::test_document(r##"
         List {
             Rect().fill("#ff0000").frame(width: 120, height: 40).id("row")
@@ -24,7 +68,7 @@ fn only_the_direct_mac_host_requests_frames_until_the_slide_finishes() {
     "##);
     let mut reference = Vec::new();
     for flags in [0, 1 << 25] {
-        let page = host::tests::hosted_document(&document, 1);
+        let page = motion_tests::hosted(host::tests::hosted_document(&document, 1));
         let display = open_with_controls(true).id;
         let show = |now| crate::border::loom_ca_present(display, page, 2., 0, Some(accept), now);
         let surface = list(&[300, 300, 0, 1, 2, flags, 0, 1].map(int));
@@ -33,9 +77,8 @@ fn only_the_direct_mac_host_requests_frames_until_the_slide_finishes() {
         assert_eq!(show(0.), 0);
         assert_eq!(show(f64::NAN), crate::FAILED);
         motion_tests::slide(page, 1., 20.);
-        let requested = if flags == 0 { 0 } else { 4 };
-        assert_eq!(show(0.) & 4, requested);
-        assert_eq!(show(0.), requested);
+        assert_eq!([show(0.), show(0.)], [1, 0]);
+        assert!(painted_tracks(page).contains(&6));
         for (slot, now) in [1.5_f64, 2.1].into_iter().enumerate() {
             if flags == 0 {
                 assert_eq!(show(now), crate::FAILED);
@@ -45,16 +88,41 @@ fn only_the_direct_mac_host_requests_frames_until_the_slide_finishes() {
                 assert!(result < crate::FAILED);
                 reference.push((result, motion_tests::rect(page, "row")));
             } else {
-                assert_eq!(show(now), reference[slot].0 | if now < 2. { 4 } else { 0 });
+                assert_eq!(show(now), reference[slot].0);
                 assert_eq!(motion_tests::rect(page, "row"), reference[slot].1);
             }
             assert!(!host::DISPLAY_TICK.get());
         }
         assert_eq!(show(0.), 0);
+        assert!(!painted_tracks(page).contains(&6));
         assert!(crate::free(page));
         assert_eq!(show(3.), crate::FAILED);
         assert!(crate::free(display));
     }
+}
+
+#[test]
+fn a_changed_page_is_laid_out_by_its_host_before_the_display_ticks_again() {
+    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    let document = motion_tests::test_document(r#"state name = "a"
+        Text(name)"#);
+    let page = host::tests::hosted_document(&document, 1);
+    let display = open_with_controls(true).id;
+    let show = |now| crate::border::loom_ca_present(display, page, 2., 0, Some(accept), now);
+    let render = |now: f64| {
+        let surface = list(&[int(300), int(300), num(now), int(1), int(2), int(1 << 25), int(0), int(1)]);
+        ask(page, &[text("render"), surface, list(&[])])
+    };
+    render(0.).unwrap();
+    assert_eq!(show(0.), 1);
+    assert_ne!(show(1.), crate::FAILED);
+    ask(page, &[text("send"), num(1.), list(&[int(0), int(0), text("a longer name")])]).unwrap();
+    assert_eq!(show(1.1), crate::FAILED);
+    render(1.2).unwrap();
+    assert_eq!(show(0.), 1);
+    assert_ne!(show(1.3), crate::FAILED);
+    assert!(crate::free(page));
+    assert!(crate::free(display));
 }
 
 #[test]
@@ -85,11 +153,11 @@ fn flat_tabs_do_not_enable_the_switch_lens() {
     }
 }
 
-fn int(n: usize) -> Vec<u8> {
+pub(super) fn int(n: usize) -> Vec<u8> {
     [&[3][..], &n.to_le_bytes()].concat()
 }
 
-fn num(n: f64) -> Vec<u8> {
+pub(super) fn num(n: f64) -> Vec<u8> {
     [&[4][..], &n.to_le_bytes()].concat()
 }
 
@@ -1147,6 +1215,100 @@ fn raw_inputs_use_locale_fields_for_numbers_dates_and_amounts() {
 }
 
 #[test]
+fn a_clock_change_reaches_rules_and_pages() {
+    system_formats_after_change(true);
+}
+
+#[test]
+fn a_region_change_reaches_rules_and_pages() {
+    system_formats_after_change(false);
+}
+
+fn system_formats_after_change(changes_zone: bool) {
+    use std::cell::Cell;
+
+    thread_local! { static SETTINGS: Cell<(bool, bool)> = const { Cell::new((false, false)) }; }
+    extern "C" fn locale(_: u64, kind: u32, request: u64, _: usize) {
+        if kind != host::LOCALE_FIELDS { return }
+        let (tokyo, american) = SETTINGS.get();
+        let region = 800_000 + usize::from(american);
+        let zone = 810_000 + usize::from(tokyo);
+        let fields = super::formats::asked(request, |question, arguments| match (question, arguments) {
+            (16, []) => [region, region, region, region, zone, zone].map(int).to_vec(),
+            (9, [Input::Null | Input::Bool(true), Input::Int(from), _]) => {
+                vec![[&[3][..], &from.to_le_bytes()].concat(), int(if tokyo { 32_400 } else { 7_200 })]
+            }
+            (0, [Input::Int(1250), ..]) => vec![text(if american { "1,250" } else { "1.250" })],
+            (1, [_, _, Input::Int(0), Input::Int(1), ..]) => vec![text(match (tokyo, american) {
+                (false, false) => "12:34",
+                (false, true) => "12:34 PM",
+                (true, false) => "19:34",
+                (true, true) => "7:34 PM",
+            })],
+            (1, [_, _, Input::Int(1), Input::Int(0), ..]) => vec![text(if american { "12/31/26" } else { "31.12.26" })],
+            (3, [Input::Text("j"), Input::Null]) => vec![text(if american { "h a" } else { "HH" })],
+            _ => vec![],
+        });
+        if let Some(fields) = fields {
+            host::answer(request, Some(&[b"LPI1".to_vec(), list(&fields)].concat()));
+        }
+    }
+
+    let source = r#"
+        import format
+        import time
+        state decision = ""
+        func formats(ts) = "\(dateParts(ts).hour)|\(time.dateParts(ts).hour)|\(time.dayStart(2026, 12, 31))|\(format.time(ts))|\(formatNumber(1250))|\(formatDate(ts, "short"))|\(uses12HourClock())|\(dateParts(1798642800).day)"
+        on decide() { decision = formats(1798713240) }
+        Text(formats(1798713240))
+    "#;
+    let document = motion_tests::test_document(source);
+    let open = |rules| {
+        let mut fields = vec![list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")];
+        if rules { fields.push(text("rule")); }
+        let page = open_hosted(Some(&document), 2, Some(&commands(&fields)), host::Asker::new(0, locale));
+        assert_eq!(page.state, crate::DONE);
+        page.id
+    };
+    SETTINGS.set((false, false));
+    let rules = open(true);
+    let page = open(false);
+    let run = |expected: &str| {
+        let result = ask(rules, &[text("rule"), int(1), text("decide"), list(&[]), int(0)]).unwrap();
+        let actual = std::str::from_utf8(&result[13..]).unwrap();
+        assert_eq!(actual, expected, "rule output");
+    };
+    let shown = |page, expected| {
+        let actual = super::with_page_snapshot(page, |snapshot| {
+            let label = snapshot.session.properties().iter().find(|property| property.key == 0).unwrap();
+            snapshot.session.values().text(label.value).unwrap()
+        }).unwrap();
+        assert_eq!(actual, expected, "page text");
+    };
+    let before = "12|12|1798668000|12:34|1.250|31.12.26|false|30";
+    run(before);
+    shown(page, before);
+    let after = if changes_zone { "19|19|1798642800|19:34|1.250|31.12.26|false|31" }
+        else { "12|12|1798668000|12:34 PM|1,250|12/31/26|true|30" };
+    SETTINGS.set((changes_zone, !changes_zone));
+    let refresh = [text("send"), vec![0], list(&[int(10)])];
+    let handle = crate::find::<super::PageHandle>(rules).unwrap();
+    let notice = {
+        let _busy = handle.lock().unwrap();
+        step(0, Some(&[b"LPS1LPI1".to_vec(), list(&refresh)].concat()), Output::Advance)
+    };
+    ask(page, &refresh).unwrap();
+    shown(page, after);
+    assert!(crate::free(page));
+    let reopened = open(false);
+    shown(reopened, after);
+    run(after);
+    assert_eq!(notice.state, crate::DONE);
+    assert!(crate::free(reopened));
+    assert!(crate::free(rules));
+}
+
+#[test]
 fn raw_currency_percent_sizes_and_days_use_fields_on_open_and_update() {
     extern "C" fn locale(_: u64, kind: u32, request: u64, _: usize) {
         if kind != host::LOCALE_FIELDS { return }
@@ -1706,7 +1868,7 @@ impl PointerPage {
         self.send_at(kind, at, extra, 2.)
     }
 
-    fn send_at(&self, kind: usize, at: [f64; 2], extra: &[Vec<u8>], now: f64) -> Vec<u8> {
+    pub(super) fn send_at(&self, kind: usize, at: [f64; 2], extra: &[Vec<u8>], now: f64) -> Vec<u8> {
         let [x, y] = at.map(num);
         let command = if kind == 0 { "pointerDown" } else { "pointer" };
         let input = list(&[&[int(kind), x.clone(), y.clone()][..], extra].concat());
@@ -1944,6 +2106,107 @@ fn the_direct_mac_host_returns_short_pages_to_the_top_and_keeps_real_travel() {
 }
 
 #[test]
+fn the_direct_mac_host_hands_off_pinned_rows_and_commits_once_on_release() {
+    let page = PointerPage::at_size(r#"
+        state result = ""
+        ScrollView {
+            List(spacing: 0) {
+                Rect().frame(height: 20).fillWidth()
+                for row in ["a", "b", "c", "pending"] key row {
+                    Rect().fill(.accent).frame(height: 60).fillWidth().id(row).moveDisabled(row == "pending")
+                }.rowHeight(60).onMove { result = result + "\(from)>\(to)" }
+            }
+        }.fillWidth().fillHeight()
+    "#, 0, [300, 320], 1., (1 << 24) | (1 << 25));
+    motion_tests::hosted(page.0);
+    let moving = || {
+        let handle = crate::find::<super::PageHandle>(page.0).unwrap();
+        let guard = handle.lock().unwrap();
+        let page = &guard.as_ref().unwrap().page;
+        (page.lifted_row_hole(), page.host_motion_schedule().0)
+    };
+    let result = || ask(page.0, &[text("read"), int(0)]).unwrap();
+    let display = crate::mac_display::open_with_controls(true).id;
+    let handoff = || {
+        let shown = crate::border::loom_ca_present(display, page.0, 2., 0, Some(crate::mac_display::slide_tests::accept), 0.);
+        assert_ne!(shown, crate::FAILED);
+        assert_eq!(shown & 4, 0, "a native row flight must not keep the display link running");
+    };
+    page.send_at(0, [150., 50.], &[int(1)], 2.);
+    page.send_at(6, [150., 120.], &[int(3)], 2.1);
+    assert_eq!(moving(), (Some(1), false));
+    handoff();
+    assert!(crate::mac_display::painted_tracks(page.0).contains(&6));
+    page.send_at(6, [150., 232.], &[int(3)], 2.35);
+    assert_eq!(moving(), (Some(2), false));
+    assert_eq!(result(), text(""));
+    page.send_at(1, [150., 232.], &[vec![0], vec![1]], 2.62);
+    assert_eq!(moving(), (None, false));
+    assert_eq!(result(), text("0>2"));
+    handoff();
+    let tracks = crate::mac_display::painted_tracks(page.0);
+    assert!(tracks.contains(&6), "{tracks:?}");
+    super::advance_display(page.0, 3.).unwrap();
+    assert_eq!(result(), text("0>2"));
+    assert!(!crate::mac_display::painted_tracks(page.0).contains(&6));
+    page.send_at(0, [150., 50.], &[int(1)], 4.);
+    page.send_at(6, [150., 120.], &[int(3)], 4.1);
+    page.send_at(1, [150., 120.], &[vec![0], vec![2]], 4.2);
+    assert_eq!(moving(), (None, false));
+    assert_eq!(result(), text("0>2"));
+    assert!(crate::free(display));
+}
+
+#[test]
+fn the_direct_mac_host_holds_one_row_and_plays_its_release_on_the_display() {
+    let page = PointerPage::at_size(r#"
+        state picked = ""
+        VStack(spacing: 0) {
+            for row in ["a", "b"] key row {
+                Rect().frame(width: 300, height: 62)
+                    .reveal(leading: [["id": "read", "title": "Read"]], trailing: [["id": "pin", "title": "Pin"]]) { picked = row + action }.id(row)
+            }
+        }
+    "#, 0, [300, 124], 1., (1 << 24) | (1 << 25));
+    motion_tests::hosted(page.0);
+    let rows = || {
+        let handle = crate::find::<super::PageHandle>(page.0).unwrap();
+        let guard = handle.lock().unwrap();
+        let page = &guard.as_ref().unwrap().page;
+        (page.host_swipe_rows(), page.held_swipe())
+    };
+    let swipe = |now: f64, y: f64, dx: f64, id: &str| {
+        for (i, phase) in [1, 4, 4, 8].into_iter().enumerate() {
+            let result = page.send_at(3, [150., y], &[num(if phase == 8 { 0. } else { dx }), int(0), int(phase), int(0), vec![2], int(0), vec![2]], now + i as f64 * 0.09);
+            assert_ne!(result[result.len() - 17] & 4, 0, "unclaimed {id} phase {phase}");
+            let (shown, held) = rows();
+            assert_eq!(held.is_some(), phase != 8);
+            let active = shown.iter().filter(|r| r.active).collect::<Vec<_>>();
+            assert_eq!(active.len(), 1);
+            assert_eq!(active[0].name, id);
+            if phase == 8 { assert!(active[0].open); }
+        }
+        let tracks = crate::mac_display::painted_tracks(page.0);
+        assert!(tracks.contains(&0), "{tracks:?}");
+        let handle = crate::find::<super::PageHandle>(page.0).unwrap();
+        let mut lock = handle.lock().unwrap();
+        let page = &mut lock.as_mut().unwrap().page;
+        assert!(!page.host_motion_schedule().0);
+        assert!(page.settling_rows().iter().any(|row| row.duration > 0. && row.offsets.len() > 2));
+    };
+    let press = |time, at, action| {
+        page.send_at(0, at, &[int(1)], time);
+        page.send_at(1, at, &[vec![0], vec![1]], time + 0.1);
+        assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), text(action));
+    };
+    swipe(2., 31., 19., "a");
+    swipe(4., 93., -19., "b");
+    press(6., [268., 93.], "bpin");
+    swipe(8., 31., 19., "a");
+    press(10., [30., 31.], "aread");
+}
+
+#[test]
 fn the_direct_mac_host_keeps_a_wheel_step_that_moved_its_list() {
     let page = PointerPage::at_size(r#"
         ScrollView { Rect().frame(width: 100, height: 300) }.fillWidth().fillHeight().id("target")
@@ -1952,7 +2215,7 @@ fn the_direct_mac_host_keeps_a_wheel_step_that_moved_its_list() {
     let outside = [at[0] + 100., at[1]];
     for (time, point, handled) in [(2., outside, false), (3., at, true), (3.01, outside, true), (4., outside, false)] {
         let result = page.send_at(3, point, &[int(0), num(-50.), int(0), int(0), vec![2], int(0), vec![1]], time);
-        let [.., flags, 0, 0, 0, 0, _, _, _, _, _, _, _, _] = result.as_slice() else { panic!("invalid wheel reply") };
+        let [.., flags, 0, 0, 0, 0, _, _, _, _, _, _, _, _, _, _, _, _] = result.as_slice() else { panic!("invalid wheel reply") };
         assert_eq!(flags & 4 != 0, handled, "wheel at {time}");
     }
 }
@@ -1966,7 +2229,7 @@ fn slider_input_delivers_every_vertical_wheel_step() {
     let at = page.center();
     for dy in [6, 200] {
         let result = page.send(3, at, &[int(0), int(dy), int(0), int(0), vec![2], int(0), vec![1]]);
-        let [.., flags, 0, 0, 0, 0, _, _, _, _, _, _, _, _] = result.as_slice() else { panic!("invalid wheel reply") };
+        let [.., flags, 0, 0, 0, 0, _, _, _, _, _, _, _, _, _, _, _, _] = result.as_slice() else { panic!("invalid wheel reply") };
         assert_ne!(flags & 4, 0);
     }
     assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), list(&[num(0.6), num(1.)]));
@@ -2200,12 +2463,7 @@ fn page_pointer_dispatches_only_the_hit_text_and_tracks_hover() {
         assert_eq!(value(0), text(expected));
         if hit == 2 {
             assert!(probe("concealed").is_none());
-            let handle = crate::find::<super::PageHandle>(page.0).unwrap();
-            let mut guard = handle.lock().unwrap();
-            let page = &mut guard.as_mut().unwrap().page;
-            let target = page.named_instance("target").unwrap() as usize;
-            let identity = page.snapshot().unwrap().session.instances()[target].identity;
-            assert!(release.ends_with(&identity.0.to_le_bytes()));
+            assert!(release.ends_with(b"\x04\0\0\0body"));
         }
         if hit == 3 { assert_eq!(value(2), int(9)); }
         assert_eq!(value(1), int(0));
@@ -2368,7 +2626,7 @@ fn replay_holds(recording: &str, open: impl Fn() -> PointerPage) -> usize {
                         let reply = page.send_at(0, at, &[int(1)], now);
                         let (&glass, body) = reply.split_last().unwrap();
                         assert!(matches!(glass, 0 | 2), "{name}: {event}");
-                        let delay = f64::from_le_bytes(*body.last_chunk().unwrap());
+                        let delay = f64::from_le_bytes(*body[..body.len() - 4].last_chunk().unwrap());
                         let (pressed, _) = looks.split_once(" | ").unwrap();
                         let expected = match pressed {
                             "-" | "tap" | "inner" | "inner-text-0" | "inner-search-1" => -1.,
@@ -2581,6 +2839,20 @@ fn page_pointer_scrub_hover() {
 }
 
 #[test]
+fn a_skin_without_a_hover_width_widens_the_knob_to_the_default() {
+    let page = motion_tests::test_page(r#"Scroll { Rect().frame(height: 1000) }"#);
+    for (width, hovered) in [(8., 8.), (3., 7.)] {
+        let style = [num(width), vec![0], num(2.), num(2.), vec![0], vec![0], num(1.), num(0.25), vec![0]];
+        let surface = list(&[&[200, 200, 1, 1, 1, 0, 0, 0].map(int)[..], &[vec![0], vec![0], list(&[]), vec![0], vec![0], vec![0], list(&style)]].concat());
+        ask(page, &[text("render"), surface, list(&[])]).unwrap();
+        let geometry = [200., 200., 1000., 0., 1., 0., 0., 0., 0.].map(Input::Double);
+        let knobs = super::queries::query(page, &[&[Input::Text("barKnobs")][..], &geometry].concat()).unwrap();
+        let knob_width = |at: usize| f64::from_le_bytes(knobs[8 * at..8 * at + 8].try_into().unwrap());
+        assert_eq!([knob_width(2), knob_width(7)], [width, hovered]);
+    }
+}
+
+#[test]
 fn page_pointer_scroll_bar() {
     let page = PointerPage::open(r#"ScrollView { Rect().frame(width: 90, height: 500).id("target") }.fillWidth().fillHeight()"#);
     let start = page.center()[1];
@@ -2588,6 +2860,34 @@ fn page_pointer_scroll_bar() {
     page.send(1, [95., 58.], &[vec![0], vec![1]]);
     assert!(page.center()[1] < start);
     page.exercise_at([95., 35.]);
+}
+
+#[test]
+fn direct_scroll_thumb_matches_the_styled_track_and_releases_hover() {
+    use loom_runtime::model::Frame;
+    let page = PointerPage::open(r#"ScrollView { Rect().frame(width: 90, height: 400) }.fillWidth().fillHeight().id("target")"#);
+    motion_tests::hosted(page.0);
+    let mut settings = [100, 80, 2, 1, 2, 1 << 25, 0, 0].map(int).to_vec();
+    let mut style = [4, 8, 2, 2, 4, 4].map(int).to_vec();
+    style.extend([num(0.6), num(0.2), list(&[int(1), int(0), int(0), num(0.5)])]);
+    settings.extend([vec![0], vec![0], list(&[]), vec![0], vec![0], vec![0], list(&style)]);
+    ask(page.0, &[text("render"), list(&settings), list(&[])]).unwrap();
+    let scroll = super::scroll_instance(page.0, Some("target")).unwrap() as usize;
+    let thumb = || super::with_page_snapshot(page.0, |s| {
+        let e = s.layout.element(scroll).unwrap();
+        s.layout.native_scroller(e, Frame { width: 100., height: 80., ..Default::default() })
+    }).unwrap();
+    assert!(thumb().is_none());
+    page.send(3, [30., 40.], &[int(0), num(-60.), int(0), int(0), vec![2], int(0), vec![1]]);
+    let (shell, color, fade) = thumb().unwrap();
+    assert_eq!((shell.frame.x, shell.frame.width, shell.frame.y > 4.), (94., 4., true));
+    assert_eq!(color, [1., 0., 0., 0.5]);
+    assert_eq!(fade, Some([2.6, 0.2]));
+    page.send(2, [96., 16.], &[vec![0], vec![1]]);
+    let (shell, _, fade) = thumb().unwrap();
+    assert_eq!((shell.frame.width, fade), (8., None));
+    page.send(2, [30., 40.], &[vec![0], vec![1]]);
+    assert!(thumb().unwrap().2.is_some());
 }
 
 #[test]
@@ -6026,6 +6326,53 @@ fn rows_that_share_a_large_list_are_kept_when_only_the_window_moves() {
     assert!(crate::free(page));
 }
 
+fn nested_rows(rows: usize, levels: usize) -> u64 {
+    let looks = [".foreground(.accent)", ".font(size: 13)", "", ".font(size: 14, weight: .bold)"];
+    let mut row = "Rect()".to_string();
+    for level in 0..levels {
+        row = format!("VStack {{ Rect() {row} }}{}", looks[level % 4]);
+    }
+    motion_tests::test_page(&format!("VStack {{ Rect() VStack {{ for n in range({rows}) key n {{ {row} }} }}.monospaced(true) }}.font(size: 20)"))
+}
+
+fn check_captured(session: &loom_runtime::session::Session<'_>, captured: &super::projection::Projection) -> (usize, usize) {
+    let (mut elements, mut levels) = (0, 0);
+    for (at, item) in session.instances().iter().enumerate() {
+        let Some(mut fields) = captured.fields(item.identity) else {
+            assert_eq!(item.locals.count, 0);
+            continue;
+        };
+        let before = host::LEVELS_READ.get();
+        let mut whole = Vec::new();
+        host::append_inspected(session, at as u32, &mut whole).unwrap();
+        (elements, levels) = (elements + 1, levels + host::LEVELS_READ.get() - before);
+        assert_eq!(fields.next_back().unwrap(), whole, "element {at}");
+    }
+    (elements, levels)
+}
+
+#[test]
+fn elements_take_the_values_from_above_their_parent_without_reading_them_again() {
+    let page = nested_rows(30, 12);
+    super::with_page_snapshot(page, |s| {
+        let mut kept = Vec::new();
+        host::LEVELS_READ.set(0);
+        let all = super::projection::Projection::capture(s.session, None, None, &mut kept).unwrap();
+        let read = host::LEVELS_READ.get();
+        let (elements, levels) = check_captured(s.session, &all);
+        assert_eq!(elements, 30 * 26);
+        assert!(levels > 7 * elements, "{levels} levels above {elements} elements");
+        assert!(read <= elements + 2 * 30, "{read} levels read for {elements} elements");
+        for step in [2, 3, 7] {
+            let mut kept: Vec<_> = (0..s.session.instances().len()).map(|at| at % step == 0).collect();
+            let some = super::projection::Projection::capture(s.session, Some(&all), None, &mut kept).unwrap();
+            assert_eq!(check_captured(s.session, &some), (elements, levels));
+            assert!(kept.iter().zip(s.session.instances()).all(|(&kept, item)| kept || item.locals.count == 0));
+        }
+    }).unwrap();
+    assert!(crate::free(page));
+}
+
 #[test]
 fn elements_are_sent_again_only_when_their_own_list_changes() {
     let page = motion_tests::test_page(r#"
@@ -6611,4 +6958,136 @@ Text("")
     for id in [first, second, scope] {
         assert!(crate::free(id));
     }
+}
+
+#[test]
+fn a_scroll_bar_is_pressed_alone_jumps_with_option_and_is_named_to_pointer_moves() {
+    let page = motion_tests::test_page(r#"Scroll { VStack(spacing: 0) { for i in range(50) key i { Rect().frame(height: 20) } } }.id("list")"#);
+    let draw = |width: f64, viewport: usize, insets: [f64; 2]| {
+        let style = [num(width), num(16.), num(4.), num(2.), vec![0], vec![0], num(1.), num(0.25), vec![0]];
+        let surface = list(&[&[viewport, 200, 1, 1, 1, 0, 0, 0].map(int)[..], &[vec![0], vec![0], list(&[]), vec![0], vec![0], vec![0], list(&style), num(0.), list(&insets.map(num))]].concat());
+        ask(page, &[text("render"), surface, list(&[])])
+    };
+    let render = |insets| assert!(draw(14., 200, insets).is_some());
+    let pointer = |event: &[Vec<u8>], [x, y]: [f64; 2], modifiers: u32| {
+        ask(page, &[text("pointer"), list(event), num(x), num(y), int(modifiers as usize), num(1.), vec![1], num(3.), num(0.)]).unwrap()
+    };
+    let named = |reply: Vec<u8>| u32::from_le_bytes(reply[reply.len() - 4..].try_into().unwrap());
+    let hover = |[x, y]: [f64; 2]| named(pointer(&[int(2), num(x), num(y), vec![0], vec![1]], [x, y], 0));
+    let cursor = |[x, y]: [f64; 2]| super::queries::query(page, &[Input::Text("cursor"), Input::Double(x), Input::Double(y),
+        Input::Bool(true), Input::Bool(false), Input::Null, Input::Bool(false), Input::Bool(false), Input::Bool(false)]);
+    let release = |[x, y]: [f64; 2]| named(pointer(&[int(1), num(x), num(y), vec![0], vec![1]], [x, y], 0));
+    let read = || {
+        let handle = crate::find::<super::PageHandle>(page).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let held = &mut guard.as_mut().unwrap().page;
+        let list = held.named_instance("list").unwrap();
+        let shown = held.snapshot().unwrap().layout;
+        (list, shown.layout.tree.scroll(shown.element(list as usize).unwrap()).unwrap().offset.y)
+    };
+    render([0.; 2]);
+    let at = read().0;
+    assert_eq!(hover([195., 100.]), at);
+    assert_eq!(hover([100., 100.]), u32::MAX);
+    assert_eq!(cursor([195., 100.]).unwrap(), [0u32, at].map(u32::to_le_bytes).concat());
+    assert!(cursor([100., 100.]).is_none());
+
+    pointer(&[int(28), num(100.), num(150.)], [100., 150.], 0);
+    assert_eq!(read().1, 0.);
+    pointer(&[int(0), num(100.), num(150.), int(1)], [100., 150.], loom_runtime::controls::keyboard::OPTION);
+    release([100., 150.]);
+    assert_eq!(read().1, 0.);
+    pointer(&[int(28), num(195.), num(150.)], [195., 150.], 0);
+    let paged = read().1;
+    assert!(paged > 0. && paged < 400., "{paged}");
+    assert_eq!(release([100., 100.]), u32::MAX);
+    pointer(&[int(28), num(195.), num(100.)], [195., 100.], loom_runtime::controls::keyboard::OPTION);
+    assert_eq!(read().1, 400.);
+    assert_eq!(release([195., 100.]), at);
+    pointer(&[int(0), num(195.), num(180.), int(1)], [195., 180.], loom_runtime::controls::keyboard::OPTION);
+    assert_eq!(read().1, 800.);
+    release([195., 180.]);
+
+    render([12., 16.]);
+    for (point, bar) in [([195., 11.], u32::MAX), ([195., 12.], at), ([195., 184.], u32::MAX), ([180., 50.], at), ([179., 50.], u32::MAX)] {
+        assert_eq!(hover(point), bar, "{point:?}");
+    }
+    pointer(&[int(28), num(195.), num(12.)], [195., 12.], loom_runtime::controls::keyboard::OPTION);
+    release([100., 100.]);
+    assert_eq!(read().1, 0.);
+    pointer(&[int(28), num(195.), num(46.)], [195., 46.], 0);
+    assert_eq!(read().1, 0.);
+    pointer(&[int(6), num(195.), num(184.), num(3.)], [195., 184.], 0);
+    assert_eq!(read().1, 800.);
+    release([100., 100.]);
+
+    assert!(draw(-1., 200, [0.; 2]).is_some());
+    assert_eq!([hover([195., 100.]), hover([181., 100.])], [at, u32::MAX]);
+    assert!(draw(14., 20_000_000, [0.; 2]).is_none());
+    assert!(crate::free(page));
+}
+
+#[test]
+fn an_option_click_on_a_field_or_selectable_text_is_a_plain_click() {
+    let [plain, option] = [0, loom_runtime::controls::keyboard::OPTION].map(|modifiers| {
+        let page = PointerPage::open(r#"state query = "some typed words" VStack(spacing: 0) {
+            TextField("Name", text: $query).frame(width: 90, height: 30)
+            Text("selectable words").selectable().frame(width: 90, height: 30)
+        }"#);
+        let send = |command: &str, event: &[Vec<u8>], [x, y]: [f64; 2], modifiers: u32| {
+            ask(page.0, &[text(command), list(event), num(x), num(y), int(modifiers as usize), num(2.), vec![2], int(3), int(0)])
+        };
+        [[10., 20.], [80., 20.], [10., 55.], [80., 55.]].map(|[x, y]| {
+            let down = send("pointerDown", &[int(0), num(x), num(y), int(1)], [x, y], modifiers);
+            let up = send("pointer", &[int(1), num(x), num(y), vec![0], vec![1]], [x, y], 0);
+            [down, up]
+        })
+    });
+    assert!(plain.iter().flatten().all(Option::is_some), "{plain:?}");
+    assert_eq!(plain, option);
+}
+
+#[test]
+fn a_part_that_lifts_out_of_its_block_leaves_from_where_the_path_put_it() {
+    use loom_render::geometry::Affine;
+    use loom_runtime::model::Frame;
+    let page = PointerPage::at_size(r#"
+        state y = 0
+        state turned = false
+        on turn() { withAnimation(1) { turned = !turned } }
+        ZStack(alignment: .topLeading) {
+            ScrollView(offset: $y) { Rect().frame(height: 2000).fillWidth().onTap { emit("page") } }.fillWidth().fillHeight().id("scroll")
+            if !turned {
+                ZStack(alignment: .topLeading) {
+                    Image("part").frame(width: 40, height: 40).scrollPath(offset: 0, at: [0, 200], x: [0, 30]).transition("|fade/1/linear+blur8+lift")
+                }.scrollPath(offset: 0, at: [0, 200], y: [0, 100]).transition("|fade/0.2/linear")
+            }
+        }.fillWidth().fillHeight()
+    "#, 0, [200, 300], 0., 4096 | 64 | 16);
+    let at = crate::with_page_snapshot(page.0, |s| s.session.instances().iter()
+        .position(|i| i.kind == loom_runtime::layout::tree::Kind::Scroll as u8).unwrap()).unwrap();
+    let draw = |now, delta| {
+        let surface = list(&[int(200), int(300), num(now), int(1), int(1), int(4096 | 64 | 16), int(0), int(0)]);
+        let scroll = if delta != 0. { vec![list(&[int(at), num(delta)])] } else { Vec::new() };
+        ask(page.0, &[text("render"), surface, list(&scroll)]).unwrap();
+    };
+    draw(0.001, 200.);
+    let offset = crate::with_page_snapshot(page.0, |shown| shown.layout.layout.offset(shown.layout.element(at).unwrap()).y).unwrap();
+    assert_eq!(offset, 200.);
+    let mut places = Vec::new();
+    let mut now = 0.001;
+    for (turned, time) in [(false, 1.), (true, 1.), (true, 1.5)] {
+        ask(page.0, &[text("send"), num(now), list(&[int(0), int(1), vec![if turned { 2 } else { 1 }]])]).unwrap();
+        draw(time, 0.);
+        now = time;
+        let art = super::queries::query(page.0, &[Input::Text("presentedArt")]).unwrap();
+        let mut reply = super::stage::Reply(&art);
+        while !reply.0.is_empty() {
+            reply.text();
+            let [a, b, c, d, tx, ty, width, height, _opacity] = reply.numbers();
+            reply.byte();
+            places.push(Affine { a, b, c, d, tx, ty }.bounds(Frame { x: 0., y: 0., width, height }));
+        }
+    }
+    assert_eq!(places, [Frame { x: 30., y: 100., width: 40., height: 40. }; 3]);
 }

@@ -30,9 +30,10 @@ pub struct MediaPlayers {
     now: f64,
     is_active: bool,
     moves: bool,
-    loops: Vec<(u32, frame_pictures::ResidentLoop, bool)>,
+    loops: Vec<(u32, frame_pictures::ResidentLoop)>,
     reserved: HashMap<u64, frame_pictures::Reservation>,
     retained: bool,
+    next_frame: Option<f64>,
     generation: u64,
     owner: u64,
     pub options: u8,
@@ -102,6 +103,7 @@ impl MediaPlayers {
         self.loops.clear();
         for slot in self.reserved.values_mut() { slot.shown = false; }
         self.retained = false;
+        self.next_frame = None;
         if self.owner != 0 {
             frame_pictures::begin(self.owner, is_active || self.options & 1 != 0);
         }
@@ -121,19 +123,25 @@ impl MediaPlayers {
         }
         self.shown.insert(element);
         let moving = shown.moves && (emits || !shown.identical_frames);
-        self.moves |= moving && (emits || image.id == 0);
+        self.moves |= moving && image.id == 0;
         if image.id != 0 {
             let streamed = moving && !emits;
+            if moving && emits {
+                let mut cycle = frame_pictures::ResidentLoop::new(self.owner, element);
+                cycle.reports = true;
+                self.loops.push((image.id, cycle));
+            }
+            if streamed { super::hosted::set_playing(image.id); }
             if in_view && let Some(slot) = self.reserved.get_mut(&element) {
                 let mut cycle = frame_pictures::ResidentLoop::new(self.owner, element);
                 if slot.fade(&mut cycle, name, [width, height]) {
                     cycle.restages = !streamed;
                     cycle.reduced = self.options & 4 != 0 || !(self.is_active || self.options & 1 != 0);
-                    self.loops.push((image.id, cycle, true));
+                    self.loops.push((image.id, cycle));
                     return image;
                 }
             }
-            if streamed { self.loops.push((image.id, frame_pictures::ResidentLoop::new(self.owner, element), in_view)); }
+            if streamed { self.loops.push((image.id, frame_pictures::ResidentLoop::new(self.owner, element))); }
         }
         image
     }
@@ -155,13 +163,14 @@ impl MediaPlayers {
         slot.shown = true;
         let image = slot.picture.slot(size);
         if image.id != 0 {
+            super::hosted::set_playing(image.id);
             let mut cycle = frame_pictures::ResidentLoop::new(self.owner, element);
             if outline {
                 cycle.outline = slot.picture.0;
                 cycle.reduced = self.options & 4 != 0 || !(self.is_active || self.options & 1 != 0);
                 cycle.restages = !live;
             }
-            self.loops.push((image.id, cycle, true));
+            self.loops.push((image.id, cycle));
         }
         image
     }
@@ -246,26 +255,39 @@ impl MediaPlayers {
 
     pub(crate) fn retain_loops(&mut self, is_staged: impl Fn(u32) -> bool, mut play: impl FnMut(u32, frame_pictures::ResidentLoop, f64) -> bool) {
         let mut playing = HashSet::new();
-        self.retained = true;
-        for &(id, cycle, in_view) in &self.loops {
-            if !in_view && !is_staged(id) { continue; }
+        (self.retained, self.next_frame) = (true, None);
+        for &(id, cycle) in &self.loops {
+            if !cycle.reports && !is_staged(id) { continue; }
+            let wait = || match cycle.sample(0.) {
+                Some((current, wait)) if current == id => wait,
+                Some(_) => 0.,
+                None => f64::INFINITY,
+            };
+            if cycle.reports {
+                let wait = Some(wait()).filter(|wait| wait.is_finite()).unwrap_or(1. / 60.);
+                self.next_frame = Some(self.next_frame.map_or(wait, |next| next.min(wait)));
+                continue;
+            }
             self.retained &= if !playing.insert(id) {
                 cycle.shared()
             } else if cycle.restages || cycle.arrival.is_none() && self.reserved.contains_key(&cycle.address().1) {
-                play(id, cycle, f64::INFINITY)
+                play(id, cycle, f64::INFINITY) || !cycle.restages
             } else {
-                let wait = match cycle.sample(0.) {
-                    Some((current, wait)) if current == id => wait,
-                    Some(_) => 0.,
-                    None => f64::INFINITY,
-                };
-                play(id, cycle, wait)
+                let wait = wait();
+                let plays = play(id, cycle, wait);
+                let waits = !plays && wait > 0. && wait.is_finite();
+                if waits { self.next_frame = Some(self.next_frame.map_or(wait, |next| next.min(wait))); }
+                plays || waits
             };
         }
     }
 
+    pub(crate) fn next_frame(&self) -> Option<f64> {
+        self.next_frame
+    }
+
     pub fn moves(&self) -> bool {
-        self.moves || !self.retained && self.loops.iter().any(|(_, cycle, _)| !cycle.restages && (cycle.arrival.is_some() || !self.reserved.contains_key(&cycle.address().1)))
+        self.moves || !self.retained && self.loops.iter().any(|(_, cycle)| !cycle.restages && (cycle.arrival.is_some() || !self.reserved.contains_key(&cycle.address().1)))
     }
 
     pub fn waits(&self, is_active: bool) -> bool {

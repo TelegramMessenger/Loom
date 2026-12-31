@@ -2,7 +2,6 @@ import CLoomHost
 import Foundation
 import LoomApp; import LoomCompiler
 import LoomCore
-#if LOOM_PORTABLE
 import LoomGeometry
 import LoomNavigation
 @_spi(LoomDesktop) import LoomUI
@@ -272,23 +271,19 @@ extension Screen: LoomViewSurface {
         let redacted = painter.leavesOutProtected && element === runtime.root
         guard redacted ? cut == nil && hosting.map({ $0.parent.protects(around: $0.element) }) != true
             && documents.allSatisfy({ $0.captureAllowed($0.runtime.root, subtree: true) != nil }) : canCapture(element),
-              let page = prepareRustPage(viewport, Double(scale), clock.now, forPicture: true) else { return .failed }
+              !runtime.hasPendingChanges, let handle = hostedPage?.handle ?? runtime.handle?.id else { return .failed }
         let bounds = CGRect(origin: .zero, size: frame.size)
         var shown = true
         let image = PictureSheet().draw(frame.size, scale: scale) { canvas in
             if let cut { loom_panel_crop(Int32(cut.minX), Int32(cut.minY), UInt32(cut.width), UInt32(cut.height)) }
             background.map { canvas.fill(bounds, $0) }
             guard !element.style.hidden else { return }
-            if element === runtime.root {
-                shown = loom_host_page_public_picture(page.handle, Float(viewport.width), Float(viewport.height), Float(scale), -Float(frame.minX), -Float(frame.minY))
-                return
+            var id: UInt64 = 0
+            if element !== runtime.root {
+                guard let page = runtime.handle, let row = runtime.handles([element], observe: page.observe).first, row.id != 0 else { shown = false; return }
+                id = UInt64(truncatingIfNeeded: row.id)
             }
-            shown = false
-            var paths: [ObjectIdentifier: [Value]] = [:]
-            guard let path = runtime.pagePath(to: element, &paths),
-                  var row = runtime.handle?.observe([.string("rowHandles"), .list([.list(path)])]),
-                  let id = row.integer(8), id != 0, let index = row.count(), index != UInt32.max else { return }
-            shown = loom_host_page_element_picture(page.handle, id, Float(viewport.width), Float(viewport.height), Float(scale), -Float(frame.minX), -Float(frame.minY), false)
+            shown = loom_host_page_element_picture(handle, id, Float(viewport.width), Float(viewport.height), Float(scale), -Float(frame.minX), -Float(frame.minY), false)
         }
         return shown ? image : .failed
     }
@@ -469,7 +464,7 @@ extension Screen: LoomViewSurface {
         set { if suspendsPointerTransforms != newValue { hostTilt([.string("suspend"), .bool(newValue)]) } }
     }
     public func resetPointerTransforms() { hostTilt([.string("reset")]) }
-    public func isLifted(_ element: Element) -> Bool { (painter.flights ?? top.flights)?.holdsBack(element) == true }
+    public func isLifted(_ element: Element) -> Bool { hostedPage.map { page in (page.airborne + page.held).contains { runtime.projectedElement(instance: $0) === element } } == true }
 
     private func view(_ rect: CGRect, of element: Element) -> CGRect {
         let pose = window(element), corner = pose.apply(CGPoint(x: rect.minX, y: rect.minY)), far = pose.apply(CGPoint(x: rect.maxX, y: rect.maxY))
@@ -619,9 +614,9 @@ extension Screen: LoomViewSurface {
             return sequence(first: view as LoomHostView, next: \.superview).dropFirst().lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.parent === self.parent }
         }
         scrollPathPage = { [weak self] in self?.hostingView?.scrollPathPage?.surface as? Screen }
-        images.host = { [weak self] name, size in self.flatMap { screen in !screen.images.hostHandles(name) ? nil : screen.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, mode: screen.images.hostMode, of: $0) } } }
+        images.host = { [weak self] name, size in self.flatMap { screen in !screen.images.hostHandles(name) ? nil : screen.hostingView.flatMap { DesktopStage.holding($0)?.picture(name, size, mode: screen.images.hostMode, of: $0, as: Images.request) } } }
         images.hostUsesDeclaredNames = true
-        images.hostLoads = { [weak self] name, size, mode in self?.images.hostHandles(name) == true ? self?.hostingView.flatMap { DesktopStage.holding($0)?.loads(name, size, mode: mode, of: $0) } : nil }
+        images.hostLoads = { [weak self] name, size, mode in self?.images.hostHandles(name) == true ? self?.hostingView.flatMap { DesktopStage.holding($0)?.loads(name, size, mode: mode, of: $0, as: Images.request) } : nil }
         painter.mountEmoji = { [weak self] items, element, origin, ink in
             guard let view = self?.hostingView else { return [] }
             return DesktopStage.pictures(of: view.mountEmoji(items, of: element, at: origin, tint: ink.map { LoomColor.loomSRGB(red: $0.r, green: $0.g, blue: $0.b, alpha: $0.a) }))
@@ -661,9 +656,9 @@ private final class FlightDeck: LoomPageFlightHost {
     }
 
     func launch(_ launch: LoomFlightLaunch, known: [LoomFlightWeakElement], concealsElement: Element?) -> Bool {
-        let record = screen.top.openFlights().launch(launch, picture: launch.snapshot.flatMap { FlightPicture($0) }, conceals: concealsElement, from: screen)
-        if let window { LoomView.flightViews(in: window).compactMap { $0.runtime.pageSession }.forEach(record.rememberTargets) }
-        return true
+        let views = window.map(LoomView.flightViews) ?? []
+        let source = concealsElement.flatMap { source in views.lazy.compactMap { $0.surface as? Screen }.first { $0.isShown(source) } }
+        return screen.top.openFlights().launch(launch, picture: launch.snapshot.flatMap { FlightPicture($0) }, conceals: concealsElement, from: source ?? screen, past: views.compactMap(\.runtime.pageSession))
     }
 
     func cancelPending(_ id: String, animated: Bool) { screen.top.flights?.cancelPending(id, at: animated ? screen.clock.now : nil) }
@@ -828,63 +823,51 @@ public final class DesktopStage: LoomWindowSystem {
 
     static var picturePatience = 5.0
 
-    private struct Asked: Hashable {
-        let source: ObjectIdentifier
-        let name: String
-        let width, height, scale: Int
-        let mode: String
-    }
-
     private final class Loaded {
         weak var source: LoomImageSource?
         private static var clock: Double { LoomHostMotion.now() - RenderWindows.ahead + Shot.passed }
         private let asked = Loaded.clock, scale: Double
-        let identity: String, number: Int
-        private(set) var picture, lent: Picture?
-        var shown: Picture? { picture ?? lent }
-        private var arrivals: LoomSourceImageState<LoomPixelImage>, fade: LoomContentSwap<Picture>?
+        private(set) var picture: Picture?, animated = false
+        private var previous: Picture?, told: UInt32?
         private lazy var slot = Picture(scale: scale)
         var waiting: UInt32? { answered == nil ? slot.id : nil }
         var request: LoomImageRequest?
         var isRequesting = true, turn = 0
         private(set) var answered: Int?
         var isOwed: Bool { answered == nil && request != nil && Loaded.clock - asked < DesktopStage.picturePatience }
-        var isShown: Bool { loom_host_page_shows_picture(shown?.id ?? waiting ?? 0) }
-        var isLate: Bool { isOwed || answered == turn && shown != nil }
+        var isShown: Bool { loom_host_page_shows_picture(picture?.id ?? waiting ?? 0) }
+        var isLate: Bool { isOwed || answered == turn && picture != nil }
+        let identity: UInt64
 
-        init(_ source: LoomImageSource, name: String, size: CGSize, scale: CGFloat, identity: String, number: Int, lent: Loaded?) {
-            (self.source, self.identity, self.number, self.lent, fade) = (source, identity, number, lent?.shown, lent?.fade)
+        init(_ source: LoomImageSource, scale: CGFloat, identity: UInt64) {
+            (self.source, self.identity) = (source, identity)
             self.scale = Double(max(1, scale))
-            arrivals = (lent?.arrivals ?? LoomSourceImageState()).loading(name, size: size, scale: scale, showsSameContent: lent != nil)
         }
 
         deinit { request?.cancel() }
 
         func show(_ image: LoomPixelImage?, animated: Bool) {
             if let image, image === picture?.shown { return }
-            if answered != nil, image == nil, shown == nil { return }
+            if answered != nil, image == nil, picture == nil { return }
             var replaced = false
             defer { if !isRequesting { loom_host_page_registered_image_changed(); if !replaced { RenderWindows.current.redraw(59) } } }
             answered = turn
-            guard let animated = arrivals.accept(hasImage: image != nil, animated: animated) else { return }
-            let older = shown
-            lent = nil
-            guard case let .shown(seconds) = arrivals.arrive(image, animated: animated && older != nil && Shot.start == nil, holdsFirst: false), let image else {
-                (picture, fade) = (nil, nil)
+            guard let image else {
+                (picture, previous) = (nil, nil)
                 return
             }
-            if let older, let transition = seconds.flatMap({ LoomContentTransition.image($0, from: .hosted, to: .hosted, hosted: true) }) {
-                (picture, fade) = (nil, LoomContentSwap(from: older, transition, at: LoomHostMotion.now()))
-            }
-            let next = picture ?? (older == nil ? slot : Picture(scale: scale))
-            if !isRequesting && fade == nil { replaced = PicturePixels.show(image, as: next.id, change: .zero); next.shown = image }
+            self.animated = animated && Shot.start == nil
+            var next = picture ?? slot
+            if self.animated, picture != nil { (previous, next) = (picture, Picture(scale: scale)) }
+            if !isRequesting && !self.animated { replaced = PicturePixels.show(image, as: next.id, change: .zero); next.shown = image }
             else { next.show(image) }
             picture = next
         }
 
-        func leaving(at time: Double) -> (id: UInt32, scale: Double, arrival: Double)? {
-            if fade?.isRunning(at: time) == false { fade = nil }
-            return fade.map { ($0.old.id, $0.old.scale, $0.progress(at: time)) }
+        func take() -> Picture? {
+            if told == picture?.id { previous = nil }
+            told = picture?.id
+            return picture
         }
     }
 
@@ -1079,8 +1062,8 @@ public final class DesktopStage: LoomWindowSystem {
     public let screen: Screen
     private var hosted: [String: Screen] = [:]
     private var pictures: [String: Picture] = [:]
-    private var loaded: [Asked: Loaded] = [:]
-    private var requests = 0, turn = 0
+    private var loaded: [UInt64: Loaded] = [:]
+    private var turn = 0
     private var painted: [String: UInt32] = [:]
     private weak var hoveredPane: PaintedPane?
     private weak var pressedPane: PaintedPane?
@@ -1521,11 +1504,6 @@ public final class DesktopStage: LoomWindowSystem {
         let next = Value.list(placed.map(record))
         if let page = placed.lazy.compactMap(\.document).first?.surface as? Screen, page.background.a == 1 { screen.background = page.background }
         (pictures, turn, records, slots) = (drawn, turn + 1, nextRecords, nextSlots)
-        loaded = loaded.filter { _, entry in
-            let age = turn - entry.turn
-            if age == Self.keptTurns - 1 { loom_host_page_registered_image_changed() }
-            return age < Self.keptTurns
-        }
         for (id, child) in before where hosted[id] !== child {
             screen.nested[id] = nil
             child.images.letGoUnlessDrawn()
@@ -1879,7 +1857,6 @@ public final class DesktopStage: LoomWindowSystem {
         for index in first ..< placed.count { placed[index].rotate(by: turn, around: center) }
     }
 
-    private static let keptTurns = 120
     private static let resizePause = 0.25
     private static let turningPause = 1.0
     private var arranged = false
@@ -1924,30 +1901,44 @@ public final class DesktopStage: LoomWindowSystem {
         return true
     }
 
-    func picture(_ name: String, _ size: CGSize, mode: String, of view: LoomView) -> HostPicture? {
-        guard let entry = load(name, size, mode: mode, of: view), let shown = entry.shown else { return nil }
+    func picture(_ name: String, _ size: CGSize, mode: String, of view: LoomView, as number: UInt64) -> HostPicture? {
+        guard let entry = load(name, size, mode: mode, of: view, as: number), let shown = entry.take() else { return nil }
         var picture = HostPicture(id: shown.id, scale: shown.scale)
-        picture.isLent = entry.picture == nil
-        picture.leaving = entry.leaving(at: LoomHostMotion.now())
+        (picture.animated, picture.source) = (entry.animated, entry.identity)
         return picture
     }
 
-    func loads(_ name: String, _ size: CGSize, mode: String, of view: LoomView) -> UInt32? { load(name, size, mode: mode, of: view)?.waiting }
+    func loads(_ name: String, _ size: CGSize, mode: String, of view: LoomView, as number: UInt64) -> HostPicture? {
+        load(name, size, mode: mode, of: view, as: number).map { entry in
+            var picture = HostPicture(id: entry.waiting ?? 0)
+            picture.source = entry.identity
+            return picture
+        }
+    }
 
-    private func load(_ name: String, _ size: CGSize, mode: String, of view: LoomView) -> Loaded? {
+    static func release(_ number: UInt64) { stages.live.forEach { $0.loaded[number] = nil } }
+
+    static func sign(_ image: inout LoomPageImage, as number: UInt64) {
+        guard let entry = stages.live.lazy.compactMap({ $0.loaded[number] }).first else { return }
+        image.source = entry.identity
+        if entry.waiting == nil && entry.picture == nil { image.miss = UInt8(LoomPictureFailed.rawValue) }
+    }
+
+    private static var identities: UInt64 = 0
+
+    private static func identity(of source: LoomImageSource) -> UInt64 {
+        if let known = stages.live.lazy.flatMap({ $0.loaded.values }).first(where: { $0.source === source }) { return known.identity }
+        identities += 1
+        return identities
+    }
+
+    private func load(_ name: String, _ size: CGSize, mode: String, of view: LoomView, as number: UInt64) -> Loaded? {
         guard let source = view.images else { return nil }
+        if let known = loaded[number], known.source === source { known.turn = turn; return known }
         let scale = window.backingScaleFactor
         let options = source.appliesTransforms(name) ? LoomImageOptions(contentMode: mode) : LoomImageOptions()
-        let asked = Asked(source: ObjectIdentifier(source), name: name, width: Int(size.width.rounded()), height: Int(size.height.rounded()), scale: Int((scale * 100).rounded()), mode: options.contentMode)
-        if let known = loaded[asked], known.source === source { known.turn = turn; return known }
-        let identity = source.contentIdentity(name)
-        func rank(_ other: (key: Asked, value: Loaded)) -> (Int, Int, Int, Int) {
-            (other.key.name == name ? 1 : 0, -abs(other.key.width - asked.width) - abs(other.key.height - asked.height), other.key.mode == asked.mode ? 1 : 0, other.value.number)
-        }
-        let lent = loaded.filter { $0.value.source === source && $0.value.identity == identity && $0.value.shown != nil }.max { rank($0) < rank($1) }
-        requests += 1
-        let entry = Loaded(source, name: name, size: size, scale: scale, identity: identity, number: requests, lent: lent?.value)
-        (entry.turn, loaded[asked]) = (turn, entry)
+        let entry = Loaded(source, scale: scale, identity: Self.identity(of: source))
+        (entry.turn, loaded[number]) = (turn, entry)
         entry.request = source.loadImage(name, size: size, scale: scale, options: options) { [weak entry] image, animated in
             let show: () -> Void = { entry?.show(image, animated: animated) }
             if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }
@@ -2067,11 +2058,11 @@ public final class DesktopStage: LoomWindowSystem {
         _ = window.send(event)
     }
 
-    public func takesKey(_ name: String, modifiers: UInt32) -> Bool {
+    public func takesKey(_ name: String, modifiers: UInt32, physical: UInt32 = 0) -> Bool {
         moves += modifiers & 14 == 0 ? 0 : 1
         guard !screen.showsMenu else { return false }
         if name == "tab", modifiers & 14 == 0, !isTyping, !screen.editing, entersPane(back: modifiers & 1 != 0) { return true }
-        guard let event = offeredKey ?? key(.keyDown, name, modifiers: modifiers) else { return false }
+        guard let event = offeredKey ?? key(.keyDown, name, modifiers: modifiers, physical: physical) else { return false }
         if !holdsText { window.applyResponder(for: event) }
         let target = window.focusTarget, before = selectedText(in: editor(window.focusedTextInput))
         defer { if window.focusTarget === target { offerSelection(in: editor(window.focusedTextInput), unless: before) } }
@@ -2088,10 +2079,8 @@ public final class DesktopStage: LoomWindowSystem {
         return window.send(event)
     }
 
-    static var letterKey: () -> UInt32 = { loom_host_letter_key() }
-
-    private func key(_ kind: LoomEventKind, _ name: String, modifiers: UInt32) -> Input? {
-        let typed = Unicode.Scalar(Self.letterKey()).flatMap { LoomKeyNames.code(of: String($0)) } ?? LoomKeyNames.otherLetter
+    private func key(_ kind: LoomEventKind, _ name: String, modifiers: UInt32, physical: UInt32) -> Input? {
+        let typed = Unicode.Scalar(physical).flatMap { LoomKeyNames.code(of: String($0)) } ?? LoomKeyNames.otherLetter
         guard let code = LoomKeyNames.code(of: name == "+" ? "=" : name == "_" ? "-" : name) ?? (name.count == 1 && name.first?.isWhitespace == false ? typed : nil) else { return nil }
         let event = Input(kind, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
@@ -2104,8 +2093,8 @@ public final class DesktopStage: LoomWindowSystem {
     public var asksFocusedViewFirst = true
     private var offersInput: Bool { asksFocusedViewFirst && window.focusTarget is LoomView && !isTyping && RenderWindows.current.screen === screen && !screen.showsMenu }
 
-    public func offersKey(_ name: String, modifiers: UInt32) -> Bool {
-        guard modifiers & 30 == 0, offersInput, let event = key(.keyDown, name, modifiers: modifiers) else { return false }
+    public func offersKey(_ name: String, modifiers: UInt32, physical: UInt32 = 0) -> Bool {
+        guard modifiers & 30 == 0, offersInput, let event = key(.keyDown, name, modifiers: modifiers, physical: physical) else { return false }
         offeredKey = event
         return LoomPortableInput.shared.offer(event) || (window.focusTarget as? LoomView)?.pluginTakesKey(event, down: true) == true
     }
@@ -2118,8 +2107,8 @@ public final class DesktopStage: LoomWindowSystem {
         LoomMenuPresenter.isShown && !screen.showsMenu && !isComposingText && RenderWindows.current.screen?.isComposingText != true
     }
 
-    public func offersLetter(_ name: String, modifiers: UInt32) -> Bool {
-        offersKey(name, modifiers: modifiers) || menuHearsText && takesKey(name, modifiers: modifiers)
+    public func offersLetter(_ name: String, modifiers: UInt32, physical: UInt32 = 0) -> Bool {
+        offersKey(name, modifiers: modifiers, physical: physical) || menuHearsText && takesKey(name, modifiers: modifiers, physical: physical)
     }
 
     public func menuTakesKey(_ name: String, modifiers: UInt32) -> Bool { menuHearsText && takesKey(name, modifiers: modifiers) }
@@ -2136,8 +2125,8 @@ public final class DesktopStage: LoomWindowSystem {
 
     public func forgetOfferedKey() { offeredKey = nil }
 
-    public func offersKeyUp(_ name: String) -> Bool {
-        guard let event = key(.keyUp, name, modifiers: 0) else { return false }
+    public func offersKeyUp(_ name: String, physical: UInt32 = 0) -> Bool {
+        guard let event = key(.keyUp, name, modifiers: 0, physical: physical) else { return false }
         event.eventModifiers = LoomPortableInput.shared.modifiers
         return LoomPortableInput.shared.offer(event) || (window.focusTarget as? LoomView)?.pluginTakesKey(event, down: false) == true || window.send(event)
     }
@@ -2283,7 +2272,7 @@ public final class DesktopStage: LoomWindowSystem {
         return pane.convert(pane.bounds, to: nil)
     }
 
-    public func takesText(_ kind: UInt32, session asked: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) -> Bool {
+    public func takesText(_ kind: UInt32, session asked: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil, physical: UInt32 = 0) -> Bool {
         if kind == 4, !text.isEmpty, let target = pasteTarget, window.makeFirstResponder(target), publishText(on: screen) {
             return takesText(kind, session: session, text: text)
         }
@@ -2299,7 +2288,7 @@ public final class DesktopStage: LoomWindowSystem {
         let mayMove = isLetter && asked != 0 && asked == session && !typedSecretly && !inputMethodComposes && moves < 2
         if isLetter && asked == 0 || mayMove && editing?.view.isInSecureTextField == false {
             let name = text.lowercased()
-            if !holdsText, takesKey(name, modifiers: (name == text ? 0 : 1) | (kind == 0 ? 0 : 32)) { return true }
+            if !holdsText, takesKey(name, modifiers: (name == text ? 0 : 1) | (kind == 0 ? 0 : 32), physical: physical) { return true }
             if let editing { return edit(editing.input, kind, range: nil, text: text, selected: nil) }
             guard let typing else { return false }
             typing.pane.edit(.insert(text))
@@ -2488,16 +2477,13 @@ public final class DesktopStage: LoomWindowSystem {
         return event
     }
 
-    public func endScroll(_ phase: LoomEventPhase) -> Bool {
+    public func endScroll(_ phase: LoomEventPhase, sample: LoomScrollState = .init()) -> Bool {
         Screen.touchedScroll = nil
         guard scrolling else { return false }
         (scrolling, gesture) = (false, [])
         cancelRest()
         let swiping = window.router.isSwiping, event = wheel(phase, window.mouseLocationOutsideOfEventStream, dx: 0, dy: 0)
-        if swiping {
-            let sample = loom_host_scroll_modifiers()
-            if sample.tracked { window.router.resumeSwipe?(sample.distance, sample.velocity, event.timestamp - sample.age) }
-        }
+        if swiping, sample.tracked { window.router.resumeSwipe?(sample.distance, sample.velocity, event.timestamp - sample.age) }
         _ = offered.isEmpty || isStepTaken ? window.send(event) : window.announce(event)
         for item in offered { item.view?.endWheel(event, hearsFallback: item.hearsFallback) }
         (step, isStepTaken, offered) = (nil, false, [])
@@ -2524,16 +2510,6 @@ public final class DesktopStage: LoomWindowSystem {
         return event
     }
 }
-#else
-extension LoomPixelImage {
-    var packedPixels: [UInt8] { [] }
-}
-
-public final class DesktopStage {
-    public func offersKey(_: String, modifiers _: UInt32) -> Bool { false }
-    func publishText(on _: Screen) -> Bool { false }
-}
-#endif
 
 extension Screen {
     public static func fieldKey(_ name: String) -> String? {

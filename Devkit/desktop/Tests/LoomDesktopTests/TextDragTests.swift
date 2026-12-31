@@ -26,15 +26,7 @@ final class TextDragTests: DesktopTextTestCase {
         return (screen, field)
     }
 
-    /// A secret field stays with the Swift editor.
-    private func secret(_ text: String = "one two three") throws -> (Screen, Field) {
-        let screen = try open("TextField(\"Note\", text: $note).secure().id(\"note\").fillWidth()", note: text)
-        XCTAssertTrue(screen.focus(on: "note"))
-        let field = try XCTUnwrap(screen.painter.field)
-        field.edit.select(0..<4)
-        screen.frame(size, scale: 1, time: 0)
-        return (screen, field)
-    }
+    private func secret() throws -> (Screen, TypedField) { try note(".secure()") }
 
     private func text(_ screen: Screen, _ id: String) throws -> String {
         screen.frame(size, scale: 1, time: 0)
@@ -42,10 +34,13 @@ final class TextDragTests: DesktopTextTestCase {
     }
 
     private func place(_ screen: Screen, _ id: String, _ offset: Int, by shift: CGFloat = 0) throws -> CGPoint {
+        let place = try searchPlace(screen, id, offset)
+        return CGPoint(x: place.x + shift, y: place.y)
+    }
+
+    private func row(_ screen: Screen, _ id: String) throws -> CGFloat {
         let e = try element(screen, id)
-        if e.kind == .searchField { return try searchPlace(screen, id, offset) }
-        let caret = FieldLayout(e, screen.type, field: nil, texts: screen.painter.texts).caret(offset)
-        return screen.window(e).apply(CGPoint(x: caret.minX + shift, y: caret.midY))
+        return screen.window(e).apply(CGPoint(x: 0, y: e.frame.height / 2)).y
     }
 
     private func lift(_ screen: Screen, _ start: CGPoint, to end: CGPoint, modifiers: UInt32 = 0) {
@@ -58,6 +53,20 @@ final class TextDragTests: DesktopTextTestCase {
         screen.frame(size, scale: 1, time: 0)
         screen.up(end, button: 0, clicks: 1, modifiers: modifiers)
         screen.frame(size, scale: 1, time: 0)
+    }
+
+    func testTheAppsOwnDragDropsOnItsViewAndScrollsAListWhileItRests() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 0) { for i in range(20) key i { Rect().frame(height: 40).dropKinds("app").onDrop { note = text } } } }
+            .frame(height: 100).id("list")
+        """)
+        screen.frame(size, scale: 1, time: 0)
+        let list = try element(screen, "list"), edge = screen.window(list).apply(CGPoint(x: 20, y: 95))
+        screen.dragApp("token", to: edge, lands: false)
+        for time in [0.4, 0.5, 0.6] { screen.frame(size, scale: 1, time: time) }
+        XCTAssertGreaterThan(try element(screen, "list").scrollOffset.y, 0)
+        XCTAssertTrue(screen.dragApp("token", to: edge, lands: true))
+        XCTAssertEqual(screen.runtime.value(of: "note"), .string("token"))
     }
 
     func testSelectedTextMovesWithinItsFieldAsOneUndoStep() throws {
@@ -202,10 +211,11 @@ final class TextDragTests: DesktopTextTestCase {
         TextField("Note", text: $note).id("note").fillWidth()
         TextField("Other", text: $other).lineLimit(3).id("other").fillWidth()
         """)
+        let end = try place(screen, "other", 4)
         XCTAssertTrue(screen.focus(on: "note"))
         try XCTUnwrap(screen.typing).select(4..<8)
         screen.frame(size, scale: 1, time: 0)
-        drag(screen, try place(screen, "note", 5), to: try place(screen, "other", 4))
+        drag(screen, try place(screen, "note", 5), to: end)
         XCTAssertEqual(try text(screen, "note"), "one two three")
         XCTAssertEqual(try text(screen, "other"), "abc two def")
         let field = try XCTUnwrap(screen.typing)
@@ -220,10 +230,11 @@ final class TextDragTests: DesktopTextTestCase {
         TextField("Note", text: $note).id("note").fillWidth()
         TextField("Other", text: $other).limit(9).id("other").fillWidth()
         """)
+        let end = try place(screen, "other", 4)
         XCTAssertTrue(screen.focus(on: "note"))
         try XCTUnwrap(screen.typing).select(4..<8)
         screen.frame(size, scale: 1, time: 0)
-        drag(screen, try place(screen, "note", 5), to: try place(screen, "other", 4))
+        drag(screen, try place(screen, "note", 5), to: end)
         XCTAssertEqual(try text(screen, "note"), "one two three")
         XCTAssertEqual(try text(screen, "other"), "abc twdef")
         XCTAssertEqual(try XCTUnwrap(screen.typing).edit.selected, "tw")
@@ -239,7 +250,8 @@ final class TextDragTests: DesktopTextTestCase {
             let field = try XCTUnwrap(screen.typing)
             field.select(4..<8)
             screen.frame(size, scale: 1, time: 0)
-            drag(screen, try place(screen, "note", 5), to: try place(screen, "other", 4))
+            let start = try place(screen, "note", 5)
+            drag(screen, start, to: CGPoint(x: start.x, y: try row(screen, "other")))
             XCTAssertEqual(try text(screen, "other"), "abc def", options)
             XCTAssertTrue(screen.typing?.element === field.element, options)
             XCTAssertEqual(field.edit.selection, 4..<8, options)
@@ -309,7 +321,7 @@ final class TextDragTests: DesktopTextTestCase {
         XCTAssertEqual(try text(people, "note"), "one two three")
         for options in [".secure()", ".disabled(true)", ".limit(7)", ".allow(\"[a-c]\")"] {
             let screen = try open("TextField(\"Other\", text: $other)\(options).id(\"other\").fillWidth()")
-            let spot = try place(screen, "other", 4)
+            let spot = CGPoint(x: 40, y: try row(screen, "other"))
             screen.carry(DraggedContent(text: "xyz"))
             XCTAssertFalse(screen.dropFiles(at: spot), options)
             XCTAssertEqual(try text(screen, "other"), "abc def", options)

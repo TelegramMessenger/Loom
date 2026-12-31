@@ -87,43 +87,9 @@ pub(crate) use desktop_page::desktop_text::{loom_host_page_inline_media, loom_ho
 pub(crate) use desktop_page::{DesktopPages, Placing, Split, answer_pages};
 #[cfg(all(test, feature = "capture"))]
 use desktop_page::DesktopPage;
+pub use desktop_page::{OwnModels, page_styles, set_own_models};
 #[cfg(any(feature = "capture", feature = "desktop-tools"))]
 pub use desktop_page::{DesktopMeasurer, NativePage};
-
-pub(super) use desktop_page::desktop_edit_menu::HostedMenu;
-
-pub(in crate::desktop) fn queue_edit_menus(handle: u64, edits: Option<&crate::desktop::window::LoomHostEditMenus<'_>>, place: [f32; 3], alpha: f64) {
-    let menus = edits.and_then(|edits| HostedMenu::from_host(handle, edits, place, alpha).ok()).unwrap_or_default();
-    stage(|s| {
-        s.edit_menus.retain(|menu| menu.handle != handle);
-        s.edit_menus.extend(menus);
-    });
-}
-
-pub(super) fn draw_edit_menus() {
-    for mut menu in stage(|s| std::mem::take(&mut s.edit_menus)) {
-        let start = stage(|s| s.frame.items.len());
-        let wait = draw_edit_menu(&mut menu, 0.);
-        if wait.is_finite() {
-            stage(|s| s.keep_edit_menu(start, menu, wait));
-        }
-    }
-}
-
-pub(super) fn draw_edit_menu(menu: &mut HostedMenu, elapsed: f64) -> f64 {
-    if !loom_bridge::is_kept(menu.handle) { return f64::INFINITY; }
-    let Some(wait) = menu.advance(elapsed) else { return f64::INFINITY };
-    let list = menu.drawing.list();
-    let mut retained = text::batch::Retained::default();
-    retained.replace(list.text.iter().map(|line| line.block));
-    let mut batch = Batch::new(list, false);
-    let single = stage(|s| std::mem::replace(&mut s.is_single, true));
-    let drawn = batch.exact(menu.drawing.transform.then(menu.transform), batch.list.commands, menu.drawing.opacity * menu.alpha);
-    stage(|s| s.is_single = single);
-    if drawn.is_err() { return f64::INFINITY; }
-    stage(|s| s.frame.page_text.push(std::rc::Rc::new(retained)));
-    wait
-}
 
 pub(super) use desktop_page::desktop_tooltip::Overlay;
 
@@ -380,6 +346,7 @@ impl Presenter {
         navigation.marks.clear();
         super::swap(&mut self.stage);
         super::expect_single_frame();
+        self.exits.turn(list, crate::desktop::window::staged_at());
         super::begin(rect(0., 0., surface.width, surface.height), surface.scale);
         stage(|s| s.navigation = navigation);
         let mut batch = Batch::new(DisplayList::default(), surface.effects);
@@ -439,6 +406,9 @@ impl Presenter {
         }
         if let Some(recovery) = batch.recovery { self.recovery = recovery; }
         self.grouped_images = batch.grouped_images.into_inner();
+        let mut masked_images = batch.masked_images.into_inner();
+        stage(|s| s.retain_grouped(&mut masked_images));
+        self.grouped_images.extend(masked_images);
         let mut effect_frames = batch.effect_frames;
         let (sources, swapped, is_refused) = (batch.sources, batch.swapped, batch.is_refused.get());
         let window_tracks = batch.window_tracks;
@@ -615,6 +585,7 @@ struct Turn {
 
 struct Batch<'a> {
     grouped_images: std::cell::RefCell<std::collections::HashSet<u32>>,
+    masked_images: std::cell::RefCell<std::collections::HashSet<u32>>,
     effect_frames: Vec<Arc<EffectFrames>>,
     vector_revision: Option<(u64, u64)>,
     kept: Option<scene_batch::KeptWalk<'a>>,
@@ -684,6 +655,7 @@ impl<'a> Batch<'a> {
     fn new(list: DisplayList<'a>, effects: bool) -> Self {
         Self {
             grouped_images: Default::default(),
+            masked_images: Default::default(),
             effect_frames: Vec::new(),
             #[cfg(feature = "capture")]
             retrying: false,
@@ -1064,8 +1036,11 @@ impl<'a> Batch<'a> {
     fn picture(&self, mut p: Picture, opacity: f64) -> Result<(), Error> {
         #[cfg(feature = "capture")]
         crate::desktop::window::painted_image(p.handle, p.image, opacity * f64::from(p.opacity));
-        if p.handle != 0 && (opacity != 1. || p.opacity != 1. || self.blend.is_some() || !stage(|s| s.can_play())) {
-            self.grouped_images.borrow_mut().insert(p.handle);
+        let is_mixed = opacity != 1. || p.opacity != 1. || self.blend.is_some();
+        if p.handle != 0 && (is_mixed || !stage(|s| s.can_play())) {
+            let is_lifted = !is_mixed && p.tint.is_none() && media::is_playing(p.handle) && stage(|s| s.play_masked());
+            let images = if is_lifted { &self.masked_images } else { &self.grouped_images };
+            images.borrow_mut().insert(p.handle);
         }
         if self.depth != 0 {
             let scale = stage(|s| f64::from(s.scale));
@@ -1371,9 +1346,9 @@ impl<'a> Batch<'a> {
                 }
                 Ok(())
             }
-            Layer::CrossFade { before, progress } => {
+            Layer::CrossFade { before, progress, rate } => {
                 let (old, new) = children.split_at(before as usize);
-                swap_groups::dissolved(self, progress, opacity, |batch, leaving, opacity| {
+                swap_groups::dissolved(self, (progress, rate), opacity, |batch, leaving, opacity| {
                     draw(batch, if leaving { old } else { new }, opacity)
                 })
             }

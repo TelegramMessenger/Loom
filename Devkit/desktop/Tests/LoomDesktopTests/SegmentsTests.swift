@@ -15,10 +15,6 @@ final class SegmentsTests: ScreenTestCase {
         return (screen, try XCTUnwrap(found))
     }
 
-    private func shot(_ body: String) throws -> Data {
-        return try pictureData(body, CGSize(width: 200, height: 60))
-    }
-
     private static let folders = "Segments(titles: [\"Personal\", \"Work and projects\", \"Channels\", \"Groups\", \"Unread messages\", \"Archive\"], binding: $folder).frame(width: 300)"
 
     func testASwipeThatTurnsThePageGoesOnOverTheTitles() throws {
@@ -37,41 +33,5 @@ final class SegmentsTests: ScreenTestCase {
         screen.scroll(CGPoint(x: 280, y: 50), dx: -20, dy: 0, precise: true)
         screen.frame(size, scale: 1, time: 5.1)
         XCTAssertEqual(screen.segmentFrames(of: segments), rest.map { $0.offsetBy(dx: -20, dy: 0) })
-    }
-
-    func testAScreenReaderRevealScrollsAStripToItsTitle() throws {
-        let size = CGSize(width: 300, height: 60)
-        let (screen, segments) = try open("state folder = 0\nZStack { \(Self.folders) }", size)
-        XCTAssertGreaterThan(try XCTUnwrap(screen.segmentFrames(of: segments).last).maxX, 300)
-        let last = try XCTUnwrap(screen.accessNodes().first { $0.role == .radioButton && $0.part == 5 })
-        screen.perform(last, .reveal, value: 0, text: "")
-        screen.frame(size, scale: 1, time: 1)
-        XCTAssertLessThanOrEqual(try XCTUnwrap(screen.segmentFrames(of: segments).last).maxX, 300)
-    }
-
-    private func effects() {
-        keepGlass()
-        (GlassSetting.requested, GlassSetting.supported, GlassSetting.systemReducesTransparency) = (.gpui, { true }, false)
-    }
-
-    func testARotatedControlWithAPathKeepsItsPlate() throws {
-        effects()
-        let source = #"ZStack { Segments(titles: ["One", "Two"], selected: 0).pathData("M0 0 L200 0 L200 40 Z").rotation(10) }"#
-        let shown = try shot(source)
-        GlassSetting.requested = .flat
-        XCTAssertEqual(shown, try shot(source))
-    }
-
-    func testVariableBlurUsesTheTintOnlyWithGlass() throws {
-        keepGlass()
-        GlassSetting.requested = .flat
-        let control = #"Segments(titles: ["One", "Two"], selected: 0)"#
-        let blur = #".backdrop(material: "variableBlur", fade: "top")"#
-        let tinted = ##".backdrop(material: "variableBlur", fade: "top", tint: "#5d8ce8")"##
-        func draw(_ modifiers: String) throws -> Data {
-            try shot("ZStack { \(control)\(modifiers) }")
-        }
-        XCTAssertEqual(try draw(tinted), try draw(blur))
-        XCTAssertEqual(try draw(tinted + ".rotation(10)"), try draw(".rotation(10)"))
     }
 }

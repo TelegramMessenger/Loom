@@ -14,6 +14,80 @@ extension LoomHeldRow {
     }
 }
 
+public extension LoomPageView {
+    func rowPosition(in scope: String) -> LoomView.LoomScrollPosition? {
+        if let view = self as? LoomView { return view.scrollPosition(id: scope) }
+        guard let page = rowSession?.handle, var reply = page.observe([.string("heldRow"), .string(scope), .double(0)]),
+              let offset = reply.double(), let key = reply.value() else { return nil }
+        return .init(key: key, offset: offset)
+    }
+
+    func rowViewport(in scope: String) -> (offset: CGFloat, height: CGFloat, limit: CGFloat)? {
+        if let view = self as? LoomView {
+            guard let scroll = view.scrollElement(id: scope) else { return nil }
+            return (scroll.scrollOffset.y, scroll.frame.height, scroll.maxScrollOffset)
+        }
+        return LoomPageScroll(rowSession?.handle, named: scope).map { ($0.scrollOffset.y, $0.frame.height, max(0, $0.contentSize.height - $0.frame.height)) }
+    }
+
+    var pageScroll: (any LoomScrollMetrics)? {
+        if let view = self as? LoomView { return view.firstScroll() }
+        return LoomPageScroll(rowSession?.handle)
+    }
+
+    func scrollPage(to y: CGFloat, animated: Bool) {
+        if let view = self as? LoomView {
+            if let scroll = view.firstScroll() { view.scroll(scroll, toOffset: y, animated: animated) }
+            return
+        }
+        guard let session = rowSession, let scroll = LoomPageScroll(session.handle),
+              session.request([.string("scrollFlight"), .int(Int(truncatingIfNeeded: scroll.identity)), .double(y - scroll.scrollOffset.y), .bool(animated)], observing: true) != nil else { return }
+        session.dirty = true
+        needsLayout = true
+    }
+
+    func scrollRows(in scope: String, to y: CGFloat, animated: Bool) {
+        if let view = self as? LoomView {
+            if let scroll = view.scrollElement(id: scope) { view.scroll(scroll, toOffset: y, animated: animated) }
+            return
+        }
+        guard let session = rowSession, let page = session.handle else { return }
+        if page.enqueueScroll(scope, kind: 2, value: y, animated: animated) {
+            session.dirty = true
+            needsLayout = true
+            updateNow()
+        }
+    }
+
+    func holdRows(in scope: String, at position: LoomView.LoomScrollPosition?) {
+        if let view = self as? LoomView { _ = view.setScrollPosition(position, inScrollWithID: scope); return }
+        guard rowSession?.request([.string("holdRow"), .string(scope)] + (position.map { [$0.key, .double($0.offset), .bool(false)] } ?? [])) != nil, position != nil else { return }
+        needsLayout = true
+        updateNow()
+    }
+
+    func updateRows(in scope: String, holding position: LoomView.LoomScrollPosition?, keepingOffset: Bool, animated: Bool) {
+        if let view = self as? LoomView {
+            let duration = view.structuralAnimation
+            if !animated { view.structuralAnimation = 0 }
+            if let position { _ = view.setScrollPosition(position, inScrollWithID: scope, updateImmediately: false) }
+            if keepingOffset, let scroll = view.scrollElement(id: scope) { view.updateNow(preservingScrollOffsetOf: scroll) }
+            else { view.updateNow() }
+            if position != nil { _ = view.setScrollPosition(nil, inScrollWithID: scope) }
+            view.structuralAnimation = duration
+            return
+        }
+        guard let session = rowSession else { return }
+        if let position {
+            _ = session.request([.string("holdRow"), .string(scope), position.key, .double(position.offset), .bool(true)])
+        } else if keepingOffset, let scroll = LoomPageScroll(session.handle, named: scope) {
+            _ = session.handle?.observe([.string("keepOffset"), .int(Int(truncatingIfNeeded: scroll.identity))])
+        }
+        needsLayout = true
+        updateNow()
+    }
+}
+
 public extension LoomView {
     struct LoomScrollPosition: Equatable {
         public var key: Value

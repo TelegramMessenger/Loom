@@ -52,7 +52,7 @@ fn after_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
-fn resolved(path: &Path) -> PathBuf {
+pub(super) fn resolved(path: &Path) -> PathBuf {
     let of_folder = |folder: &Path| {
         let rest = path.strip_prefix(folder).ok()?;
         Some(folder.canonicalize().ok()?.join(rest))
@@ -170,7 +170,7 @@ impl<'a> ByPath<'a> {
     }
     pub(super) fn profile_module(&self, path: &Path) -> Result<String, String> {
         if let Some((_, doc)) = self.find(path) {
-            return Ok(doc.text.as_str().into());
+            return Ok(doc.text.source().into());
         }
         let resolved = path
             .canonicalize()
@@ -232,18 +232,27 @@ struct Document {
     open: Rc<Open>,
 }
 
+type PreludeOf<'a> = dyn Fn(Option<&Path>) -> Option<(String, Rc<Open>)> + 'a;
+
+#[derive(Eq, Hash, PartialEq)]
+enum Source {
+    File(PathBuf),
+    Import(PathBuf, String),
+    Prelude(Option<PathBuf>),
+}
+
 pub(super) struct Navigation<'a> {
     docs: &'a BTreeMap<String, Rc<Open>>,
     by_path: ByPath<'a>,
     module_paths: &'a BTreeMap<String, PathBuf>,
-    cached: RefCell<HashMap<PathBuf, Document>>,
-    pub prelude: Option<(String, Rc<Open>)>,
+    cached: RefCell<HashMap<Source, Option<Rc<Document>>>>,
+    prelude: &'a PreludeOf<'a>,
 }
 
 impl<'a> Navigation<'a> {
     pub fn new(
         docs: &'a BTreeMap<String, Rc<Open>>,
-        prelude: Option<(String, Rc<Open>)>,
+        prelude: &'a PreludeOf<'a>,
         module_paths: &'a BTreeMap<String, PathBuf>,
     ) -> Self {
         Self {
@@ -261,19 +270,37 @@ impl<'a> Navigation<'a> {
             open: self.docs.get(uri)?.clone(),
         })
     }
-    fn module(&self, path: &str, importer: Option<&Path>) -> Option<Document> {
+    fn lookup(
+        &self,
+        key: Source,
+        load: impl FnOnce() -> Option<Rc<Document>>,
+    ) -> Option<Rc<Document>> {
+        if let Some(found) = self.cached.borrow().get(&key) {
+            return found.clone();
+        }
+        let found = load();
+        if found.is_some() || !matches!(key, Source::File(_)) {
+            self.cached.borrow_mut().insert(key, found.clone());
+        }
+        found
+    }
+    fn module(&self, path: &str, importer: Option<&Path>) -> Option<Rc<Document>> {
         if let Some(target) = self.module_paths.get(path) {
             return self.document(target.clone(), || self.by_path.profile_module(target).ok());
         }
         let from = importer?;
+        let key = Source::Import(from.parent()?.to_owned(), path.into());
+        self.lookup(key, || self.relative(path, from))
+    }
+    fn relative(&self, path: &str, from: &Path) -> Option<Rc<Document>> {
         let root = files::module_root(from);
         let Ok(target) = from.parent()?.join(path).canonicalize() else {
             let (target, uri, open) = self.by_path.unsaved_module(root, path, from)?;
-            return Some(Document {
+            return Some(Rc::new(Document {
                 uri: uri.into(),
                 path: Some(target),
                 open: open.clone(),
-            });
+            }));
         };
         if !target.starts_with(root) || target == root {
             return None;
@@ -284,26 +311,23 @@ impl<'a> Navigation<'a> {
                 .map(|m| m.text)
         })
     }
-    fn document(&self, target: PathBuf, read: impl FnOnce() -> Option<String>) -> Option<Document> {
-        if let Some(doc) = self.cached.borrow().get(&target) {
-            return Some(doc.clone());
-        }
-        let source = read()?;
-        let doc = self
-            .by_path
-            .find(&target)
-            .map(|(uri, open)| Document {
-                uri: uri.clone(),
-                path: Some(target.clone()),
-                open: open.clone(),
-            })
-            .unwrap_or_else(|| Document {
-                uri: uri(&target),
-                path: Some(target.clone()),
-                open: Rc::new(Open::new(source, None)),
-            });
-        self.cached.borrow_mut().insert(target, doc.clone());
-        Some(doc)
+    fn document(
+        &self,
+        target: PathBuf,
+        read: impl FnOnce() -> Option<String>,
+    ) -> Option<Rc<Document>> {
+        self.lookup(Source::File(target.clone()), || {
+            let source = read()?;
+            let (uri, open) = match self.by_path.find(&target) {
+                Some((uri, open)) => (uri.clone(), open.clone()),
+                None => (uri(&target), Rc::new(Open::saved(source))),
+            };
+            Some(Rc::new(Document {
+                uri,
+                path: Some(target),
+                open,
+            }))
+        })
     }
     fn place(&self, doc: &Document, r: &Reference) -> Option<(Document, Declaration)> {
         let names = doc.open.names();
@@ -318,7 +342,7 @@ impl<'a> Navigation<'a> {
                 .path;
             return self
                 .module(path, doc.path.as_deref())
-                .and_then(|m| Self::exported(m, r));
+                .and_then(|m| Self::exported(&m, r));
         }
         let local = names.resolve(r).and_then(|d| {
             if d.range == r.range || names.imports.is_empty() {
@@ -352,20 +376,41 @@ impl<'a> Navigation<'a> {
         for i in names.imports.iter().filter(|i| i.alias.is_none()) {
             if let Some(p) = self
                 .module(&i.path, doc.path.as_deref())
-                .and_then(|m| Self::exported(m, r))
+                .and_then(|m| Self::exported(&m, r))
             {
                 return Some(p);
             }
         }
-        let (u, open) = self.prelude.as_ref()?;
-        Self::exported(
-            Document {
-                uri: u.clone(),
+        let prelude = self.lookup(Source::Prelude(doc.path.clone()), || {
+            let (uri, open) = (self.prelude)(doc.path.as_deref())?;
+            Some(Rc::new(Document {
+                uri,
                 path: None,
-                open: open.clone(),
-            },
-            r,
-        )
+                open,
+            }))
+        })?;
+        Self::exported(&prelude, r)
+    }
+    fn labelled(
+        &self,
+        doc: &Document,
+        call: &Reference,
+        label: &Reference,
+    ) -> Option<(Document, Declaration)> {
+        let (target, owner) = self.place(doc, call)?;
+        if !matches!(owner.kind, Kind::Component | Kind::Function) {
+            return None;
+        }
+        let d = target.open.names().parameter(&owner, &label.name)?.clone();
+        Some((target, d))
+    }
+    fn at(&self, doc: &Document, offset: usize) -> Option<(Document, Declaration)> {
+        let names = doc.open.names();
+        if let Some(r) = names.at(offset) {
+            return self.place(doc, r);
+        }
+        let (callee, label) = names.label_at(offset)?;
+        self.labelled(doc, names.call_at(*callee)?, label)
     }
     fn is_view_or_type(&self, doc: &Document, alias: &Reference) -> bool {
         let refs = &doc.open.names().references;
@@ -379,9 +424,9 @@ impl<'a> Navigation<'a> {
             .and_then(|member| self.place(doc, member))
             .is_some_and(|(_, d)| matches!(d.kind, Kind::Component | Kind::Type | Kind::Enum))
     }
-    fn exported(doc: Document, r: &Reference) -> Option<(Document, Declaration)> {
+    fn exported(doc: &Document, r: &Reference) -> Option<(Document, Declaration)> {
         let d = doc.open.names().exported_for(r)?.clone();
-        Some((doc, d))
+        Some((doc.clone(), d))
     }
     fn location(doc: &Document, r: &std::ops::Range<usize>) -> Value {
         object([
@@ -392,11 +437,7 @@ impl<'a> Navigation<'a> {
     pub fn definition(&self, u: &str, offset: usize) -> Option<Value> {
         let doc = self.opened(u)?;
         let names = doc.open.names();
-        if let Some(i) = names
-            .imports
-            .iter()
-            .find(|i| i.range.start <= offset && offset <= i.range.end)
-        {
+        if let Some(i) = names.import_at(offset) {
             return self
                 .module(&i.path, doc.path.as_deref())
                 .map(|m| Self::location(&m, &(0..0)));
@@ -416,37 +457,73 @@ impl<'a> Navigation<'a> {
         Some(Self::location(&target, &d.range))
     }
     pub fn references(&self, u: &str, offset: usize, include: bool) -> Option<Value> {
+        const LIMIT: usize = 5000;
         let doc = self.opened(u)?;
-        let (target, d) = self.place(&doc, doc.open.names().at(offset)?)?;
+        let (target, d) = self.at(&doc, offset)?;
+        let owner = target
+            .open
+            .names()
+            .parameters
+            .get(&d.range.start)
+            .and_then(|at| {
+                let all = &target.open.names().declarations;
+                all.iter().find(|o| o.range.start == *at && o.depth == 0)
+            });
+        let scoped = matches!(d.kind, Kind::Local | Kind::Parameter | Kind::TypeParameter);
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         let mut add = |other: &Document| {
             if !seen.insert(other.uri.clone()) {
-                return;
+                return false;
             }
-            for r in other
-                .open
-                .names()
-                .references
+            let room = LIMIT - out.len();
+            let names = other.open.names();
+            let same = |found: Option<(Document, Declaration)>| {
+                found.is_some_and(|(p, found)| p.uri == target.uri && found == d)
+            };
+            let candidates = if !scoped {
+                &names.references[..]
+            } else if other.uri == target.uri {
+                names.references_in_scope(&d)
+            } else {
+                &[]
+            };
+            let uses = candidates
                 .iter()
                 .filter(|r| equal(&r.name, &d.name))
                 .filter(|r| include || other.uri != target.uri || r.range != d.range)
-                .take(5000)
-            {
-                if out.len() == 5000 {
-                    break;
-                }
-                if self
-                    .place(other, r)
-                    .is_some_and(|(p, found)| p.uri == target.uri && found == d)
-                {
-                    out.push(Self::location(other, &r.range))
-                }
-            }
+                .filter(|r| same(self.place(other, r)))
+                .take(room)
+                .map(|r| &r.range);
+            let labels = names
+                .labels
+                .iter()
+                .filter_map(|(callee, label)| {
+                    let owner = owner?;
+                    if !equal(&label.name, &d.name) {
+                        return None;
+                    }
+                    let call = names.call_at(*callee)?;
+                    (equal(&call.name, &owner.name) && same(self.labelled(other, call, label)))
+                        .then_some(&label.range)
+                })
+                .take(room);
+            let mut found: Vec<_> = uses.chain(labels).collect();
+            found.sort_by_key(|r| r.start);
+            out.extend(
+                found
+                    .into_iter()
+                    .take(room)
+                    .map(|r| Self::location(other, r)),
+            );
+            out.len() == LIMIT
         };
-        add(&target);
-        if d.depth == 0 && !matches!(d.kind, Kind::Import | Kind::Handler) {
-            let name = canonical(&d.name);
+        if add(&target) {
+            return Some(Value::list(out));
+        }
+        let shared = owner.or((d.depth == 0).then_some(&d));
+        if let Some(shared) = shared.filter(|s| !matches!(s.kind, Kind::Import | Kind::Handler)) {
+            let name = canonical(&shared.name);
             let ascii = name.is_ascii();
             let literal = name
                 .split(|c| !letter_has_one_spelling(c))
@@ -460,8 +537,8 @@ impl<'a> Navigation<'a> {
                             && canonical(source).contains(name.as_ref()))
             };
             for (u, open) in self.docs {
-                if mentions(open.text.as_str()) {
-                    add(&self.opened(u).unwrap())
+                if mentions(open.text.as_str()) && add(&self.opened(u).unwrap()) {
+                    return Some(Value::list(out));
                 }
             }
             if let Some(file) = doc.path.as_deref() {
@@ -479,13 +556,39 @@ impl<'a> Navigation<'a> {
                     let other = Document {
                         uri: uri(Path::new(&s.id)),
                         path: Some(s.id.into()),
-                        open: Rc::new(Open::new(s.text, None)),
+                        open: Rc::new(Open::saved(s.text)),
                     };
-                    add(&other)
+                    if add(&other) {
+                        break;
+                    }
                 }
             }
         }
         Some(Value::list(out))
+    }
+}
+
+#[test]
+fn references_look_up_the_prelude_once_per_page_even_when_absent() {
+    let page = "untitled:page";
+    let other = uri(&std::env::temp_dir().join("other.loom"));
+    let source = "Badge(title: \"a\")\nBadge(title: \"b\")";
+    let opened = || Rc::new(Open::saved(source.into()));
+    let docs = BTreeMap::from([(page.into(), opened()), (other, opened())]);
+    let badge = Rc::new(Open::saved("component Badge(title) { Text(title) }".into()));
+    let calls = std::cell::Cell::new(0);
+    let prelude = |path: Option<&Path>| {
+        calls.set(calls.get() + 1);
+        path.is_none()
+            .then(|| ("untitled:prelude".into(), badge.clone()))
+    };
+    for (offset, expected) in [(1, 3), (7, 4)] {
+        calls.set(0);
+        let modules = BTreeMap::new();
+        let nav = Navigation::new(&docs, &prelude, &modules);
+        let answer = nav.references(page, offset, true).unwrap();
+        assert_eq!(calls.get(), 2);
+        assert_eq!(answer.as_list().unwrap().len(), expected);
     }
 }
 
@@ -503,7 +606,7 @@ fn one_answer_resolves_each_path_once() {
     };
     fs::write(folder.join("one.loom"), "").unwrap();
     fs::write(folder.join("two.loom"), "").unwrap();
-    let docs = BTreeMap::from([(uri(&link), Rc::new(Open::new(String::new(), None)))]);
+    let docs = BTreeMap::from([(uri(&link), Rc::new(Open::saved(String::new())))]);
     let finds = |answer: &ByPath, name| answer.find(&folder.join(name)).is_some();
     turn("one.loom");
     let answer = ByPath::new(&docs);
@@ -512,5 +615,18 @@ fn one_answer_resolves_each_path_once() {
     assert!(finds(&answer, "one.loom") && !finds(&answer, "two.loom"));
     let next = ByPath::new(&docs);
     assert!(finds(&next, "two.loom") && !finds(&next, "one.loom"));
+
+    let modules = BTreeMap::new();
+    let from = folder.join("caller.loom");
+    let nav = Navigation::new(&docs, &|_| None, &modules);
+    let direct = nav.module("./two.loom", Some(&from)).unwrap();
+    let linked = nav.module("./page.loom", Some(&from)).unwrap();
+    assert!(Rc::ptr_eq(&direct, &linked));
+    turn("one.loom");
+    let again = nav.module("./page.loom", Some(&from)).unwrap();
+    assert!(Rc::ptr_eq(&linked, &again));
+    let next = Navigation::new(&docs, &|_| None, &modules);
+    let moved = next.module("./page.loom", Some(&from)).unwrap();
+    assert_eq!(moved.path, Some(folder.join("one.loom")));
     fs::remove_dir_all(folder).unwrap()
 }

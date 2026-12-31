@@ -1,9 +1,5 @@
 import Foundation
 
-package protocol LoomSeedObserver: AnyObject {
-    func seed(_ value: Int)
-}
-
 public protocol LoomEnvironment: AnyObject {
     var loomLocale: Locale { get }
     var loomTimeZone: TimeZone { get }
@@ -22,9 +18,8 @@ public enum LoomEnvironmentDefaults {
         let timeZone: TimeZone?
 
         init(_ environment: [String: String] = ProcessInfo.processInfo.environment) {
-            func value(_ name: String) -> String? { environment[name].flatMap { $0.isEmpty ? nil : $0 } }
-            locale = value("LOOM_LOCALE").map(Locale.init(identifier:))
-            timeZone = value("LOOM_TIMEZONE").flatMap(TimeZone.init(identifier:))
+            locale = environment["LOOM_LOCALE"].flatMap { $0.isEmpty ? nil : Locale(identifier: $0) }
+            timeZone = environment["LOOM_TIMEZONE"].flatMap(TimeZone.init(identifier:))
         }
     }
 
@@ -32,7 +27,12 @@ public enum LoomEnvironmentDefaults {
 
     public static var locale: Locale { overrides.locale ?? SystemLocale.dates }
     static var numberLocale: Locale { overrides.locale ?? SystemLocale.numbers }
-    public static var timeZone: TimeZone { overrides.timeZone ?? .current }
+    public static var timeZone: TimeZone { overrides.timeZone ?? systemTimeZone }
+    #if os(Windows)
+    static var systemTimeZone: TimeZone { NSTimeZone.default }
+    #else
+    static var systemTimeZone: TimeZone { .current }
+    #endif
 }
 
 extension LoomEnvironment {

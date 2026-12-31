@@ -4,6 +4,15 @@ import CLoomHost
 import LoomCore
 import XCTest
 
+func paintedImages(_ names: [String], _ draw: () throws -> Void) rethrows -> [Drawn] {
+    for (index, name) in names.enumerated() { loom_host_watch_image(UInt32(index + 1), name) }
+    defer { loom_host_watch_image(0, "") }
+    try draw()
+    return (0..<UInt32.max).lazy.map(loom_host_painted_image).prefix { $0.tag != 0 }.map {
+        Drawn(name: names[Int($0.tag) - 1], alpha: $0.alpha, rect: CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height))
+    }
+}
+
 final class InlineImageInkTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 300, height: 100) }
 
@@ -13,16 +22,16 @@ final class InlineImageInkTests: ScreenTestCase {
     private func pictures(_ answer: @escaping (String, String, Ink, LoomPageImage) -> LoomPageImage?) -> UInt32 {
         let id = loom_image_create()
         XCTAssertTrue(loom_image_show(id, 1, 1, [255, 0, 0, 128], 4))
-        let picture = loom_host_page_borrowed_picture(id, 1, false, true, false, 0, 1, 0)
+        let picture = loom_host_page_borrowed_picture(id, 1, false, true, false, 0)
         Self.source = { answer($0, $1, $2, picture) }
         addTeardownBlock {
             InlineImageInkTests.source = nil
             loom_image_close(id)
             _ = try Images(icons: nil, media: nil)
         }
-        loom_host_page_image_source { name, mode, width, height, scale, color in
+        loom_host_page_image_source { name, mode, width, height, scale, color, request in
             let name = String(cString: name), mode = String(cString: mode)
-            return InlineImageInkTests.source?(name, mode, Ink(rgba: color)) ?? Images.requestImage(name, mode, width, height, scale, color, media: false)
+            return InlineImageInkTests.source?(name, mode, Ink(rgba: color)) ?? Images.requestImage(name, mode, width, height, scale, color, request, media: false)
         }
         return id
     }

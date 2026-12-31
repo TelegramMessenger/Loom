@@ -1,3 +1,4 @@
+use super::elements::{Advice, Elements};
 use super::{
     expression::{self, Resolver, evaluate},
     screen::Screen,
@@ -111,96 +112,17 @@ impl Screen<'_> {
         let reach = self.transformed_reach(i)?;
         Ok(self.hidden_reason(i, id, with_duplicates, reach))
     }
-    pub(super) fn hidden_reason(
-        &self,
-        i: usize,
-        id: &str,
-        with_duplicates: bool,
-        reach: Option<super::drive::Reach>,
-    ) -> Option<String> {
-        let (frame, visible) = match &reach {
-            Some(reach) => (reach.frame, reach.visible.is_some()),
-            None => self.viewport.bounds(i),
-        };
-        if visible && !self.ancestors(i).any(|j| self.hidden(j)) {
-            return None;
-        }
-        let duplicates = if with_duplicates {
-            self.duplicates(id)
-        } else {
-            String::new()
-        };
-        if let Some(ancestor) = self.ancestors(i).find(|&j| self.hidden(j)) {
-            let who = if ancestor == i {
-                "it".into()
-            } else {
-                let name = self
-                    .property(ancestor, PropKey::Id)
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .filter(|s| !s.is_empty());
-                format!(
-                    "{} around it",
-                    name.map(|s| format!("#{s}"))
-                        .unwrap_or_else(|| "a view".into())
-                )
-            };
-            return Some(format!(
-                "{who} is hidden or fully transparent{duplicates}"
-            ));
-        }
-        let whole = |v: f64| {
-            if v.is_finite() {
-                v.clamp(-1_000_000., 1_000_000.) as i64
-            } else {
-                0
-            }
-        };
-        let place = format!(
-            "x {}, y {}, {}×{}",
-            whole(frame.x),
-            whole(frame.y),
-            whole(frame.width),
-            whole(frame.height)
-        );
-        if !(frame.width > 0. && frame.height > 0.) {
-            return Some(format!("it has no size ({place}){duplicates}"));
-        }
-        let (vw, vh) = (self.viewport.size.width, self.viewport.size.height);
-        if !(vw > 0.
-            && vh > 0.
-            && frame.x < vw
-            && frame.y < vh
-            && frame.x + frame.width > 0.
-            && frame.y + frame.height > 0.)
-        {
-            return Some(format!(
-                "it is outside the {}×{} viewport ({place}); scroll to it with scroll(…) or set width and height in the mock file{duplicates}",
-                whole(vw),
-                whole(vh)
-            ));
-        }
-        let clipped = match reach {
-            Some(reach) => reach.clipped_by.map(|(i, scrolls)| (Some(i), scrolls)),
-            None => self.viewport.clipping_ancestor(i),
-        };
-        if let Some((ancestor, scrolls)) = clipped {
-            let name = ancestor
-                .and_then(|j| self.property(j, PropKey::Id))
-                .and_then(|v| v.as_str().map(str::to_owned))
-                .filter(|s| !s.is_empty())
-                .map(|s| format!("#{s}"))
-                .unwrap_or_else(|| {
-                    if scrolls {
-                        "its scroll view".into()
-                    } else {
-                        "a clipping view around it".into()
-                    }
-                });
-            return Some(format!(
-                "it is clipped by {name} ({place}); scroll to it with scroll(…, id:){duplicates}"
-            ));
-        }
-        Some(format!("it is not visible ({place}){duplicates}"))
+    pub(super) fn hidden_reason(&self, i: usize, id: &str, with_duplicates: bool, reach: Option<super::drive::Reach>) -> Option<String> {
+        let reach = reach.unwrap_or_else(|| {
+            let (frame, is_visible) = self.viewport.bounds(i);
+            let clipped_by = if is_visible { None } else { self.viewport.clipping_ancestor(i) };
+            super::drive::Reach { frame, visible: is_visible.then_some(frame), clipped_by }
+        });
+        let reason = self.obstacle(i, &reach, &Advice {
+            outside: "scroll to it with scroll(…) or set width and height in the mock file",
+            clipped: "scroll to it with scroll(…, id:)",
+        })?;
+        Some(if with_duplicates { reason + &self.duplicates(id) } else { reason })
     }
     fn existing(&self, id: &str, command: &str) -> Result<usize, String> {
         self.index(id).ok_or_else(|| steps::missing(command, id))
@@ -257,21 +179,63 @@ impl Screen<'_> {
         input: &str,
     ) -> Result<bool, String> {
         use loom_compiler::NodeKind;
+        use loom_runtime::controls::search::query;
         if kind == NodeKind::CodeField as u8 {
             return self.type_code(i, input, secret);
         }
         if secret {
-            return self.type_secret_text(i, input);
+            return self.type_secret_text(i, kind, input);
         }
         if kind == NodeKind::KeyEntry as u8 {
             return self.type_key_entry(i, input);
         }
-        let mut text = self.text(i);
-        text.push_str(input);
+        let search = kind == NodeKind::SearchField as u8;
+        let identity = self.runtime.instances()[i].identity;
+        let current = self.text(i);
+        let held = self.held_text(i);
+        let mut text = self.typed(i, kind, &held, input)?;
+        if search && self.property(i, PropKey::Rich).is_none() {
+            let value = query(&text).to_owned();
+            self.search_drafts.insert(identity, std::mem::replace(&mut text, value));
+        }
+        let listens = [PropKey::Text, PropKey::Binding, PropKey::OnChange]
+            .into_iter()
+            .any(|key| self.prop(i, key).is_some_and(|p| p.binding.is_some() || p.action.is_some()));
+        if listens && text == current && !input.is_empty() {
+            return Ok(true);
+        }
         self.enter(i, PropKey::Text, Value::string(&text))
     }
 
-    fn type_secret_text(&mut self, i: usize, input: &str) -> Result<bool, String> {
+    fn typed(&self, i: usize, kind: u8, current: &str, input: &str) -> Result<String, String> {
+        use loom_compiler::NodeKind;
+        use loom_runtime::controls::editing::FieldActions;
+        if self.property(i, PropKey::Rich).is_some() {
+            return Ok(format!("{current}{input}"));
+        }
+        let number = |key| {
+            self.property(i, key)
+                .and_then(|v| v.as_finite_double())
+                .unwrap_or(0.)
+        };
+        let field = FieldActions {
+            plain: kind == NodeKind::TextField as u8,
+            line_limit: number(PropKey::LineLimit) as i64,
+            secure: self.flag(i, PropKey::Secure),
+            ..Default::default()
+        };
+        let allow = self.property(i, PropKey::Allow);
+        super::screen::TypedField {
+            identity: self.runtime.instances()[i].identity,
+            multiline: field.takes_lines(),
+            limit: number(PropKey::Limit) as usize,
+            allow: allow.and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default(),
+            search: kind == NodeKind::SearchField as u8,
+        }
+        .append(current, input)
+    }
+
+    fn type_secret_text(&mut self, i: usize, kind: u8, input: &str) -> Result<bool, String> {
         if self
             .prop(i, PropKey::OnChange)
             .and_then(|p| p.action)
@@ -280,9 +244,13 @@ impl Screen<'_> {
             return Ok(false);
         }
         let identity = self.runtime.instances()[i].identity;
-        let entry = self.secret_values.entry(identity).or_default();
-        entry.push_str(input);
+        let current = self.secret_values.get(&identity).cloned().unwrap_or_default();
+        let entry = self.typed(i, kind, &current, input)?;
+        if entry == current && !input.is_empty() {
+            return Ok(true);
+        }
         let length = entry.encode_utf16().count() as i64;
+        self.secret_values.insert(identity, entry);
         let report = crate::protocol::object([
             ("kind", Value::string("type")),
             ("length", Value::Int(length)),
@@ -571,14 +539,7 @@ impl Screen<'_> {
                     Some(i) => i,
                     None => self.existing(id, args.name)?,
                 };
-                let row = self.target(i, PropKey::OnReveal).ok_or_else(|| steps::no_reveal(id))?;
-                let reveal = self.property(row, PropKey::Reveal).unwrap_or_default();
-                let options = ["leading", "trailing"]
-                    .iter()
-                    .flat_map(|k| reveal.field(k).as_list().unwrap_or_default())
-                    .filter_map(|v| v.string("id"))
-                    .collect::<Vec<_>>();
-                steps::swipe(id, option, options, self.flag(row, PropKey::Disabled))?;
+                let row = steps::reveal(&self.runtime, i, id, option)?;
                 self.activate(row, PropKey::OnReveal, &[Value::string(option)])
             }
             "focus" => {
@@ -686,5 +647,97 @@ Text(count).id("count")
             screen.command(&crate::fixture::parse("test \"t\" { expect(count == 4) }", "test").unwrap()[0].steps[0])
         })
         .unwrap();
+    }
+
+    fn listing(source: &str, check: impl Fn(&steps::Rows, &dyn Fn(Option<&str>) -> Vec<String>)) {
+        let env = Environment::default();
+        let options = Options {
+            libraries: &env.libraries,
+            trust: env.trust,
+            prelude: env.prelude.as_ref(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        };
+        let compiled = files::compile_file(source, &options, false).unwrap();
+        let page = prepare(
+            compiled.document,
+            &env.libraries,
+            &env,
+            compiled.document_functions,
+        )
+        .unwrap();
+        Screen::run(&page, &Scenario::default(), |screen| {
+            let rows = steps::Rows {
+                runtime: &screen.runtime,
+                page: &screen.viewport.page,
+            };
+            let instances = screen.runtime.instances();
+            let ids = |id: Option<&str>| -> Vec<String> {
+                rows.listed(id)
+                    .iter()
+                    .map(|&identity| {
+                        let at = instances.iter().position(|item| item.identity.0 == identity).unwrap();
+                        let id = steps::property(&screen.runtime, at, PropKey::Id).unwrap();
+                        screen.runtime.values().text(id.value).unwrap()
+                    })
+                    .collect()
+            };
+            check(&rows, &ids);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_scenario_lists_shown_scrolls_and_every_shown_element_of_an_id() {
+        listing(
+            r#"VStack {
+    ScrollView { Rect().frame(height: 300) }.frame(height: 30).id("ghost").hidden(true)
+    VStack { ScrollView { Rect().frame(height: 300) }.frame(height: 30).id("under") }.hidden(true)
+    ScrollView {
+        VStack {
+            ScrollView { List { for i in range(200) key i { Text("Row").frame(height: 20).id("row") } } }.frame(height: 80).id("inner")
+            ScrollView(.horizontal) { Rect().frame(width: 1500, height: 20) }.id("strip")
+        }
+    }.frame(height: 200).id("outer")
+    ViewThatFits {
+        Text("a first alternative that is far too long to fit into so narrow a frame").lineLimit(1).id("choice")
+        Text("ok").id("choice")
+    }.frame(width: 80, height: 30)
+    Text("far").offset(y: 4000).id("choice").hidden(true)
+}"#,
+            |rows, ids| {
+                assert_eq!(ids(None), ["outer", "inner", "strip"]);
+                assert_eq!(rows.listed(Some("choice")).len(), 2);
+                let lazy = rows.listed(Some("row")).len();
+                assert!(lazy > 1 && lazy < 200, "{lazy}");
+                assert!(rows.listed(Some("absent")).is_empty());
+            },
+        );
+    }
+
+    #[test]
+    fn a_scenario_lists_a_strip_before_a_column_and_only_the_built_rows_of_a_lazy_list() {
+        listing(
+            r#"VStack {
+    ScrollView(.horizontal) { Rect().frame(width: 1500, height: 60) }.id("strip")
+    ScrollView { List { for i in range(200) key i { Text("Row").frame(height: 20).id("row-\(i)") } } }.frame(height: 100).id("column")
+}"#,
+            |_, ids| {
+                assert_eq!(ids(None), ["strip", "column"]);
+                assert_eq!(ids(Some("row-0")), ["row-0"]);
+                assert!(ids(Some("row-150")).is_empty());
+            },
+        );
+    }
+
+    #[test]
+    fn a_scenario_lists_no_scroll_on_a_page_that_shows_none() {
+        listing(
+            r#"VStack { ScrollView { Text("a") }.hidden(true); Text("b") }"#,
+            |_, ids| assert!(ids(None).is_empty()),
+        );
     }
 }

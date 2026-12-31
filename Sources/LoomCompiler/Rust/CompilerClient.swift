@@ -6,15 +6,15 @@ import LoomCore
 struct CompilerReply: Decodable {
     struct Reference: Decodable { let key: String, line: Int }
     let strings: [Reference]?, imports: [String]?
-    let blocks: [FixtureBlock]?, fixtureError: String?
+    let fixtureError: String?
     struct Diagnostic: Decodable {
         struct Edit: Decodable { let offset: Int, old: String, new: String }
-        let message: String, line: Int, column: Int, file: String?, strict: Bool, module: Bool
+        let message: String, line: Int, column: Int, file: String?, strict: Bool
         let edits: [Edit]?
 
         var error: CompileError {
             let fix = edits.map { LoomSourceFix($0.map { .init(offset: $0.offset, old: $0.old, new: $0.new) }) }
-            return CompileError(message: message, line: line, column: column, file: file, strict: strict, fix: fix, isViewlessModule: module)
+            return CompileError(message: message, line: line, column: column, file: file, strict: strict, fix: fix)
         }
     }
 
@@ -90,10 +90,6 @@ extension LoomCompiler {
         (try? CompilerReply.request(["operation": "isModule", "source": source]).result) == true
     }
 
-    public static func loadsOnlyModules(_ source: String, sourceID: String?, resolver: @escaping LoomModuleResolver) throws -> Bool {
-        try CompilerReply.request(["operation": "loadsOnlyModules", "source": source, "id": sourceID as Any], modules: resolver).result == true
-    }
-
     static func declarations(_ libraries: LoomLibraries) -> [[String: Any]] {
         libraries.libraries.values.map { library in
             let functions: [[String: Any]] = library.functions.map { f in
@@ -104,7 +100,7 @@ extension LoomCompiler {
         }
     }
 
-    static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil, usedFamilies: ([String]) -> Void = { _ in }, spent: (Int) -> Void = { _ in }, prune: Bool = false) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+    static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil, usedFamilies: ([String]) -> Void = { _ in }, prune: Bool = false) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         guard trust == .app || source.utf8.count <= LoomRuntimeLimits.sourceBytes else { throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1) }
         let prelude = try preparePrelude() ?? moduleParseCache?.emptyPrelude.get()
         let registry = libraries ?? LoomLibraries.standard
@@ -112,7 +108,7 @@ extension LoomCompiler {
                                     "trust": trust.name, "lints": warnings != nil, "checks": performanceChecks, "resources": resources != nil,
                                     "modules": modules != nil || !LoomBuiltinModules.hostNames.isEmpty, "libraries": declarations(registry)]
         if let theme { input["colors"] = Array(theme.colors); input["fonts"] = Array(theme.fonts) }
-        let result = try CompilerReply.request(input, modules: modules, resources: resources, warnings: warnings, usedFamilies: usedFamilies, spent: spent)
+        let result = try CompilerReply.request(input, modules: modules, resources: resources, warnings: warnings, usedFamilies: usedFamilies)
         guard let data = result.document else { throw LoomBridgeError.failed }
         var document = try Document(data: data, limits: trust == .app ? .bundled : DecodeLimits())
         if let problem = registry.violation(document, trust: trust) { throw CompileError(message: problem, line: 1, column: 1) }

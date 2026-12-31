@@ -8,7 +8,7 @@ Lazy lists and grids, keys, scroll views and their offset, scrolling from an act
 ## Rules
 
 1. A lazy list is `ScrollView { List { for item in items key item.id { … } } }`. Give the `ScrollView` a height: `.grow()` in a `VStack`, or a `frame(height:)`.
-2. A `List` creates rows that come within 1.5 viewports of the visible area and releases rows more than 4 viewports away; a `LazyGrid` keeps 1.5. A row that is not created does not exist for tests (`element(…)`), and `scroll.to` creates it first.
+2. A `List` creates rows that come within 1.5 viewports of the visible area and releases rows more than 4 viewports away; a `LazyGrid` keeps 1.5. Tests build ½ viewport and keep 1.5. A row not built has no `element(…)`; `scroll.to` builds it.
 3. Key every loop over records (`key item.id`): a key keeps a row's state and layers across changes and lets inserts, removals and moves animate. Without `key`, records are keyed by their `id` field, else by position.
 4. A `for` outside `List` and `LazyGrid` builds every row: bound it with `slice(items, 0, 50)` or use a `List`.
 5. One loop iteration may produce several views. The row's top element is the outermost view an iteration produces; `.sticky`, `.section`, `.reveal`, `.moveDisabled` and the row's `.id` go on it.
@@ -76,7 +76,7 @@ Tests: `type("search", "uma")` filters; `swipe("row-2", "delete")` runs the swip
 Also written `Scroll`.
 
 A scroll container, vertical by default. The offset, `.loadMore` and lazy rows follow every frame of a fling.
-- `ScrollView(anchor: .bottom)` is a chat-like scroll view: it opens at the bottom, puts short content at the bottom, and stays pinned to the bottom while the user is there, also when rows are appended or grow. A user scroll that leaves the bottom unpins it.
+- `ScrollView(anchor: .bottom)` is a chat-like scroll view: it opens at the bottom, puts short content there, and stays pinned while the user is there, also when rows are appended or grow. A user scroll that leaves the bottom unpins it.
 - `ScrollView(.horizontal)` lays its children out left to right; `reveal: "id"` keeps that child visible (the `metrics` topic, Horizontal scroll views). When the content overflows, the accessibility scroll area can page left or right. A scroll area has no label of its own unless `.accessibility("…")` sets one; its children keep theirs.
 - `.elastic("top")` picks the edges that rubber-band: `"both"` (default), `"top"`, `"bottom"`, `"none"`. A stretched edge is a real offset (negative above the top), so a pull-to-refresh can read it.
 - `.scrollIndicators(false)` hides the vertical indicator: no knob is drawn and the 12 pt scroller strip at the trailing edge takes no hover, click or drag. `.scrollIndicators()` is the default; a bool state toggles it. Scrolling, `.elastic` and `.loadMore` are unaffected.
@@ -109,18 +109,19 @@ A state machine on the scroll position, such as a header that collapses at 60% o
 | `scroll.to("row-42", "center")` | the nearest ScrollView around that view: `"nearest"` (default, only as far as needed), `"top"`, `"center"`, `"bottom"` |
 | `scroll.to("row-42", "top", false, -5)` | the view to the top, then 5 pt further up (a fourth argument shifts any view anchor) |
 | `scroll.toOffset("feed", 0)` | to an offset in points |
+| `scroll.toOffset("feed", y, true, 0.07)` | the same in 0.07 s, not 0.35 (at most 10) |
 | `scroll.by("feed", -50)` | by 50 pt up from where it is (Page Up/Down style keys) |
 | `scroll.reveal("row-42", 16)` | the view to 16 pt under the top content inset (a header), and only when part of it is hidden behind an inset or an edge |
 
-They animate unless the third argument is `false`, and run after the action's changes are laid out, so a row the action appends can be the target; a lazy row that is not created yet is created first. `scroll.to(id, "bottom")` on a `ScrollView(anchor: .bottom)` pins it again.
+They animate unless the third argument is `false`, and run after the action's changes are laid out, so an appended row can be the target; a lazy row is created first. `scroll.to(id, "bottom")` on a `ScrollView(anchor: .bottom)` pins it again.
 
-Horizontal scroll actions use the strip's reveal spring. Passing `false` sets the position immediately, including when a reveal is already in progress.
+Horizontal scroll actions use the strip's reveal spring. A scroll during another one goes on from the place on screen; with `false` it jumps.
 
     Button("Send") { rows.append(draft); scroll.to("thread", "bottom") }
 
 ### on liveScroll, on windowInput
 
-`on liveScroll(phase, y, id, t)` runs when the user starts scrolling a vertical `ScrollView` by trackpad or wheel ("began"), on every offset change while the gesture or its momentum lasts ("changed") and when it settles ("ended").
+`on liveScroll(phase, y, id, t)` runs when the user starts scrolling a vertical `ScrollView` by trackpad, wheel or scroll bar ("began"), on every offset change while the gesture or its momentum lasts ("changed") and when it settles or the bar is released ("ended").
 `y` is the offset from the top, negative while the top edge stretches; `id` is the scroll view's `.id` or nil and `t` the time of the step in seconds. Programmatic scrolls don't run it. Use it for pull gestures.
 
 `on windowInput(kind, dx, dy, phase, precise, over, momentum)` runs for every wheel ("scroll"), click ("press") and right or Control click ("menu") anywhere in the window, before delivery, and never consumes it.
@@ -186,7 +187,7 @@ Also written `LazyVGrid`.
     ScrollView { LazyGrid(columns: 3, spacing: 2) { for it in items key it.id { Tile(it).frame(width: "100%").aspect(1).id("tile-\(it.id)") } } }.grow()
 
 A lazy, keyed grid. `columns: n` gives n equal columns (`LazyGrid(3)` is the same); `minCellWidth: w` fits as many columns of at least `w` as the width allows. `spacing` is the gap between columns (default 8), `rowSpacing` between rows (default `spacing`). A row is as tall as its tallest cell; `cellHeight: h` makes every cell `h` tall.
-Each cell has its own key, so an insert or a delete moves only the following cells, and with an animated update they slide to their new slots. A row whose top element has `.section()` or `.sticky()` is a full-width header. `.onMove` drags cells in two dimensions. Use it instead of a `List` of chunked `HStack` rows; compute `columns` from `.geometry` for widths (the `layout` topic).
+Each cell has its own key, so an insert or a delete moves only the cells after it, which slide in an animated update. A row whose top element has `.section()` or `.sticky()` is a full-width header. `.onMove` drags cells in two dimensions. Use it instead of a `List` of chunked `HStack` rows; compute `columns` from `.geometry` for widths (the `layout` topic).
 
 ### Effects in rows
 
@@ -233,7 +234,7 @@ ScrollView {
 }.grow()
 ```
 
-With header records, a filter must drop the headers whose rows it removed.
+A filter must then drop the headers whose rows it removed.
 
 ### rowPin
 
@@ -297,9 +298,10 @@ Before an update, every vertical scroll view picks an anchor and keeps it where 
 
 `.loadMore(id: "items", threshold: 1500, hasMore: data.hasMore, loading: data.loading, token: count(data.rows))` on a `ScrollView`, or on a `List`, `VStack`, `HStack` or `LazyGrid` inside one
 
-When the end of the scroll view comes within `threshold` pt (default 1500), the screen's `on loadMore(id) { … }` runs once. It runs again after the page lands: `token` changes or `loading` goes back to false. No call while `loading` or without `hasMore`; `enabled: false` turns it off.
-Lists without an `id` in the same scroll view page together: one call with the id `list` for all of them, again when any of their tokens changes. In separate scroll views each pages on its own.
-A hidden target also suppresses requests, including when a parent view is hidden. By default it pages at the end. Pass `startId: hasPrevious ? "earlier" : nil` for a window that can also grow at the start. With `startId` the distance must be strictly below the threshold at either end. The nearer eligible end supplies the handler id, with the start winning a tie. `hasMore` controls the end, and `loading` pauses both directions. Change the token when either boundary changes. On a `ScrollView(.horizontal)`, or on an `HStack` or `List(.horizontal)` inside it, that is the trailing end; a `List`, `VStack` or `LazyGrid` follows the vertical scroll view around it, or the horizontal one when there is no vertical one. Tests call `handle("loadMore", args: ["items"])`.
+When the end of the scroll view comes within `threshold` pt (default 1500), the screen's `on loadMore(id) { … }` runs once, and again after the page lands: `token` changes or `loading` ends. No call while `loading` or without `hasMore`; `enabled: false` turns it off.
+Lists without an `id` in the same scroll view share one call with the id `list`, again when any token changes. In separate scroll views each pages on its own.
+A hidden target or parent view suppresses requests. `startId: hasPrevious ? "earlier" : nil` also pages at the start. Then the distance must be strictly below the threshold, the nearer eligible end supplies the handler id, and the start wins a tie. `hasMore` controls only the end; `loading` pauses both. Change the token when either boundary changes.
+In a `ScrollView(.horizontal)` the end is the trailing end. A `List`, `VStack` or `LazyGrid` follows the vertical scroll view around it, or the horizontal one. Tests call `handle("loadMore", args: ["items"])`.
 
 ### reveal
 
@@ -345,7 +347,7 @@ ScrollView {
 
 ## Keyboard selection in a list
 
-Move a selection with the arrow keys: keep the selected id in a slot, step through the list's ids in `on key`, and scroll the row into view; `scroll.to` creates a lazy row first:
+Move a selection with the arrow keys: keep the selected id in a slot, step through the list's ids in `on key`, and scroll the row into view:
 
 ```loom
 import scroll
@@ -370,7 +372,7 @@ ScrollView {
 }.grow().id("list")
 ```
 
-A test: `tap("row-17")`, five `key("down")`, then `expect(state("sel") == 22 && element("row-22").visible)`. Over a filtered list, step through the filtered list instead of `rows`.
+A test: `tap("row-17")`, five `key("down")`, then `expect(state("sel") == 22 && element("row-22").visible)`. Over a filtered list, step through that list.
 
 ## Measuring a row before a list mounts
 

@@ -38,7 +38,7 @@ final class SoundCardTests: XCTestCase {
         var heard: (mix: [Float], room: [Float]) = ([0, 0], [0, 0]), mix = [Float](repeating: 0, count: 960)
         for _ in 0..<Int(seconds * 100) {
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
-            _ = loom_page_audio(session, false, true, true)
+            _ = LoomRustReader.observe(session, [.string("pageAudio"), .bool(false), .bool(true), .bool(true)])
             _ = loom_mixer_render(0, &mix, mix.count)
             for (index, sample) in mix.enumerated() { heard.mix[index % 2] += sample * sample }
             let count = loom_mixer_sources(&places, places.count)
@@ -136,5 +136,26 @@ final class SoundCardTests: XCTestCase {
             _ = try levels(0.1)
             XCTAssertEqual(try levels().mix, [0, 0], "\(closes)")
         }
+    }
+
+    @available(macOS 14.0, *)
+    func testDirectMacPagePlaysAudioAndStopsWhenClosed() throws {
+        let doc = try LoomCompiler.compile("""
+        import audio
+        on hit() { audio.play("builtin:coin") }
+        Rect().frame(width: 240, height: 160).sound("builtin:engine", loop: true).audio(range: 240)
+        """)
+        let context = LoomUIContext(theme: .light, localize: { $0 })
+        let app = LoomApplicationPage(id: "audio-direct", document: doc, context: context, initialState: [:],
+                                      frame: CGRect(x: 0, y: 0, width: 240, height: 160), trust: .app)
+        XCTAssertNil(app.view)
+        XCTAssertTrue(app.platformView is LoomMacPageView)
+        app.startSources()
+        app.platformView.updateNow()
+        XCTAssertGreaterThan(try levels().mix[0], 0.01)
+        XCTAssertTrue(app.handle("hit"))
+        app.page?.close()
+        _ = try levels(0.1)
+        XCTAssertEqual(try levels().mix, [0, 0])
     }
 }

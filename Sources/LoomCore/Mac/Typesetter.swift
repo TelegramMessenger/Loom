@@ -146,6 +146,7 @@ extension LoomTypesetter {
         public let spacing: CGFloat
         public let truncated: Bool
         package let stacking: LoomLabelStacking
+        package var placed: (size: CGSize, origins: [CGPoint]) { LoomStackedLines.placement(lines, width: width, stacking: stacking) }
     }
 
     public struct Breaker {
@@ -182,24 +183,6 @@ extension LoomTypesetter {
             self.text = text
         }
 
-        public func paragraphEndLine(from start: Int, maxWidth: CGFloat, truncation: CTLineTruncationType, token: () -> CTLine) -> CTLine? {
-            guard truncation == .end, let text else { return nil }
-            var end = 0
-            var contentsEnd = 0
-            (text.string as NSString).getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: start, length: 0))
-            guard contentsEnd < end, end < text.length else { return nil }
-            let kept = NSMutableAttributedString(attributedString: text.attributedSubstring(from: NSRange(location: 0, length: contentsEnd)))
-            var overflow = text.attributes(at: contentsEnd, effectiveRange: nil)
-            overflow[.kern] = maxWidth
-            kept.append(NSAttributedString(string: "m", attributes: overflow))
-            let typesetter = CTTypesetterCreateWithAttributedString(kept)
-            func width(_ line: CTLine) -> CGFloat { CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) }
-            let paragraph = contentsEnd > start ? width(CTTypesetterCreateLine(typesetter, CFRange(location: start, length: contentsEnd - start))) : 0
-            let ellipsis = token()
-            let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: kept.length - start))
-            return CTLineCreateTruncatedLine(line, Double(min(maxWidth, ceil(paragraph + width(ellipsis)))), truncation, ellipsis) ?? ellipsis
-        }
-
         public func suggestedCount(at start: Int, width: CGFloat) -> Int {
             let start = start - textStart, width = Double(width)
             return letters?.count(at: start, width: width, in: typesetter) ?? CTTypesetterSuggestLineBreak(typesetter, start, width)
@@ -220,11 +203,56 @@ extension LoomTypesetter {
         public func rest(at start: Int, offset: Double? = nil) -> CTLine {
             line(at: start, count: length - start, offset: offset)
         }
-    }
 
-    public enum TokenSite {
-        case lastLine(start: Int, breaker: Breaker)
-        case attributes(at: Int)
+        package struct Laid {
+            package let lines: [CTLine]
+            package let rows: [LoomStackedRow]
+            package let boxes: [LoomBlockBackdrop]
+            package let source: CTLine?
+            package let found: LoomStacked
+        }
+
+        package func lay(_ ask: LoomLabelAsk, exact: Bool = false, hardBreaks: Bool = true,
+                         options: [LoomBlockOptions] = [], blocks: [LoomLayoutBlock] = [],
+                         known: [CTLine] = [],
+                         makeMark: (_ at: Int, _ styled: Bool) -> CTLine? = { _, _ in nil }) -> Laid? {
+            guard let text else { return nil }
+            let stackedAsk = LoomStackedAsk(label: ask, first: textStart, exact: exact, hardBreaks: hardBreaks, prose: letters != nil)
+            var mark: CTLine?
+            var knownLines = known
+            var rowCount = options.isEmpty ? 0 : (options[0].limit > 0 ? options[0].limit : max(1, min(text.length, 64)))
+            var boxCount = blocks.count
+            while true {
+                let spans = knownLines.map { line -> LoomLineSpan in
+                    let range = line.characterRange
+                    return LoomLineSpan(start: range.location, length: range.length)
+                }
+                var rows = [LoomStackedRow](repeating: LoomStackedRow(), count: rowCount)
+                var boxes = [LoomBlockBackdrop](repeating: LoomBlockBackdrop(), count: boxCount)
+                var found = LoomStacked()
+                guard let raw = loom_label_stacked(text, typesetter, LoomTypesetter.Mark.filler, mark,
+                                                   knownLines.isEmpty ? nil : knownLines as CFArray, spans, spans.count, stackedAsk,
+                                                   options, options.count, blocks, blocks.count, &rows, rows.count, &boxes, boxes.count,
+                                                   &found) as [AnyObject]? else { return nil }
+                var made = raw.map { $0 as! CTLine }
+                if found.wantsMark {
+                    guard mark == nil, let created = makeMark(found.markAt, found.markStyled) else { return nil }
+                    mark = created
+                    if !made.isEmpty { knownLines.append(contentsOf: made) }
+                    continue
+                }
+                if found.isShort {
+                    let count = made.count - (found.hasSource ? 1 : 0)
+                    rowCount = max(rowCount, count)
+                    boxCount = max(boxCount, found.boxes)
+                    knownLines = made
+                    continue
+                }
+                let source = found.hasSource && !made.isEmpty ? made.removeLast() : nil
+                return Laid(lines: made, rows: options.isEmpty ? [] : Array(rows.prefix(made.count)),
+                            boxes: Array(boxes.prefix(found.boxes)), source: source, found: found)
+            }
+        }
     }
 
     public struct Text {
@@ -249,6 +277,7 @@ extension LoomTypesetter {
         }
 
         static let tokenKey = NSAttributedString.Key("LoomTextMeasureTruncationToken")
+        static let mark = Mark(token: tokenKey)
 
         public static func isToken(_ run: CTRun) -> Bool {
             (CTRunGetAttributes(run) as NSDictionary)[tokenKey.rawValue] != nil
@@ -275,9 +304,6 @@ extension LoomTypesetter {
             LoomTypesetter.containerLayout(bridged, in: NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude)))
         }
 
-        public func lines(maxWidth: CGFloat, lineLimit: Int?, truncation: CTLineTruncationType, exact: Bool = false, endsAtHardBreak: Bool = true, token: (TokenSite) -> CTLine) -> Lines? {
-            LoomTypesetter.lines(bridged, maxWidth: maxWidth, lineLimit: lineLimit, truncation: truncation, exact: exact, endsAtHardBreak: endsAtHardBreak, token: token)
-        }
     }
 
     public static func line(_ string: String, font: LoomFont? = nil, kern: CGFloat = 0) -> CTLine {
@@ -286,7 +312,7 @@ extension LoomTypesetter {
 
     public static func line(_ text: NSAttributedString) -> CTLine { CTLineCreateWithAttributedString(text) }
 
-    package static func breaker(_ text: NSAttributedString, offset: Double = 0) -> Breaker { Breaker(text, offset: offset) }
+    package static func breaker(_ text: NSAttributedString) -> Breaker { Breaker(text) }
 
     private static let spacerLock = NSLock()
     private static var spacers: [LoomTextSpacer] = []
@@ -332,11 +358,11 @@ extension LoomTypesetter {
         return (size, manager.characterRange(forGlyphRange: lineGlyphs, actualGlyphRange: nil))
     }
 
-    public static func truncate(_ original: CTLine, maxWidth: CGFloat, reserve: CGFloat = 0, truncation: CTLineTruncationType,
-                                token: () -> CTLine, unfitted: ((CTLine) -> CTLine)? = nil) -> (line: CTLine, truncated: Bool) {
+    public static func truncate(_ original: CTLine, maxWidth: CGFloat, truncation: CTLineTruncationType,
+                                token: () -> CTLine) -> (line: CTLine, truncated: Bool) {
         guard lineWidth(original) > maxWidth else { return (original, false) }
         let ellipsis = token()
-        return (CTLineCreateTruncatedLine(original, Double(maxWidth - reserve), truncation, ellipsis) ?? unfitted?(ellipsis) ?? ellipsis, true)
+        return (CTLineCreateTruncatedLine(original, Double(maxWidth), truncation, ellipsis) ?? ellipsis, true)
     }
 
     package static func truncated(_ line: CTLine, width: CGFloat, truncation: CTLineTruncationType, token: CTLine) -> CTLine? {
@@ -352,29 +378,42 @@ extension LoomTypesetter {
         return (height, LoomTextBaseline.spacing(lineHeight: height))
     }
 
-    public static func lines(_ text: NSAttributedString, maxWidth: CGFloat, lineLimit: Int?, truncation: CTLineTruncationType,
-                             mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false, exact: Bool = false, endsAtHardBreak: Bool = true,
-                             alignment: LoomTextAlignment? = nil, alignsToSystemBaseline: Bool = true,
-                             token: (TokenSite) -> CTLine) -> Lines? {
+    package struct Mark {
+        static let filler = "m" as CFString
+        let token: NSAttributedString.Key, ink: NSAttributedString.Key?
+
+        package init(token: NSAttributedString.Key, ink: NSAttributedString.Key? = nil) {
+            (self.token, self.ink) = (token, ink)
+        }
+    }
+
+    package static func lines(_ text: NSAttributedString, maxWidth: CGFloat, lineLimit: Int?, truncation: CTLineTruncationType,
+                              mode: LoomTextLineMode = .standard, wrapsBeforeTruncating: Bool = false, exact: Bool = false, endsAtHardBreak: Bool = true,
+                              alignment: LoomTextAlignment? = nil, alignsToSystemBaseline: Bool = true,
+                              mark: Mark, kern: CGFloat = 0, fallback: Any? = nil) -> Lines? {
         guard text.length > 0, let font = LoomFont.attribute(text.attribute(.font, at: 0, effectiveRange: nil)) else { return nil }
-        let breaker = Breaker(text, offset: 100)
-        guard let stacked = LoomStackedLines.stack(
-            breaker, text: text.string as NSString, font: font, maxWidth: maxWidth, lineLimit: lineLimit,
-            mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, exact: exact,
-            alignment: alignment, alignsToSystemBaseline: alignsToSystemBaseline,
-            singleLine: { breaker.rest(at: 0, offset: 0) },
-            token: { token(.attributes(at: $0)) },
-            cut: { CTLineCreateTruncatedLine($0, Double($1), truncation, $2) },
-            last: { start in
-                func ellipsis() -> CTLine { token(.lastLine(start: start, breaker: breaker)) }
-                if endsAtHardBreak, let cut = breaker.paragraphEndLine(from: start, maxWidth: maxWidth, truncation: truncation, token: ellipsis) {
-                    return (cut, true)
+        let height = LoomTextBaseline.lineHeight(font), spacing = LoomTextBaseline.spacing(lineHeight: height)
+        let lift = alignment != nil && mode != .compact && alignsToSystemBaseline ? LoomTextBaseline.lift(font, lineHeight: height, spacing: spacing) : 0
+        var ask = LoomLabelAsk()
+        (ask.length, ask.width, ask.height, ask.spacing, ask.lift) = (-1, Double(maxWidth), Double(height), Double(spacing), Double(lift))
+        ask.stack = LoomLabelStack(limit: lineLimit ?? 0, mode: mode.rawValue, wraps: wrapsBeforeTruncating)
+        (ask.alignment, ask.truncation) = (alignment?.rawValue ?? 0, truncation == .middle ? 1 : truncation == .start ? 2 : 0)
+        guard let laid = Breaker(text).lay(ask, exact: exact, hardBreaks: endsAtHardBreak, makeMark: { index, styled in
+            var attributes: [NSAttributedString.Key: Any]
+            if styled, mark.ink != nil {
+                attributes = text.attributes(at: index, effectiveRange: nil)
+                attributes[mark.token] = true
+            } else {
+                attributes = [mark.token: true, .font: font]
+                if kern != 0 { attributes[.kern] = kern }
+                if let ink = mark.ink, let fallback {
+                    attributes[ink] = text.attribute(ink, at: index, effectiveRange: nil) ?? fallback
                 }
-                return truncate(breaker.rest(at: start, offset: 0), maxWidth: maxWidth, truncation: truncation, token: ellipsis)
             }
-        ) else { return nil }
-        return Lines(lines: stacked.lines, width: stacked.width, lineHeight: stacked.lineHeight, spacing: stacked.spacing, truncated: stacked.truncated,
-                     stacking: stacked.stacking)
+            return CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+        }) else { return nil }
+        return Lines(lines: laid.lines, width: CGFloat(laid.found.width), lineHeight: height, spacing: spacing,
+                     truncated: laid.found.truncated, stacking: laid.found.stacking)
     }
 }
 
@@ -658,16 +697,6 @@ extension CTLine {
             }
         }
         return result
-    }
-}
-
-extension LoomTypesetter.Breaker: LoomLineBreaking, LoomFlowBreaking {
-    public func line(at start: Int, count: Int) -> CTLine { line(at: start, count: count, offset: nil) }
-    public func rest(at start: Int) -> CTLine { rest(at: start, offset: nil) }
-
-    public func truncated(_ line: CTLine, maxWidth: CGFloat, reserve: CGFloat, truncation: CTLineTruncationType,
-                          token: () -> CTLine) -> (line: CTLine, truncated: Bool) {
-        LoomTypesetter.truncate(line, maxWidth: maxWidth, reserve: reserve, truncation: truncation, token: token)
     }
 }
 

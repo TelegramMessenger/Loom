@@ -6,11 +6,11 @@ Pointer actions, feedback, key routing, focus, text input, list selection and dr
 
 ## Rules
 
-1. Action modifiers run a block: `.onTap { … }`, `.onDoubleTap`, `.onLongPress`, `.onHover`, `.onDrag`, `.onMagnify`, `.onRotate`, `.onPress`, `.onScroll`, `.onSwipe`, `.onMenu`, `.onLink`, `.onChange`, `.onDrop`. Blocks read the table values as plain names.
+1. Action modifiers run a block, as in `.onTap { … }`. Inside the block, read the values in the table below by name.
 2. The deepest view with a handler under the pointer gets the event; `.disabled(true)` turns a view's handlers off (see `disabled`).
 3. Keys go to the focused control first (Space and Return activate it, arrows move a slider), then to a focused text field, then to the document's `on key(name, modifiers)`.
 4. `on key` receives keys only when no text field has focus. Use `on fieldKey` for keys typed into fields in the app's screens and add-ons.
-5. Tab and Shift-Tab traverse buttons, tappable views, toggles, sliders and text fields in document order. Escape clears focus. Each enclosing scroll view reveals a focused button.
+5. Tab follows the [focus order](#focus). Shift-Tab goes back. Escape clears focus. Each enclosing scroll view reveals a focused button.
 6. A text field writes its binding on every edit and runs `.onChange`; Return runs its `.onTap`.
 7. Drag updates render without animation to follow the pointer. The release update animates with the view's curve.
 8. Tests drive taps, menus, keys, focus, typing, scrolling and swipes. They cannot drag, hover or drop. Put that work in a `func` or `on` handler and test it with `handle`.
@@ -72,7 +72,7 @@ Reading `x` or `y` also triggers the block on each move over the view, including
 
 ### onAppear, onDisappear
 
-`onAppear { actions }` runs once after the update that creates the view. `onDisappear { actions }` runs once after the update that removes it. Lazy lists follow the row key (the `lists` topic): `Tile(it).onAppear { emit("load", it.id) }`.
+`onAppear { actions }` runs once after the update that creates the view. `onDisappear { actions }` runs once after the update that removes it. A size from `.geometry($size)` is not there yet in `onAppear`: read it in `.geometry($size).onChange { … }`. Lazy lists follow the row key (the `lists` topic): `Tile(it).onAppear { emit("load", it.id) }`.
 
 ### onDrag
 
@@ -84,7 +84,7 @@ Reading `x` or `y` also triggers the block on each move over the view, including
 
 Runs during a drag over the view after 3 pt of movement (see `dragThreshold`). `dx`, `dy` give translation since mouse down, `ended` is true once on release, and `x`, `y` give the mouse-down point in the view. Use state to follow the pointer and settle on `ended`. A drag never taps.
 
-`modifiers` lists held keys as in `on key` (`"shift"`, `"cmd"`, `"option"`, `"ctrl"`), so Shift can unlock an aspect ratio. `vx`, `vy` give the `NSPanGestureRecognizer` velocity estimate in points per second over the last 80 ms of moves. `vx` follows reading direction like `dx`.
+`modifiers` lists held keys as in `on key`, so Shift can unlock an aspect ratio. `vx`, `vy` give the `NSPanGestureRecognizer` velocity estimate in points per second over the last 80 ms of moves. `vx` follows reading direction like `dx`.
 Release reports 0 velocity after more than 80 ms at rest. `began` is true only on the first call, even if that call is the release. Use velocity to fling on release:
 
     state pos = 0
@@ -337,7 +337,7 @@ Host only. `on swipe(direction)` runs on a three-finger swipe in the window (`di
 
 ## Focus
 
-Tab and Shift-Tab visit buttons, tappable views, toggles, sliders and enabled text fields in document order, with a focus ring; Space or Return activates the focused control, arrows move a focused slider, and Escape clears focus. A host focuses a field with `ui.focus(id)`; tests use `focus("id")`.
+Tab and Shift-Tab visit buttons, tappable views, toggles, sliders and enabled text fields in document order, with a focus ring; Escape clears focus. A host focuses a field with `ui.focus(id)`; tests use `focus("id")`.
 
 The controls inside a tappable view follow it; a `Button` is one stop. Disabled views and those under `accessibility(role: "none")` are no stops, except text fields.
 Only the chosen `ViewThatFits` alternative and `Pager` page have stops; switching clears focus in the old one.
@@ -361,6 +361,11 @@ Only the chosen `ViewThatFits` alternative and `Pager` page have stops; switchin
 
 `dropKinds("files,image,text")` sets accepted kinds for a view with `onDropHover` or `onDrop` (default all three).
 
+Pages with `app` trust can opt into the app's own drags with `dropKinds("app")`. The app passes its token in `text` and rechecks the token and target on drop.
+macOS requires both a `LoomAppDragSource` and `loomAppDrag` on the pasteboard. Any program can write the type alone. On Linux and Windows the app calls `LoomView.dragApp`.
+
+Only an enabled `onDrop` target shows the copy cursor. `onDropHover` alone tracks the drag. Lists scroll while the pointer rests near an edge.
+
 ### onDropHover
 
 `onDropHover { actions }` gets `hovering` true when a drag of an accepted kind enters and false on exit or drop. Every accepting view under the pointer reacts, including a screen-wide target and its hovered card. `kinds` lists the drag's contents. Below `app` trust, `files` and `text` stay empty until the drop.
@@ -369,7 +374,3 @@ Only the chosen `ViewThatFits` alternative and `Pager` page have stops; switchin
 
 `onDrop { actions }` runs on the innermost accepting view under the pointer with `kinds`, `files` (paths), `text` and `pasteboard` (the drag pasteboard's name, for a library).
 Native text fields take drags over themselves unless an accepting `.aboveNatives()` view covers them. Its frame takes every drag of an accepted kind, as a screen-wide drop overlay would. Other drags reach the fields. Put drop cards inside the overlay so it stays targeted as the pointer crosses them.
-
-### Host drop targets
-
-To accept a host pasteboard type, such as a chat dragged onto a folder tab, assign a `LoomHostDropTarget` to `LoomView.hostDrop` without wrapping the view in an `NSView` subclass. The view registers `dropTypes`, sends matching drags to `update`, `perform` and `exit`, and routes other drags to the document. It holds the target weakly.

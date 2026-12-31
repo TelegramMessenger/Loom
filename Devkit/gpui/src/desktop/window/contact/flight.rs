@@ -39,7 +39,7 @@ fn launch(at: Point<Pixels>, speed: f64, dy: f32, time: f64, curve: FlingCurve) 
     if STEP.get().is_none() || LIFT.get().is_none() { return None; }
     let generation = GLIDE_GENERATION.get().wrapping_add(1).max(1);
     let mut shown = NEXT.with_borrow(Option::clone).or_else(|| SHOWN.with_borrow(Option::clone))
-        .filter(|s| s.paint == super::super::PaintState::Current && !s.private_scene && s.private_page.is_none())?;
+        .filter(|s| s.paint == super::super::PaintState::Current && s.is_open())?;
     let limit = shown.scene.scroll_limit()?;
     let mut position = 0.;
     let band = shown.scene.strip(at, generation, |start| {
@@ -97,10 +97,10 @@ pub(in super::super) fn released(at: Point<Pixels>) -> bool {
         Some((*dy, flight.motion.sample(now()).velocity))
     }) else { return false };
     if dy != 0. {
-        super::input(|h| (h.scroll)(at.x.into(), at.y.into(), 0., dy, true));
+        super::input(|h| (h.scroll)(at.x.into(), at.y.into(), 0., dy, true, 0));
     }
     super::super::TRACKPAD_FLING.with_borrow_mut(|fling| fling.stop(false));
-    let handled = LIFT.get().is_some_and(|lift| lift(0., speed));
+    let handled = LIFT.get().is_some_and(|lift| lift(0., speed, super::super::swipe_sample()));
     let Some((flight, scene, _)) = INPUT.with_borrow_mut(|input| input.release.take()) else { return handled };
     if !handled { present(flight, scene); }
     true

@@ -6,7 +6,7 @@ use loom_runtime::{
     session::Session,
 };
 use loom_shader_program::{
-    Binary, Detail, Expr, Image, Input, Intrinsic, PathStep, Placement, Program, Quad, Scalar, Stmt, Target, Type,
+    Binary, Detail, Expr, Image, Input, Intrinsic, PathStep, Placement, Program, Quad, Scalar, Stmt, Target, Type, fill_uniforms,
 };
 use std::{collections::HashMap, sync::{Arc, atomic::{AtomicU64, Ordering}}, time::{Duration, Instant}};
 
@@ -423,6 +423,29 @@ const STEPS: [Kind; 4] = [Kind::Fill, Kind::Color, Kind::Distortion, Kind::Layer
 struct CompiledFill {
     cost: u64,
     machine: Arc<Machine<16>>,
+    source: Option<Option<Arc<str>>>,
+}
+
+pub struct FillProgram {
+    pub source: Arc<str>,
+    pub uniforms: [f32; 48],
+    machine: Arc<Machine<16>>,
+    cost: u64,
+    shader: SceneShader,
+    size: [f64; 2],
+    sides: [usize; 2],
+}
+
+impl FillProgram {
+    pub fn sides(&self) -> [usize; 2] {
+        self.sides
+    }
+
+    pub fn draw(&self) -> Option<FillImage> {
+        let mut fills = DocumentFills { remaining: self.sides.iter().product(), ..DocumentFills::default() };
+        let (machine, arguments) = ((*self.machine).clone(), &self.shader.arguments);
+        fills.draw_step(machine, self.cost, arguments, &self.shader, self.sides, self.size, &FillPictures::default(), None)
+    }
 }
 
 const MAX_BLUR_SIGMA: f32 = 16.;
@@ -457,6 +480,7 @@ struct CompiledInstance {
 #[derive(Default)]
 pub struct DocumentFills {
     pub draws: u64,
+    pub runs_on_card: Option<fn(&str) -> bool>,
     source: Option<SourceKey>,
     programs: Programs,
     compiled_fills: HashMap<String, CompiledFill>,
@@ -472,6 +496,7 @@ pub struct FillImage {
     pub width: usize,
     pub height: usize,
     pub pixels: Arc<[u8]>,
+    pub program: Option<Arc<FillProgram>>,
 }
 
 fn dimensions(size: [f64; 2], scale: f64, cost: f64, work: f64) -> Option<[usize; 2]> {
@@ -490,58 +515,38 @@ fn chain_cost(steps: &[ChainStep]) -> f64 {
     steps.iter().map(|step| step.work() * f64::from(step.scale[0] * step.scale[1])).sum()
 }
 
+pub fn instance_row(instance: &ShaderInstance, cell: Option<&AtlasCell>) -> [f32; 20] {
+    let [mut x, mut y, mut width, mut height, scale, degrees, opacity, a, b, c, d] = instance.values;
+    let mut uv = [0., 0., 1., 1.];
+    let mut place = [0.; 4];
+    if let Some(cell) = cell {
+        let [wide, high] = cell.size;
+        uv = cell.uv;
+        place = [cell.offset[0] - wide / 2., cell.offset[1] - high / 2., wide, high];
+        if width == 0. && height == 0. {
+            [width, height] = cell.size;
+            x += cell.offset[0];
+            y += cell.offset[1];
+        }
+    }
+    let [left, top, right, bottom] = uv;
+    let turn = degrees * std::f32::consts::PI / 180.;
+    let index = f32::from(instance.cell);
+    let [i, j, k, l] = place;
+    [x, y, width, height, scale, turn, opacity.clamp(0., 1.), index, left, top, right, bottom, a, b, c, d, i, j, k, l]
+}
+
 fn pack_instances(instances: &[ShaderInstance], atlas: Option<&GlyphAtlas>) -> (Vec<f32>, Vec<Quad>) {
     let mut packed = Vec::with_capacity(instances.len() * 20);
     let mut quads = Vec::with_capacity(instances.len());
     for (index, instance) in instances.iter().enumerate() {
-        let v = instance.values;
-        let (mut x, mut y, mut w, mut h) = (v[0], v[1], v[2], v[3]);
-        let mut rect = [0.0_f32, 0.0, 1.0, 1.0];
-        let mut box_rect = [0.0_f32; 4];
-        let mut scale = v[4];
-        let mut missing = false;
-        if let Some(atlas) = atlas {
-            if let Some(cell) = atlas.cell(instance.cell as usize, instance.glyph.as_deref()) {
-                rect = cell.uv;
-                box_rect = [
-                    cell.offset[0] - cell.size[0] / 2.,
-                    cell.offset[1] - cell.size[1] / 2.,
-                    cell.size[0],
-                    cell.size[1],
-                ];
-                if w == 0. && h == 0. {
-                    w = cell.size[0];
-                    h = cell.size[1];
-                    x += cell.offset[0];
-                    y += cell.offset[1];
-                }
-            } else {
-                scale = 0.;
-                missing = true;
-            }
+        let cell = atlas.map(|atlas| atlas.cell(instance.cell as usize, instance.glyph.as_deref()));
+        let mut row = instance_row(instance, cell.flatten());
+        let missing = cell == Some(None);
+        if missing {
+            row[4] = 0.;
         }
-        packed.extend_from_slice(&[
-            x,
-            y,
-            w,
-            h,
-            scale,
-            v[5] * std::f32::consts::PI / 180.,
-            v[6].clamp(0., 1.),
-            f32::from(instance.cell),
-            rect[0],
-            rect[1],
-            rect[2],
-            rect[3],
-            v[7],
-            v[8],
-            v[9],
-            v[10],
-            box_rect[0],
-            box_rect[1],
-            box_rect[2],
-            box_rect[3],
-        ]);
+        packed.extend_from_slice(&row);
         if !missing && let Some(quad) = Quad::unpack(&packed, index) {
             quads.push(quad);
         }
@@ -623,9 +628,20 @@ impl DocumentFills {
             CompiledFill {
                 cost,
                 machine: Arc::clone(&machine),
+                source: None,
             },
         );
         Some((cost, machine))
+    }
+
+    fn card_source(&mut self, session: &Session<'_>, shader: &SceneShader) -> Option<Arc<str>> {
+        let is_ready = self.runs_on_card.filter(|_| shader.textures.iter().all(Option::is_none))?;
+        let fill = self.compiled_fills.get_mut(&*shader.name)?;
+        let source = fill.source.get_or_insert_with(|| {
+            let program = self.programs.lookup(session.values(), &shader.name, Kind::Fill)?;
+            Some(program.wgsl_source().ok()?.into())
+        });
+        source.clone().filter(|source| is_ready(source))
     }
 
     pub fn changes(&self, element: Option<InstanceId>, shader: &SceneShader, size: [f64; 2], scale: f64, pictures: &FillPictures) -> bool {
@@ -656,7 +672,20 @@ impl DocumentFills {
             return self.keep_chain(session, element, shader, size, scale, pictures);
         }
         let (cost, machine) = self.compiled_fill(session, &shader.name, &[Kind::Fill])?;
-        self.keep(element, cost, shader, size, scale, pictures, || Some((*machine).clone()))
+        self.keep(element, cost, shader, size, scale, pictures, |fills, sides| {
+            let is_again = shader.moving || element.is_some_and(|element| fills.kept.contains_key(&element));
+            let Some(source) = is_again.then(|| fills.card_source(session, shader)).flatten() else {
+                return fills.draw((*machine).clone(), cost, shader, size, scale, pictures);
+            };
+            fills.remaining = fills.remaining.checked_sub(sides[0] * sides[1])?;
+            if shader.moving {
+                fills.spend(cost, sides);
+            }
+            let uniforms = fill_uniforms(size.map(|side| side as f32), sides, shader.seconds, &shader.arguments);
+            let program = FillProgram { source, uniforms, machine, cost, shader: shader.clone(), size, sides };
+            let [width, height] = sides;
+            Some(FillImage { width, height, pixels: Arc::from([]), program: Some(Arc::new(program)) })
+        })
     }
 
     fn chain_steps(&mut self, session: &Session<'_>, shader: &SceneShader, scale: f64) -> Option<Vec<ChainStep>> {
@@ -702,7 +731,7 @@ impl DocumentFills {
             scale: 1.,
         };
         let pixels = loom_pixels::blur_reduced(&before.pixels, [before.width, before.height], [width, height], look)?;
-        Some(FillImage { width, height, pixels: pixels.into() })
+        Some(FillImage { width, height, pixels: pixels.into(), program: None })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -795,7 +824,7 @@ impl DocumentFills {
         size: [f64; 2],
         scale: f64,
         pictures: &FillPictures,
-        machine: impl FnOnce() -> Option<Machine<16>>,
+        draw: impl FnOnce(&mut Self, [usize; 2]) -> Option<FillImage>,
     ) -> Option<FillImage> {
         let is_moving = shader.moving || pictures.is_moving;
         let sides = self.sides(cost, is_moving, size, scale)?;
@@ -808,7 +837,7 @@ impl DocumentFills {
             kept.shown = true;
             return Some(kept.image.clone());
         }
-        let image = self.draw(machine()?, cost, shader, size, scale, pictures)?;
+        let image = draw(self, sides)?;
         self.draws = self.draws.wrapping_add(1);
         if let Some(element) = element {
             let kept = Kept {
@@ -867,7 +896,7 @@ impl DocumentFills {
             count: placed.count,
         };
         placement.draw(&mut (*fragment).clone(), &mut (*placer).clone(), Target::Dense(&mut color), &mut |_, _, _| [0.; 4]);
-        let image = FillImage { width, height, pixels: rgba(&color, true).into() };
+        let image = FillImage { width, height, pixels: rgba(&color, true).into(), program: None };
         self.draws = self.draws.wrapping_add(1);
         if let Some(element) = element {
             let kept = Kept { shader: shader.clone(), pictures: FillPictures::default(), size, image: image.clone(), scale, work: None, shown: true };
@@ -1076,6 +1105,7 @@ impl DocumentFills {
             width,
             height,
             pixels: rgba(&color, covers).into(),
+            program: None,
         })
     }
 
@@ -1086,6 +1116,10 @@ impl DocumentFills {
             2e7
         };
         dimensions(size, scale, f64::from(cost as f32 / 16.), work)
+    }
+
+    fn spend(&mut self, cost: u64, [width, height]: [usize; 2]) {
+        self.spent += f64::from(cost as f32 / 16.) * (width * height) as f64;
     }
 
     fn draw(
@@ -1116,7 +1150,7 @@ impl DocumentFills {
     ) -> Option<FillImage> {
         let is_moving = shader.moving || pictures.is_moving;
         if is_moving {
-            self.spent += f64::from(raw_cost as f32 / 16.) * (width * height) as f64;
+            self.spend(raw_cost, [width, height]);
         }
         let (image, _) = self.run_step(machine, raw_cost, None, arguments, shader, [width, height], size, pictures, before, true)?;
         Some(image)
@@ -1218,7 +1252,7 @@ impl DocumentFills {
             });
         }
         let work = whole.saturating_sub(spared.into_inner()) as f64 / 16.;
-        Some((FillImage { width, height, pixels: pixels.into() }, work))
+        Some((FillImage { width, height, pixels: pixels.into(), program: None }, work))
     }
 }
 
@@ -1312,9 +1346,10 @@ mod tests {
             fills.kept.retain(|_, kept| std::mem::take(&mut kept.shown));
             (fills.spent, fills.remaining) = (0., 4 * 1024 * 1024);
             [0, 1].map(|at| {
-                let machine = || Machine::with_slopes(&program).ok();
-                let still = FillPictures::default();
-                fills.keep(Some(InstanceId(at as u64)), 16 * 1000, &shader(times[at]), [100., 100.], 1., &still, machine).unwrap().width
+                let (shader, still) = (shader(times[at]), FillPictures::default());
+                fills.keep(Some(InstanceId(at as u64)), 16 * 1000, &shader, [100., 100.], 1., &still, |fills, _| {
+                    fills.draw(Machine::with_slopes(&program).ok()?, 16 * 1000, &shader, [100., 100.], 1., &still)
+                }).unwrap().width
             })
         };
         assert_eq!(frame([0., 0.]), [45, 8]);
@@ -1529,8 +1564,10 @@ mod tests {
         let given = |is_reduced| FillPictures { shown: [None, FillPicture::new(8, 8, &stripes, is_reduced)], is_moving: false };
         let mut fills = DocumentFills { remaining: 1 << 20, ..Default::default() };
         let mut drawn = |filter, pictures: &FillPictures, side: f64| {
-            let machine = || Machine::new(&program).ok();
-            fills.keep(Some(InstanceId(1)), 16, &shader(filter), [side; 2], 1., pictures, machine).unwrap()
+            let shader = shader(filter);
+            fills.keep(Some(InstanceId(1)), 16, &shader, [side; 2], 1., pictures, |fills, _| {
+                fills.draw(Machine::new(&program).ok()?, 16, &shader, [side; 2], 1., pictures)
+            }).unwrap()
         };
         let sharp = drawn(TextureFilter::Linear, &given(false), 8.);
         assert_eq!(sharp.pixels[..8], [255, 255, 255, 255, 0, 0, 0, 0]);

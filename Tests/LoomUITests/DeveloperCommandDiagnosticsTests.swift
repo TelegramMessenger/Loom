@@ -1,7 +1,7 @@
 import AppKit
 @testable import LoomCore
 import LoomCompiler
-@testable import LoomTools
+@_spi(LoomDesktop) @testable import LoomTools
 import LoomUI
 import XCTest
 
@@ -27,7 +27,7 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         let cli = LoomDeveloperCommand()
         let help = cli.run(["help"]).message
         let wrapperHelp = LoomDeveloperCommand(program: "loom").run(["help"]).message
-        for command in ["test", "tree", "run", "budget", "profile", "validate", "query", "record"] {
+        for command in ["test", "tree", "run", "budget", "profile", "validate", "query", "record", "shot", "bench"] {
             let outcome = cli.run([command, "--json"])
             let message = "Run this command with loom-tools \(command)"
             XCTAssertFalse(outcome.ok)
@@ -203,59 +203,6 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         XCTAssertFalse(LoomDeveloperCommand(currentDirectory: folder).run(["docs", "nosuch", "--json"]).ok)
     }
 
-    func testShotNamesTheScenarioAndTheTheme() throws {
-        let folder = try workspace()
-        try write("s.loom", "VStack { Text(\"x\") }.frame(width: 100, height: 60)\n", to: folder)
-        try write("s.mock.json", "{\"width\": 100, \"height\": 60, \"scenarios\": {\"dark\": {\"theme\": \"dark\"}}}\n", to: folder)
-        let cli = LoomDeveloperCommand(currentDirectory: folder)
-        XCTAssertTrue(cli.run(["shot", "s.loom", "--dark", "a.png"]).message.hasSuffix("(200×120, scenario default, theme dark)"))
-        XCTAssertTrue(cli.run(["shot", "s.loom", "--scenario", "dark", "b.png"]).message.hasSuffix("(200×120, scenario dark, theme dark)"))
-        XCTAssertTrue(cli.run(["shot", "s.loom", "c.png"]).message.hasSuffix("(200×120, scenario default, theme light)"))
-    }
-
-    func testShotRightToLeftMirrorsTheLayout() throws {
-        let folder = try workspace()
-        try write("s.loom", "HStack(spacing: 0) {\n Rect().fill(\"#ff0000\").frame(width: 20, height: 60)\n Spacer()\n}.frame(width: 100, height: 60)\n", to: folder)
-        try write("s.mock.json", "{\"width\": 100, \"height\": 60}\n", to: folder)
-        let cli = LoomDeveloperCommand(currentDirectory: folder)
-        XCTAssertTrue(cli.run(["shot", "s.loom", "ltr.png"]).ok)
-        XCTAssertTrue(cli.run(["shot", "s.loom", "--rtl", "rtl.png"]).ok)
-        func redAt(_ name: String, x: Int) throws -> Bool {
-            let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: folder.appendingPathComponent(name))))
-            let color = try XCTUnwrap(image.colorAt(x: x, y: 60))
-            return color.redComponent > 0.9 && color.greenComponent < 0.1 && color.blueComponent < 0.1
-        }
-        XCTAssertTrue(try redAt("ltr.png", x: 10))
-        XCTAssertFalse(try redAt("ltr.png", x: 190))
-        XCTAssertTrue(try redAt("rtl.png", x: 190))
-        XCTAssertFalse(try redAt("rtl.png", x: 10))
-    }
-
-    private func darkPixels(_ png: URL) throws -> Int {
-        let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: png)))
-        var count = 0
-        for y in 0..<image.pixelsHigh {
-            for x in 0..<image.pixelsWide {
-                guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-                if color.redComponent + color.greenComponent + color.blueComponent < 0.9 { count += 1 }
-            }
-        }
-        return count
-    }
-
-    func testShotDrawsTheTextOfNativeFields() throws {
-        let folder = try workspace()
-        try write("typed.loom", "state t = \"WWWWWWWW\"\nVStack { TextField(\"\", text: $t).frame(width: 180, height: 30) }.padding(10)\n", to: folder)
-        try write("typed.mock.json", "{\"width\": 200, \"height\": 50}\n", to: folder)
-        try write("blank.loom", "state t = \"\"\nVStack { TextField(\"\", text: $t).frame(width: 180, height: 30) }.padding(10)\n", to: folder)
-        try write("blank.mock.json", "{\"width\": 200, \"height\": 50}\n", to: folder)
-        let tools = LoomDeveloperTools()
-        _ = try tools.shot(folder.appendingPathComponent("typed.loom"), to: folder.appendingPathComponent("typed.png"))
-        _ = try tools.shot(folder.appendingPathComponent("blank.loom"), to: folder.appendingPathComponent("blank.png"))
-        XCTAssertEqual(try darkPixels(folder.appendingPathComponent("blank.png")), 0)
-        XCTAssertGreaterThan(try darkPixels(folder.appendingPathComponent("typed.png")), 100)
-    }
-
     func testSwipeRunsTheRowsRevealAction() throws {
         let folder = try workspace()
         try write("rows.loom", """
@@ -285,6 +232,36 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         XCTAssertEqual(errors["archive from a child id"], .some(nil))
         XCTAssertEqual(errors["unknown option"], "#row-1 has no swipe action \"pin\"; its actions: archive, delete")
         XCTAssertEqual(errors["no reveal"]??.hasPrefix("cannot swipe #nothing: no element has this id."), true)
+    }
+
+    func testAScenarioSwipesAndMovesARowOfALazyList() throws {
+        let folder = try workspace()
+        try write("lazy.loom", """
+        state log = "none"
+        ScrollView {
+            List {
+                for n in range(0, 200) key n {
+                    Text("Item \\(n)").padding(12).id("item-\\(n)")
+                        .reveal(trailing: [["id": "delete", "title": "Delete"]]) { log = "\\(action) \\(n)" }
+                }.onMove { log = "moved \\(from) \\(to)" }
+            }
+        }.frame(height: 200)
+        """, to: folder)
+        let tools = LoomDeveloperTools()
+        let document = try tools.compile(folder.appendingPathComponent("lazy.loom"))
+        func log(_ actions: [[String: Value]]) throws -> String? {
+            var scenario = LoomScenario()
+            scenario.actions = actions.map { .record($0) }
+            let session = try tools.makeSession(document, scenario: scenario)
+            try session.playScenario()
+            return session.view.runtime.value(of: "log")?.text
+        }
+        XCTAssertEqual(try log([["swipe": .list([.string("item-1"), .string("delete")])]]), "delete 1")
+        XCTAssertEqual(try log([["move": .list([.string("item-0"), .int(3)])]]), "moved 0 3")
+        XCTAssertEqual(try log([["scroll": .int(1500)], ["move": .list([.string("item-35"), .int(0)])]]), "moved 35 0")
+        XCTAssertThrowsError(try log([["move": .list([.string("item-0"), .int(500)])]])) {
+            XCTAssertEqual(String(describing: $0), "cannot move #item-0: index 500 is outside 0…199, where its row can move")
+        }
     }
 
     func testTapTypeAndFocusSayWhyTheyCannotAct() throws {
@@ -324,17 +301,6 @@ final class DeveloperCommandDiagnosticsTests: XCTestCase {
         XCTAssertEqual(errors["type label"], "cannot type into #label: it is not a TextField or SearchField")
         XCTAssertEqual(errors["type locked"], "cannot type into #locked: it is disabled")
         XCTAssertTrue(errors["focus far"]!.hasPrefix("cannot focus #far: it is outside the 300×300 viewport"), errors["focus far"]!)
-    }
-
-    func testATestBodyNamesTheUnsupportedStatement() {
-        XCTAssertThrowsError(try LoomFixtureBlock.parse("test \"t\" {\n    let w = 3\n    expect(w == 3)\n}", keyword: "test")) { error in
-            let error = error as? CompileError
-            XCTAssertEqual(error?.line, 2)
-            XCTAssertEqual(error?.message.hasPrefix("a test takes only command calls such as set(…), tap(…) and expect(…); `let` is not supported."), true)
-        }
-        XCTAssertThrowsError(try LoomFixtureBlock.parse("test \"t\" { items = 3 }", keyword: "test")) { error in
-            XCTAssertEqual((error as? CompileError)?.message, "expected '(' after items: each step of a test is a command call such as tap(\"id\") or expect(…)")
-        }
     }
 
     func testDiffRejectsInvalidTolerancesAndKeepsFractionalPoints() throws {

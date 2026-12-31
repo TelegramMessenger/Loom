@@ -1729,11 +1729,9 @@ mod capture_tests {
         fn show(&mut self, now: f64) {
             self.now = now;
             self.request(&[text("render"), self.surface(), list(&[])]);
-            window::loom_host_page_begin_at(now);
-            window::loom_host_scene_parts(false);
-            window::loom_host_page_part(0, 0);
+            window::loom_host_page_begin_at(now, false, false, 0, true, false);
             let [w, h] = self.size.map(|v| v as f32);
-            assert!(window::loom_host_page_place(self.id, w, h, 1., 0., 0., 1., 1., self.flat, DAY_BG, c"".into(), 0., 0., 0, 0, 0, None));
+            assert!(window::loom_host_page_place(self.id, w, h, 1., 0., 0., 1., 1., self.flat, DAY_BG, c"".into(), 0., 0., 0, 0, 0).success);
         }
     }
 
@@ -1777,7 +1775,7 @@ mod capture_tests {
             })
         }
         extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
         extern "C" fn key(_: u32, _: u32, _: u32) {}
 
         let [w, h] = page.size.map(|v| v as f32);

@@ -581,6 +581,12 @@ pub struct FadeTurn {
 }
 
 impl FadeTurn {
+    pub fn linear(progress: f64, rate: f64, time: f64) -> Self {
+        let (start, end) = (time - progress / rate, time + (1. - progress) / rate);
+        let opacity = Track::departing(0., 1., Curve::named("linear", 1. / rate, 0.), start);
+        Self { keys: None, opacity, end, clock: 0. }
+    }
+
     pub fn sample(&self, time: f64) -> Option<f32> {
         let now = time - self.clock;
         if now >= self.end { return None; }
@@ -2536,7 +2542,7 @@ impl Traits<'_> {
     }
 }
 
-fn held(origin: f64, length: f64, shown: Option<f64>, anchor: f64, moves_anchor: bool) -> (f64, f64) {
+pub(super) fn held(origin: f64, length: f64, shown: Option<f64>, anchor: f64, moves_anchor: bool) -> (f64, f64) {
     let Some(shown) = shown else { return (origin, length) };
     let shown = shown.max(0.0);
     let shift = if moves_anchor { (shown - length) * anchor } else { 0.0 };
@@ -2736,7 +2742,7 @@ fn placed_sides_of(tree: &Tree, poses: &Map<u32, super::paint::Pose>, e: u32, [t
 
 fn traits_of<'a>(
     tree: &Tree,
-    paints: &[super::paint::Paint],
+    paints: &super::paint::Paints,
     poses: &Map<u32, super::paint::Pose>,
     pictures: usize,
     e: u32,
@@ -2778,7 +2784,7 @@ fn traits_of<'a>(
     }
 }
 
-fn in_mask_of(tree: &Tree, paints: &[super::paint::Paint], mut e: u32) -> bool {
+fn in_mask_of(tree: &Tree, paints: &super::paint::Paints, mut e: u32) -> bool {
     while e != NIL {
         if paints[e as usize].masks {
             return true;
@@ -2849,6 +2855,23 @@ fn is_hollow_of(
 }
 
 impl PageLayout {
+
+    fn painted_motion(&self, element: u32) -> Option<&Motion> {
+        self.movers.motions.get(&element).filter(|m| m.paint == self.movers.paint)
+    }
+
+    pub fn implicit_motion(&self, element: u32) -> bool {
+        self.painted_motion(element).is_some_and(|m| {
+            m.opacity.runs() || m.dress.as_deref().is_some_and(|dress| dress.turn.runs())
+        })
+    }
+
+    pub fn implicit_offset_at(&self, element: u32, now: f64) -> [f64; 2] {
+        match self.painted_motion(element).and_then(|m| m.dress.as_deref()) {
+            Some(dress) => dress.turn.value(now).offset,
+            None => self.pose(element).offset,
+        }
+    }
 
     pub fn letters(&self, e: u32) -> Option<&ShownLetters> {
         self.movers.letters(e)
@@ -3171,7 +3194,16 @@ impl PageLayout {
         }
         let moving = motion.runs_besides_trim();
         let runs = moving || motion.trim_runs();
-        let mut wake = runs.then_some(FRAME);
+        let mut wake = runs.then(|| match motion.dress.as_deref() {
+            Some(dress) if !moving && kind != Kind::Svg => dress.trim.next_step(track_time, || {
+                let edge = 2. * (shown.frame.width + shown.frame.height + 2. * shown.border);
+                match motion.path.as_deref() {
+                    Some(path) => path.stroke_length(shown.frame, !effects.original_size).map(|length| edge.max(length)),
+                    None => Some(edge),
+                }
+            }),
+            _ => FRAME,
+        });
         if moving {
             self.movers.fades |= motion.opacity.runs();
             if motion.fill.runs() {

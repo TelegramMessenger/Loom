@@ -154,6 +154,42 @@ fn hover_signature(reply: &Value) -> &str {
 }
 
 #[test]
+fn a_leading_bom_is_not_code_but_counts_in_editor_positions() {
+    let mut c = Client::new();
+    let u = "untitled:bom";
+    c.open(u, "\u{feff}state title = \"🙂\"\r\nText(title)");
+    assert!(c.issues()[u].is_empty());
+    let hover = c.ask("textDocument/hover", &at(u, 1, 6));
+    assert_eq!(hover_signature(&hover), "state title");
+    assert_eq!(span(hover.field("result").field("range")), [1, 5, 1, 10]);
+    assert_eq!(
+        local_references(&mut c, u, 0, 7, true),
+        [[0, 7, 0, 12], [1, 5, 1, 10]]
+    );
+
+    c.change(u, r#"{"text":"\ufeffText(\"🙂\"); Txt(\"a\")"}"#);
+    assert_eq!(span(c.issues()[u][0].field("range")), [0, 13, 0, 16]);
+    c.change(
+        u,
+        r#"{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"text":""}"#,
+    );
+    assert_eq!(span(c.issues()[u][0].field("range")), [0, 12, 0, 15]);
+}
+
+#[test]
+fn formatting_leaves_the_editors_bom_in_place() {
+    let mut c = Client::new();
+    c.open("untitled:bom", "\u{feff}VStack {\nText(\"🙂\")\n}");
+    let reply = c.ask(
+        "textDocument/formatting",
+        r#"{"textDocument":{"uri":"untitled:bom"},"options":{"tabSize":2,"insertSpaces":true}}"#,
+    );
+    let edit = &reply.field("result").as_list().unwrap()[0];
+    assert_eq!(span(edit.field("range")), [0, 1, 2, 1]);
+    assert_eq!(edit.string("newText"), Some("VStack {\n  Text(\"🙂\")\n}"));
+}
+
+#[test]
 fn hover_matches_equivalent_document_names_at_the_original_range() {
     for (name, usage, end) in [
         ("café", "cafe\u{301}", 19),
@@ -370,9 +406,229 @@ fn diagnostics_use_the_same_text_as_the_imported_module() {
             Some("unknown name missing")
         );
         assert_eq!(span(issues[&parts][0].field("range")), [0, 24, 0, 31]);
+        c.open(&parts, &source);
+        let issues = c.issues();
+        let start = if prefix.is_empty() { 24 } else { 25 };
+        assert_eq!(
+            span(issues[&parts][0].field("range")),
+            [0, start, 0, start + 7]
+        );
         c.open(&parts, "component Tile() {\n    Text(unsaved)\n}");
         assert_eq!(span(c.issues()[&parts][0].field("range")), [1, 9, 1, 16]);
     }
+}
+
+#[test]
+fn test_command_arguments_are_checked_before_playback() {
+    let bad = r#"test "send" {
+    scenario("default", extra: 1)
+    tap()
+    type("input")
+    expectEvent("sent", times: 1)
+    scroll(20, to: 35)
+    set()
+    tap("send", x: 1)
+    menu("send", y: 1)
+    type("input", false)
+    move("row", to: 0.5)
+    handle("send", args: 1)
+    expectCall(42)
+    focus(state("target"), 2)
+    fixture()
+    typo()
+}"#;
+    let root = Folder::new(&[("card.test.loom", bad)]);
+    let uri = root.uri("card.test.loom");
+    let report = loom_tools::check::Environment::default()
+        .check(&root.0.join("card.test.loom"))
+        .unwrap();
+    let check = value(&report.json());
+    let issues = check.field("issues").as_list().unwrap();
+    let mut c = Client::new();
+    c.open(&uri, bad);
+    let editor = c.issues();
+    let errors = &editor[&uri];
+    assert_eq!(issues.len(), 15);
+    assert_eq!(errors.len(), issues.len());
+    for (i, (issue, error)) in issues.iter().zip(errors).enumerate() {
+        assert_eq!(issue.integer("line"), Some(i as i64 + 2));
+        assert_eq!(span(error.field("range"))[0], i as i64 + 1);
+        assert_eq!(error.string("message"), issue.string("message"));
+    }
+    let good = r#"test "send" {
+    fixture("default")
+    set(count: 2)
+    tap("send", x: 1, y: 2)
+    type("input", "hi")
+    focus(state("target"))
+    expectEvent("sent", args: [], count: 1)
+    scroll(20, id: "list")
+    scroll(id: "list", to: 35)
+    move("row", to: 2)
+    expect(false)
+    expect(state("count") == 3)
+}"#;
+    c.change(&uri, &format!(r#"{{"text":{}}}"#, quote(good)));
+    assert!(c.issues()[&uri].is_empty());
+    c.change(&uri, r#"{"text":"test \"setup\" { scenario(3) }"}"#);
+    assert_eq!(
+        c.issues()[&uri][0].string("message"),
+        Some("scenario argument 1 must be a string")
+    );
+}
+
+#[test]
+fn removing_the_last_test_reports_an_error_until_a_test_returns() {
+    let root = Folder::new(&[]);
+    let tests = root.uri("card.test.loom");
+    let mocks = root.uri("card.mock.loom");
+    let mut c = Client::new();
+    c.open(&tests, "test \"ok\" { expect(true) }");
+    c.open(&mocks, "");
+    let opened = c.issues();
+    assert!(opened[&tests].is_empty() && opened[&mocks].is_empty());
+    for edit in [r#"{"text":""}"#, r#"{"text":"// no tests yet\n"}"#] {
+        c.change(&tests, edit);
+        let issues = c.issues();
+        let errors = &issues[&tests];
+        assert_eq!(errors.len(), 1);
+        assert_eq!(
+            errors[0].string("message"),
+            Some("expected at least one test")
+        );
+        assert_eq!(span(errors[0].field("range"))[0], 0);
+    }
+    c.change(&tests, r#"{"text":"test \"back\" { expect(true) }"}"#);
+    assert!(c.issues()[&tests].is_empty());
+}
+
+#[test]
+fn edited_scenarios_check_the_last_value_of_each_setting() {
+    let good = r#"scenario "day" {
+    width(0)
+    width(1)
+    height(2048)
+    theme("orange")
+    theme(.light)
+    direction("invalid")
+    direction(true ? "ltr" : "rtl")
+    actions([])
+}
+scenario "night" {
+    width(2048)
+    direction("rtl")
+}"#;
+    let bad = r#"scenario "day" {
+    width(-1)
+    height(2048 + 1)
+    theme("orange")
+    direction("up")
+    actions(false)
+}
+scenario "night" {
+    width(300)
+    width(0)
+}"#;
+    let root = Folder::new(&[("card.mock.loom", good)]);
+    let u = root.uri("card.mock.loom");
+    let mut c = Client::new();
+    c.open(&u, good);
+    assert!(c.issues()[&u].is_empty());
+    c.change(&u, &format!(r#"{{"text":{}}}"#, quote(bad)));
+    let issues = c.issues();
+    let errors: Vec<_> = issues[&u]
+        .iter()
+        .map(|d| (span(d.field("range"))[0], d.string("message").unwrap()))
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            (1, "width must be between 1 and 2048"),
+            (2, "height must be between 1 and 2048"),
+            (3, "theme must be light or dark"),
+            (4, "direction must be ltr or rtl"),
+            (5, "actions must be a list"),
+            (9, "width must be between 1 and 2048"),
+        ]
+    );
+    c.change(&u, &format!(r#"{{"text":{}}}"#, quote(good)));
+    assert!(c.issues()[&u].is_empty());
+}
+
+#[test]
+fn mock_calls_are_checked_in_the_edited_buffer() {
+    let good = r#"scenario "day" {
+    state(count: 4, title: "Hi")
+    update(["count": 5])
+    strings(title: "Hello")
+    library("demo.load", null)
+    state(true ? ["count": 3] : [:])
+    library("demo." + "save", true)
+    width(300 + 20)
+    theme("dark")
+}"#;
+    let root = Folder::new(&[("card.mock.loom", good)]);
+    let uri = root.uri("card.mock.loom");
+    let mut c = Client::new();
+    c.open(&uri, good);
+    assert!(c.issues()[&uri].is_empty());
+
+    let record = "expected named arguments or a record";
+    let library = "expected a library name and response";
+    let cases = [
+        ("state(1)", record),
+        ("update()", record),
+        ("strings(\"hello\", title: \"Hi\")", record),
+        ("state([])", record),
+        ("strings(.red)", record),
+        ("library(42, true)", library),
+        ("library(\"demo.load\")", library),
+        ("library([:], false)", library),
+        ("theme(\"dark\", \"light\")", "expected one argument"),
+        ("typo(1)", "unknown scenario field typo"),
+    ];
+    let calls = cases.map(|(call, _)| call).join("\n");
+    let bad = format!("scenario \"day\" {{\n{calls}\n}}");
+    c.change(&uri, &format!(r#"{{"text":{}}}"#, quote(&bad)));
+    let editor = c.issues();
+    let errors = &editor[&uri];
+    assert_eq!(errors.len(), cases.len());
+    for (i, (issue, (_, message))) in errors.iter().zip(cases).enumerate() {
+        assert_eq!(span(issue.field("range"))[0], i as i64 + 1);
+        assert_eq!(issue.string("message"), Some(message));
+    }
+    c.change(&uri, &format!(r#"{{"text":{}}}"#, quote(good)));
+    assert!(c.issues()[&uri].is_empty());
+}
+
+#[test]
+fn the_editor_shows_the_warnings_of_loomc_check() {
+    let chip = "Text(l10n(\"Count\")).frame(width: 24, height: 24)";
+    let allowed = "// loom check: allow";
+    let parts = format!(
+        "component Badge() {{\n    {chip} {allowed} fixed-text: a badge\n}}\ncomponent Chip() {{\n    {chip}\n}}"
+    );
+    let root = Folder::new(&[("parts.loom", &parts)]);
+    let page = root.uri("page.loom");
+    let module = root.uri("parts.loom");
+    let mut c = Client::new();
+    let mut lines = |text: &str, uri: &str| {
+        c.open(&page, text);
+        let issues = c.issues().remove(uri).unwrap_or_default();
+        let line = |issue: &Value| issue.field("range").field("start").integer("line");
+        issues.iter().map(|issue| line(issue).unwrap()).collect::<Vec<_>>()
+    };
+    let escape = "Text(\"a\\qb\")";
+    assert_eq!(lines(&format!("VStack {{\n    {escape}\n}}"), &page), [1]);
+    let exempted = format!("VStack {{\n    {escape} {allowed} string-escape: a path\n}}");
+    assert!(lines(&exempted, &page).is_empty());
+    assert_eq!(lines(&exempted.replace(": a path", ""), &page), [1, 1]);
+    assert_eq!(lines(&format!("VStack {{\n    {chip}\n}}"), &page), [1]);
+    let above = format!("VStack {{\n    {allowed} fixed-text: a badge\n    {chip}\n}}");
+    assert!(lines(&above, &page).is_empty());
+    let import = "import parts from \"./parts.loom\"\n";
+    assert!(lines(&format!("{import}VStack {{ parts.Badge() }}"), &module).is_empty());
+    assert_eq!(lines(&format!("{import}VStack {{ parts.Chip() }}"), &module), [4]);
 }
 
 #[test]
@@ -523,6 +779,33 @@ fn a_pending_clear_follows_the_open_documents_at_publication() {
 }
 
 #[test]
+fn closing_a_module_drops_queued_diagnostics_for_its_unsaved_text() {
+    let root = Folder::new(&[("parts.loom", "component Tile() { Text(saved) }")]);
+    let parts = root.uri("parts.loom");
+    let page = root.uri("main.loom");
+    let mut c = Client::new();
+    c.open(&parts, "component Tile() { Text(unsaved) }");
+    c.open(&page, "import \"./parts.loom\"\nTile()");
+
+    // The importer reports the page first, then the error in the open module.
+    let first = c.0.work().unwrap();
+    assert_eq!(first.field("params").string("uri"), Some(page.as_str()));
+    c.tell("textDocument/didClose", &at(&parts, 0, 0));
+    let mut messages = Vec::new();
+    while c.0.has_work() {
+        let Some(report) = c.0.work() else { continue };
+        let params = report.field("params");
+        if params.string("uri") == Some(&parts) {
+            assert_eq!(params.integer("version"), None);
+            for issue in params.field("diagnostics").as_list().unwrap() {
+                messages.push(issue.string("message").unwrap().to_owned());
+            }
+        }
+    }
+    assert_eq!(messages, ["unknown name saved"]);
+}
+
+#[test]
 fn editing_a_module_excludes_stale_diagnostics_from_its_importers() {
     let bad = "component Tile() { Text(missing) }";
     let root = Folder::new(&[("parts.loom", bad)]);
@@ -577,6 +860,60 @@ fn excluding_the_declaration_leaves_room_for_the_last_reference() {
     assert_eq!(uses.len(), 5000);
     assert_eq!(uses[0], [1, 5, 1, 10]);
     assert_eq!(uses[4999], [5000, 5, 5000, 10]);
+}
+
+#[test]
+fn local_references_skip_other_bodies_but_still_resolve_the_initializer() {
+    let mut c = Client::new();
+    let page = "untitled:locals";
+    c.open(
+        page,
+        r#"state title = "outside"
+component One() { let title = title; Text(title) }
+component Two() { let title = "B"; Text(title) }
+Text(title)"#,
+    );
+    assert!(c.issues()[page].is_empty());
+    assert_eq!(
+        local_references(&mut c, page, 1, 43, true),
+        [[1, 22, 1, 27], [1, 42, 1, 47]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 1, 31, true),
+        [[0, 6, 0, 11], [1, 30, 1, 35], [3, 5, 3, 10]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 2, 23, false),
+        [[2, 40, 2, 45]]
+    );
+}
+
+#[test]
+fn names_that_resolve_elsewhere_do_not_fill_the_reference_limit() {
+    let mut c = Client::new();
+    let page = "untitled:shadowed";
+    let rows = "    Text(title)\n".repeat(5000);
+    c.open(
+        page,
+        &format!("state title = \"page\"\ncomponent Card(title) {{\n{rows}}}\nText(title)"),
+    );
+    assert_eq!(
+        local_references(&mut c, page, 0, 7, false),
+        [[5003, 5, 5003, 10]]
+    );
+
+    let page = "untitled:labels";
+    let calls = "Left(title: \"L\")\n".repeat(5000);
+    c.open(
+        page,
+        &format!(
+            "component Left(title) {{ Text(title) }}\ncomponent Right(title) {{ Text(title) }}\n{calls}Right(title: \"R\")"
+        ),
+    );
+    assert_eq!(
+        local_references(&mut c, page, 1, 17, true),
+        [[1, 16, 1, 21], [1, 30, 1, 35], [5002, 6, 5002, 11]]
+    );
 }
 
 #[test]
@@ -904,7 +1241,7 @@ fn a_value_shadows_the_module_for_fields_but_not_qualified_calls() {
     );
     assert_eq!(
         local_references(&mut c, &main, 3, 6, true),
-        [[1, 14, 1, 19], [2, 5, 2, 10], [3, 5, 3, 10]]
+        [[1, 14, 1, 19], [2, 5, 2, 10], [3, 5, 3, 10], [8, 4, 8, 9]]
     );
     let import = r#"import parts from "./parts.loom""#;
     let function = r#"func parts() = "value""#;
@@ -1207,6 +1544,44 @@ fn navigation_and_editor_help_follow_the_open_prelude() {
     check(&mut c, 0, "GlassTile(text)");
 }
 
+#[cfg(unix)]
+#[test]
+fn an_open_alias_that_turns_away_stops_supplying_the_configured_prelude() {
+    use std::os::unix::fs::symlink;
+    for event in [
+        "textDocument/didClose",
+        "textDocument/didSave",
+        "workspace/didChangeWatchedFiles",
+    ] {
+        let (dir, mut c) = with_prelude(HOST_VIEWS);
+        let link = dir.0.join("alias.loom");
+        let watched = dir.uri("alias.loom");
+        let alias = watched.replacen("file://", "file://localhost", 1);
+        symlink("host views.loom", &link).unwrap();
+        let page = "untitled:page";
+        c.open(page, "GlassTile(\"Tea\")");
+        c.open(&alias, "component GlassTile(title) { Text(title) }");
+        let position = at(page, 0, 3);
+        let check = |c: &mut Client, signature: &str, uri: &str| {
+            let hover = c.ask("textDocument/hover", &position);
+            assert_eq!(hover_signature(&hover), signature, "{event}");
+            let reply = c.ask("textDocument/definition", &position);
+            assert_eq!(reply.field("result").string("uri"), Some(uri), "{event}");
+        };
+        check(&mut c, "GlassTile(title)", &alias);
+        fs::remove_file(&link).unwrap();
+        fs::write(dir.0.join("other.loom"), "").unwrap();
+        symlink("other.loom", &link).unwrap();
+        if event == "workspace/didChangeWatchedFiles" {
+            let watch = format!(r#"{{"changes":[{{"uri":{},"type":2}}]}}"#, quote(&watched));
+            c.tell(event, &watch);
+        } else {
+            c.tell(event, &at(&alias, 0, 0));
+        }
+        check(&mut c, "GlassTile(text)", &dir.uri("host views.loom"));
+    }
+}
+
 #[test]
 fn a_prelude_edit_rechecks_pages_without_an_import() {
     let (dir, mut c) = with_prelude(HOST_VIEWS);
@@ -1310,6 +1685,39 @@ fn a_broken_prelude_on_disk_reports_its_own_location() {
     assert!(c.issues()[&prelude].is_empty());
     c.tell("textDocument/didClose", &at(&prelude, 0, 0));
     check(&mut c);
+}
+
+#[test]
+fn prelude_errors_follow_the_uri_open_in_the_editor() {
+    let broken = "component GlassTile(text) { Text( }";
+    let (dir, mut c) = with_prelude(broken);
+    let saved = dir.uri("host views.loom");
+    let opened = saved.replacen("file://", "file://localhost", 1);
+    let original = &c.issues()[&saved];
+    assert_eq!(
+        original[0].string("message"),
+        Some("expected an expression")
+    );
+
+    c.open(&opened, broken);
+    let issues = c.issues();
+    assert_eq!(&issues[&opened], original);
+    assert!(issues[&saved].is_empty());
+    c.change(&opened, &format!(r#"{{"text":{}}}"#, quote(HOST_VIEWS)));
+    assert!(c.issues()[&opened].is_empty());
+    c.tell("textDocument/didClose", &at(&opened, 0, 0));
+    let issues = c.issues();
+    assert!(issues[&opened].is_empty());
+    assert_eq!(&issues[&saved], original);
+
+    c.open(&opened, HOST_VIEWS);
+    let issues = c.issues();
+    assert!(issues[&saved].is_empty());
+    assert!(issues[&opened].is_empty());
+    fs::write(dir.0.join("host views.loom"), HOST_VIEWS).unwrap();
+    c.tell("textDocument/didSave", &at(&opened, 0, 0));
+    c.tell("textDocument/didClose", &at(&opened, 0, 0));
+    assert!(c.issues().values().all(Vec::is_empty));
 }
 
 #[test]
@@ -1648,6 +2056,28 @@ fn outlines_and_formatting() {
     );
 }
 #[test]
+fn formatting_waits_until_every_string_is_closed() {
+    let options = r#"{"textDocument":{"uri":"untitled:a"},"options":{"tabSize":4,"insertSpaces":true}}"#;
+    let verse = "\"\"\"\n  one\n      two  \n\n\n   three\n";
+    let mut c = Client::new();
+    for source in [
+        format!("VStack {{\nText({verse}}}"),
+        format!("VStack {{\nText(\"a)\nText({verse}\"\"\")\n}}"),
+        "VStack {\nText(\"a \\(b)\nText(\"one\n   two\n\n\n three\")\n}".to_owned(),
+    ] {
+        c.open("untitled:a", &source);
+        let reply = c.ask("textDocument/formatting", options);
+        assert_eq!(reply.field("result").as_list().unwrap().len(), 0, "{source}");
+    }
+    c.open("untitled:a", &format!("VStack {{\nText(\"a\") #\nText({verse}\"\"\")\n}}"));
+    let reply = c.ask("textDocument/formatting", options);
+    assert_eq!(
+        reply.field("result").as_list().unwrap()[0].string("newText").unwrap(),
+        format!("VStack {{\n    Text(\"a\") #\n    Text({verse}\"\"\")\n}}")
+    );
+}
+
+#[test]
 fn a_module_changed_on_disk_is_read_when_a_document_is_saved() {
     let root = Folder::new(&[("parts.loom", "component Tile(a) { Text(a) }")]);
     let main = root.uri("main.loom");
@@ -1758,12 +2188,149 @@ fn a_local_library_changed_by_a_watcher_refreshes_language_features() {
 }
 
 #[test]
+fn repeated_edits_and_saves_keep_pending_diagnostics_in_order() {
+    let root = Folder::new(&[]);
+    let parts = root.uri("parts.loom");
+    let a = root.uri("a.loom");
+    let b = root.uri("b.loom");
+    let mut c = Client::new();
+    c.open(&parts, "component Tile() { Text(\"one\") }");
+    for page in [&a, &b] {
+        c.open(page, "import \"./parts.loom\"\nTile()");
+    }
+    assert!(c.issues().values().all(Vec::is_empty));
+    let edit = r#"{"text":"component Tile() { Text(\"two\") }"}"#;
+    let next = |c: &mut Client, expected: &str| {
+        let report = c.0.work().unwrap();
+        let params = report.field("params");
+        assert_eq!(params.string("uri"), Some(expected));
+        assert!(params.field("diagnostics").as_list().unwrap().is_empty());
+    };
+    c.change(&parts, edit);
+    c.change(&parts, edit);
+    next(&mut c, &parts);
+    next(&mut c, &a);
+    // Only b is still waiting. The next edit puts parts first and appends a.
+    c.change(&parts, edit);
+    next(&mut c, &parts);
+    next(&mut c, &b);
+    next(&mut c, &a);
+    assert!(!c.0.has_work());
+
+    c.change(&parts, edit);
+    next(&mut c, &parts);
+    next(&mut c, &a);
+    c.tell("workspace/didChangeWatchedFiles", r#"{"changes":[]}"#);
+    c.tell("textDocument/didSave", &at(&parts, 0, 0));
+    next(&mut c, &b);
+    next(&mut c, &a);
+    next(&mut c, &parts);
+    assert!(!c.0.has_work());
+}
+
+#[test]
+fn losing_a_module_edit_rechecks_its_callers_against_the_saved_file() {
+    let root = Folder::new(&[("parts.loom", "component Tile() { Text(\"ready\") }")]);
+    let parts = root.uri("parts.loom");
+    let page = root.uri("page.loom");
+    let other = root.uri("other.loom");
+    let edited = "component Tile(title) { Text(title) }";
+    let mut c = Client::new();
+    c.open(&parts, edited);
+    c.open(&page, "import \"./parts.loom\"\nTile()");
+    c.open(&other, "import \"./parts.loom\"\nTile(title: \"hi\")");
+    c.open("untitled:unrelated", "Text(\"ok\")");
+    let issues = c.issues();
+    let missing = &issues[&page];
+    assert_eq!(
+        missing[0].string("message"),
+        Some("missing argument title for Tile")
+    );
+    assert!(issues[&other].is_empty());
+
+    c.change(
+        &parts,
+        r#"{"range":{"start":{"line":0,"character":7},"end":{"line":0,"character":4}},"text":""}"#,
+    );
+    let issues = c.issues();
+    assert!(
+        issues[&parts][0]
+            .string("message")
+            .unwrap()
+            .contains("lost an edit")
+    );
+    assert!(issues[&page].is_empty());
+    assert_eq!(
+        issues[&other][0].string("message"),
+        Some("unknown parameter title for Tile")
+    );
+    assert!(!issues.contains_key("untitled:unrelated"));
+
+    c.change(&parts, &format!(r#"{{"text":{}}}"#, quote(edited)));
+    let issues = c.issues();
+    assert!(issues[&parts].is_empty());
+    assert_eq!(&issues[&page], missing);
+    assert!(issues[&other].is_empty());
+}
+
+#[test]
+fn a_full_change_in_the_same_batch_recovers_the_buffer_and_keeps_later_edits() {
+    let mut c = Client::new();
+    let u = "untitled:batch";
+    let lost =
+        r#"{"range":{"start":{"line":0,"character":5},"end":{"line":0,"character":0}},"text":""}"#;
+    let full = r#"{"text":"Text(\"🙂\"); Text(old)"}"#;
+    let edit = r#"{"range":{"start":{"line":0,"character":17},"end":{"line":0,"character":20}},"text":"missing"}"#;
+    for suspended in [false, true] {
+        c.open(u, "Text(\"a\")");
+        if suspended {
+            c.change(u, lost);
+            let issues = c.issues();
+            let message = issues[u][0].string("message").unwrap();
+            assert!(message.contains("lost an edit"), "{message}");
+        }
+        c.change(
+            u,
+            &format!(r#"{{"text":"Text(earlier)"}},{lost},{full},{edit}"#),
+        );
+        let issues = c.issues();
+        let errors = &issues[u];
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].string("message"), Some("unknown name missing"));
+        assert_eq!(span(errors[0].field("range")), [0, 17, 0, 24]);
+        c.change(u, &format!("{full},{lost}"));
+        let issues = c.issues();
+        let message = issues[u][0].string("message").unwrap();
+        assert!(message.contains("lost an edit"), "{message}");
+    }
+}
+
+#[test]
+fn a_malformed_change_list_does_not_leave_the_old_text_available() {
+    let mut c = Client::new();
+    let u = "untitled:batch";
+    c.open(u, "Text(\"a\")");
+    c.tell(
+        "textDocument/didChange",
+        r#"{"textDocument":{"uri":"untitled:batch","version":2},"contentChanges":{"text":"a"}}"#,
+    );
+    let issues = c.issues();
+    let message = issues[u][0].string("message").unwrap();
+    assert!(message.contains("lost an edit"), "{message}");
+    assert!(c.ask("textDocument/hover", &at(u, 0, 1)).contains("error"));
+}
+
+#[test]
 fn lost_edits_suspend_a_document_until_full_text_arrives() {
     let mut c = Client::new();
     let u = "untitled:a";
     for invalid in [
         r#"{"range":{"start":{"line":0,"character":5},"end":{"line":0,"character":0}},"text":""}"#,
         r#"{"text":false}"#,
+        r#"{"range":[],"text":"Text(1)"}"#,
+        r#"{"range":null,"text":"Text(1)"}"#,
+        r#"{"range":"bad","text":"Text(1)"}"#,
+        r#"{"rangeLength":1,"text":"Text(1)"}"#,
     ] {
         c.open(u, "Text(\"a\")");
         assert!(c.issues()[u].is_empty());
@@ -1988,6 +2555,46 @@ fn references_stay_in_the_folder_of_the_document() {
         .collect();
     assert_eq!(urls, [u.as_str(), u.as_str(), root.uri("b.loom").as_str()]);
 }
+#[test]
+fn repeated_imports_resolve_relative_to_each_caller_on_each_request() {
+    let root = Folder::new(&[]);
+    let source = "component Card(title) { Text(title) }";
+    let calls = "import c from \"./parts.loom\"\nc.Card(title: \"a\")\nc.Card(title: \"b\")";
+    let mut c = Client::new();
+    for folder in ["one", "two"] {
+        fs::create_dir(root.0.join(folder)).unwrap();
+        c.open(&root.uri(&format!("{folder}/parts.loom")), source);
+        c.open(&root.uri(&format!("{folder}/page.loom")), calls);
+    }
+    let page = root.uri("one/page.loom");
+    let parts = root.uri("one/parts.loom");
+    let uses = |c: &mut Client| {
+        let reply = c.ask("textDocument/references", &at(&page, 1, 8));
+        reply
+            .field("result")
+            .as_list()
+            .unwrap()
+            .iter()
+            .map(|r| (r.string("uri").unwrap().to_owned(), span(r.field("range"))))
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        (parts.clone(), [0, 15, 0, 20]),
+        (parts.clone(), [0, 29, 0, 34]),
+        (page.clone(), [1, 7, 1, 12]),
+        (page.clone(), [2, 7, 2, 12]),
+    ];
+    assert_eq!(uses(&mut c), expected);
+    c.tell("textDocument/didClose", &at(&parts, 0, 0));
+    assert_eq!(
+        c.ask("textDocument/references", &at(&page, 1, 8))
+            .field("result"),
+        &Value::Null
+    );
+    fs::write(root.0.join("one/parts.loom"), source).unwrap();
+    assert_eq!(uses(&mut c), expected);
+}
+
 #[cfg(unix)]
 #[test]
 fn a_backslash_in_a_folder_name_stays_in_the_module_uri() {
@@ -2140,6 +2747,13 @@ fn oversized_documents_are_refused_until_reopened() {
     );
     c.open(u, "Text(\"a\")");
     assert!(c.issues()[u].is_empty());
+    let large = format!(r#"{{"text":{}}}"#, quote(&"a".repeat((4 << 20) + 1)));
+    c.change(u, &format!(r#"{large},{{"text":"Text(1)"}}"#));
+    assert!(c.issues()[u].is_empty());
+    c.change(u, &format!(r#"{{"text":"Text(1)"}},{large}"#));
+    let issues = c.issues();
+    let message = issues[u][0].string("message").unwrap();
+    assert!(message.contains("too large"), "{message}");
 }
 
 #[test]
@@ -2392,4 +3006,121 @@ fn viewless_module_diagnostics_are_kept_and_cleared() {
     assert!(issues[0].string("message").unwrap().contains("not a string escape"));
     c.change(u, &format!(r#"{{"text":{}}}"#, quote("func label() = \"ok\"")));
     assert!(c.issues()[u].is_empty());
+}
+
+#[test]
+fn an_open_bracket_keeps_the_declarations_below_it() {
+    for (open, first) in [
+        ("component Card(title) {\n    VStack {\n        Text(title)\n}\n", "Card"),
+        ("component Card(title {\n    Text(title)\n}\n", "Card"),
+        ("func twice(n) {\n    let sum = (n + n\n    return sum\n", "twice"),
+        ("state list = [1, 2\n", "list"),
+        ("state list = [\n", "list"),
+    ] {
+        let mut c = Client::new();
+        let u = "untitled:open";
+        let rows = open.matches('\n').count() as i64;
+        c.open(
+            u,
+            &format!("{open}state total = 1\ncomponent Row(kind) {{\n    Text(kind)\n}}\nRow(total)"),
+        );
+        let outline = c.ask("textDocument/documentSymbol", &at(u, 0, 0));
+        let found = outline.field("result").as_list().unwrap();
+        let names: Vec<_> = found.iter().map(|v| v.string("name").unwrap()).collect();
+        assert_eq!(names, [first, "total", "Row"], "{open}");
+        let end = found[0].field("range");
+        assert!(span(end)[2] < rows, "{open}");
+        for (column, target) in [(1, [rows + 1, 10]), (5, [rows, 6])] {
+            let definition = c.ask("textDocument/definition", &at(u, rows + 4, column));
+            let place = span(definition.field("result").field("range"));
+            assert_eq!(place[..2], target, "{open}");
+        }
+    }
+}
+
+#[test]
+fn nested_calls_and_loop_variables_keep_their_own_title() {
+    let mut c = Client::new();
+    let page = "untitled:titles";
+    c.open(
+        page,
+        r#"func echo(title) = title
+component Card(title) {
+    for title in ["a"] { Text(title) }
+    Text(title)
+}
+component Other(title) { Text(title) }
+Card(title: echo(title: "x"))
+Other(title: "y")"#,
+    );
+    for (row, col) in [(1, 16), (3, 10), (6, 6)] {
+        assert_eq!(
+            local_references(&mut c, page, row, col, true),
+            [[1, 15, 1, 20], [3, 9, 3, 14], [6, 5, 6, 10]]
+        );
+    }
+    assert_eq!(
+        local_references(&mut c, page, 6, 18, false),
+        [[0, 19, 0, 24], [6, 17, 6, 22]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 7, 7, false),
+        [[5, 30, 5, 35], [7, 6, 7, 11]]
+    );
+}
+
+#[test]
+fn call_labels_belong_to_the_parameters_of_their_component() {
+    let root = Folder::new(&[
+        (
+            "parts.loom",
+            "component Card(title, note) {\n  Text(title)\n  Text(note)\n}",
+        ),
+        (
+            "other.loom",
+            "import \"./parts.loom\"\nCard(note: \"n\", title: \"c\")",
+        ),
+    ]);
+    let parts = root.uri("parts.loom");
+    let page = root.uri("page.loom");
+    let mut c = Client::new();
+    c.open(
+        &page,
+        "import parts from \"./parts.loom\"\nstate title = \"s\"\nparts.Card(title: title, note: \"\")",
+    );
+    let places = |answer: Value| -> Vec<(String, [i64; 4])> {
+        answer
+            .field("result")
+            .as_list()
+            .unwrap()
+            .iter()
+            .map(|v| (v.string("uri").unwrap().into(), span(v.field("range"))))
+            .collect()
+    };
+    let expected = [
+        (parts.clone(), [0, 15, 0, 20]),
+        (parts.clone(), [1, 7, 1, 12]),
+        (page.clone(), [2, 11, 2, 16]),
+        (root.uri("other.loom"), [1, 16, 1, 21]),
+    ];
+    for position in [at(&page, 2, 12), at(&parts, 1, 8)] {
+        if position.contains("parts.loom") {
+            c.open(
+                &parts,
+                &fs::read_to_string(root.0.join("parts.loom")).unwrap(),
+            );
+        }
+        assert_eq!(
+            places(c.ask("textDocument/references", &position)),
+            expected
+        );
+    }
+    let state = places(c.ask("textDocument/references", &at(&page, 1, 7)));
+    assert_eq!(
+        state,
+        [
+            (page.clone(), [1, 6, 1, 11]),
+            (page.clone(), [2, 18, 2, 23])
+        ]
+    );
 }

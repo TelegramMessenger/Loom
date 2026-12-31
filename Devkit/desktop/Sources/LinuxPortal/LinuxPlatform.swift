@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import HostInput
+@_exported import enum HostInput.HostDesktopEntries
 import PlatformLinux
 import PlatformServices
 import PlatformWindows
@@ -165,7 +166,7 @@ public final class LinuxPlatform: HostServices {
         let portal = HostPortalBus.connect()
         let notifications = HostNotifications.connect()
         let monitors = HostMonitors.connect()
-        let media = HostMediaControls.connect()
+        let media = HostMediaControls.connect(deliver: HostMainQueue.async)
         let status = HostStatusItem.connect()
         let launcher = HostLauncher.connect()
         let secrets = HostSecretBus.connect()

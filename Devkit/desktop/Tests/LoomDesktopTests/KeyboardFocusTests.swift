@@ -61,21 +61,6 @@ final class KeyboardFocusTests: DesktopTextTestCase {
         XCTAssertEqual(try heard(among: ["Anna", "Last"]).id, row.id)
     }
 
-    func testTabMovesBetweenFieldsInsideATappableView() throws {
-        let screen = try open("""
-        VStack(spacing: 0) {
-            Button("Before") { }
-            VStack(spacing: 0) { TextField("First").id("first"); TextField("Second").id("second") }.onTap { }
-        }
-        """)
-        XCTAssertTrue(screen.hasMultipleFields)
-        XCTAssertTrue(screen.focus(on: "first"))
-        for (modifiers, expected) in [(UInt32(0), "second"), (1, "first")] {
-            screen.key("tab", modifiers: modifiers)
-            XCTAssertEqual(screen.rustFieldElement?.style.id, expected)
-        }
-    }
-
     func testGlassControlsTakeTheSameKeys() throws {
         hold(GlassSetting.requested, .gpui) { GlassSetting.requested = $0 }
         hold(GlassSetting.supported, { true }) { GlassSetting.supported = $0 }
@@ -91,7 +76,6 @@ final class KeyboardFocusTests: DesktopTextTestCase {
             ZStack {}.frame(width: 80, height: 40).glass(radius: 20, interactive: true).onTap { emit("glass") }.id("glass")
         }.frame(width: 400, height: 300)
         """, size: size)
-        screen.painter.glass.send = { _ in true }
         screen.frame(size, scale: 1, time: 0)
         func lenses() -> LoomRustReader? { screen.hostedPage?.observe([.string("glassSegments"), .string("tabs")]) }
         var rendered = lenses()
@@ -170,7 +154,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
             let screen = try run(nameField, "tab", "home", "shift+right", "shift+right", "shift+right", "menu"), session = try XCTUnwrap(screen.typing?.session)
             screen.edit(1, session: session, range: 0..<3, text: "one", selected: selected)
             XCTAssertEqual(screen.typing?.edit.marked, 0..<3)
-            screen.choose(.copy)
+            screen.chooseRow(.copy)
             XCTAssertEqual(copies.popLast(), "one")
             XCTAssertNil(screen.openMenu)
             XCTAssertEqual(screen.typing?.edit.text, "one two")

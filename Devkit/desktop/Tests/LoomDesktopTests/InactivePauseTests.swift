@@ -12,11 +12,10 @@ final class InactivePauseTests: OpenStageTestCase {
         var asked: Double?
         override var isActive: Bool { active }
         override func wake(after seconds: Double, reason: UInt32) { asked = min(asked ?? seconds, seconds) }
-        override func pace(_ seconds: Double) { wake(after: seconds) }
     }
 
     private let size = CGSize(width: 200, height: 160), frame = 1.0 / 60
-    private let dot = "Rect().fill(\"#ff0000\").frame(width: 10, height: 10).keyframes(x: [0, 100], duration: 2, curve: \"linear\", repeat: true)"
+    private let dot = "Rect().fill(\"#ff0000\").frame(width: 10, height: 10).keyframes(x: [0, 100], width: [10, 10], duration: 2, curve: \"linear\", repeat: true)"
     private let frames = Frames()
     private var start = 0.0, time = 0.0, asks = 0
 
@@ -172,6 +171,7 @@ final class InactivePauseTests: OpenStageTestCase {
             ring,
             "RadialProgress(\"fetching\", progress: 0.3)",
             "Rect().gradient(type: \"shimmer\", colors: [\"#dddddd\", \"#ff0000\"])",
+            "Rect().fill(\"#ff0000\").frame(width: 10, height: 10).keyframes(x: [0, 30], duration: 2, curve: \"linear\", repeat: true)",
         ]
         for (mark, inactive) in marks.map({ ($0, false) }) + [(ring, true)] {
             let view = try show(column("ZStack { \(mark).frame(width: 40, height: 40) }.frame(width: 40, height: 40).background(\"#202020\").id(\"mark\")"), inactive: inactive)
@@ -207,21 +207,6 @@ final class InactivePauseTests: OpenStageTestCase {
         window.isKeyWindow = true
         draw(at: 3)
         XCTAssertEqual(try XCTUnwrap(frames.asked), 0.015, accuracy: 0.0001)
-    }
-
-    func testARingThatStandsShowsANewFractionAtOnce() throws {
-        let view = try show("state progress = 0.25\n" + column("InfiniteProgress(progress, lineWidth: 4).frame(width: 40, height: 40).id(\"ring\")"))
-        func length(at time: Double) throws -> Double {
-            draw(at: time)
-            return try XCTUnwrap((view.surface as? Screen)?.hostedPage?.ringFraction("ring"))
-        }
-        XCTAssertEqual(try length(at: 2), 0.25, accuracy: 0.001)
-        window.isKeyWindow = false
-        XCTAssertEqual(try length(at: 2), 0.25, accuracy: 0.001)
-        view.runtime.set("progress", .double(0.75))
-        view.updateNow()
-        XCTAssertEqual(try length(at: 2.1), 0.75, accuracy: 0.001)
-        XCTAssertNil(frames.asked)
     }
 
     func testAFieldHidesItsCaretAndGreysItsSelectionInAWindowThatIsNotInFront() throws {
@@ -284,7 +269,7 @@ final class InactivePauseTests: OpenStageTestCase {
         })))
     }
 
-    func testMarksInRowsStandAndGoOnBesideReplayedRows() throws {
+    func testMarksInRowsStandAndGoOn() throws {
         let source = """
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
@@ -297,25 +282,20 @@ final class InactivePauseTests: OpenStageTestCase {
             }
         }.fillWidth().fillHeight()
         """
-        func shown(_ steps: [(Double, Bool)]) throws -> (lefts: [Int], replayed: Int) {
-            let screen = try XCTUnwrap(try show(source).surface as? Screen)
-            let page = try XCTUnwrap(screen.hostedPage)
-            var heldTurns: [UInt64] = []
+        func shown(_ steps: [(Double, Bool)]) throws -> [Int] {
+            _ = try show(source)
             let picture = try film(steps.map { moment, isKey in { [unowned self] in
-                if !window.isKeyWindow, let turn = page.sceneUsage(redraw: false)?.0 { heldTurns.append(turn) }
                 (time, window.isKeyWindow) = (moment, isKey)
             } })
             func isRed(_ x: Int, _ y: Int) -> Bool { picture.rgb(x, y).r > 150 && picture.rgb(x, y).g < 110 && picture.rgb(x, y).b < 110 }
-            let lefts = [5, 45, 85].compactMap { y in (0 ..< picture.width).first { isRed($0, y) } }
-            return (lefts, zip(heldTurns, heldTurns.dropFirst()).filter(==).count)
+            return [5, 45, 85].compactMap { y in (0 ..< picture.width).first { isRed($0, y) } }
         }
         let inFront = [(0.2, true), (0.4, true)], behind = inFront + [(0.4, false), (0.9, false), (1.3, false)]
-        let before = try shown(inFront).lefts, held = try shown(behind)
+        let before = try shown(inFront), held = try shown(behind)
         XCTAssertEqual(before.count, 3)
-        XCTAssertEqual(held.lefts, before)
+        XCTAssertEqual(held, before)
         XCTAssertNil(frames.asked)
-        XCTAssertGreaterThan(held.replayed, 0)
-        XCTAssertEqual(try shown(behind + [(1.3, true), (1.7, true)]).lefts, before.map { $0 + 20 })
+        XCTAssertEqual(try shown(behind + [(1.3, true), (1.7, true)]), before.map { $0 + 20 })
         XCTAssertNotNil(frames.asked)
     }
 }

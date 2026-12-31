@@ -110,8 +110,19 @@ pub struct Parser {
     rereads: bool,
     completing: bool,
     pub(crate) found_unclosed_brace: bool,
+    misspelled: Vec<(usize, &'static str)>,
+    rare_words: BTreeMap<usize, String>,
     collect_warnings: bool,
     warnings: Vec<CompileError>,
+    labels: BTreeMap<u64, ArgumentLabel>,
+    bound_names: BTreeSet<String>,
+}
+
+struct ArgumentLabel {
+    function: String,
+    index: usize,
+    label: String,
+    loc: Location,
 }
 
 fn is_named(name: &str) -> bool {
@@ -155,7 +166,9 @@ impl Parser {
     }
 
     pub fn new(tokens: Vec<Token>, records_view_spans: bool) -> Self {
+        let rare_words = rare_near_keywords(&tokens);
         Parser {
+            rare_words,
             tokens,
             p: 0,
             records_view_spans,
@@ -173,14 +186,18 @@ impl Parser {
             rereads: false,
             completing: false,
             found_unclosed_brace: false,
+            misspelled: Vec::new(),
             collect_warnings: false,
             warnings: Vec::new(),
+            labels: BTreeMap::new(),
+            bound_names: BTreeSet::new(),
         }
     }
 
     fn recover(&mut self, mut error: CompileError, start: usize, depth: usize) -> Result<()> {
         let failed = self.p;
         let at_end = self.at_eof();
+        error = self.hinted(error);
         let Some(errors) = &mut self.errors else { return Err(error) };
         if at_end && self.found_unclosed_brace {
             error.line = self.tokens[failed].loc.line;
@@ -304,6 +321,61 @@ impl Parser {
         Ok(())
     }
 
+    fn note_misspelled(&mut self, keywords: &[&'static str]) {
+        let Some(word) = self.rare_words.get(&self.p) else { return };
+        let Some(next) = self.tokens.get(self.p + 1) else { return };
+        let found = keywords.iter().copied().find(|&keyword| {
+            let fits = match &next.kind {
+                TokenKind::String(_) => matches!(keyword, "import" | "title"),
+                TokenKind::Symbol("{") => keyword == "else",
+                _ => keyword != "else" || self.peek_ident(1) == Some("if"),
+            };
+            fits && is_misspelling(word, keyword)
+        });
+        if let Some(keyword) = found {
+            self.misspelled.push((self.p, keyword));
+        }
+    }
+
+    fn misspelling(&self, index: usize, keyword: &str) -> (Location, String, String) {
+        let word = &self.rare_words[&index];
+        let message = format!("unknown keyword {word} (did you mean {keyword}?)");
+        (self.tokens[index].loc, word.clone(), message)
+    }
+
+    fn statement_end(&self, start: usize) -> Location {
+        let mut end = start;
+        let mut depth = 0i32;
+        while let Some(token) = self.tokens.get(end + 1).filter(|t| t.kind != TokenKind::Eof) {
+            if depth == 0 && token.loc.line > self.tokens[start].loc.line {
+                break;
+            }
+            match token.kind {
+                TokenKind::Symbol("(" | "[" | "{") => depth += 1,
+                TokenKind::Symbol(")" | "]" | "}") if depth == 0 => break,
+                TokenKind::Symbol(")" | "]" | "}") => depth -= 1,
+                _ => {}
+            }
+            end += 1;
+        }
+        self.tokens[end].loc
+    }
+
+    fn hinted(&self, error: CompileError) -> CompileError {
+        if error.completion.is_some() || self.found_unclosed_brace {
+            return error;
+        }
+        let place = (error.line, error.column);
+        let covering = self.misspelled.iter().filter(|&&(index, _)| {
+            let (at, end) = (self.tokens[index].loc, self.statement_end(index));
+            (at.line, at.column) < place && place <= (end.line, end.column)
+        });
+        let Some((at, _, message)) = covering.map(|&(index, keyword)| self.misspelling(index, keyword)).next() else {
+            return error;
+        };
+        Self::error_at(message, at)
+    }
+
     fn take_ident(&mut self, offset: usize) -> Option<String> {
         let keeps = self.rereads || self.errors.is_some();
         match &mut self.tokens.get_mut(self.p + offset)?.kind {
@@ -335,6 +407,40 @@ impl Parser {
         if self.current_ident().is_some() && self.is_symbol_at(":", 1) {
             self.next();
             self.next();
+        }
+    }
+
+    fn note_label(&mut self, function: &str, index: usize) {
+        if !self.collect_warnings || !self.is_symbol_at(":", 1) {
+            return;
+        }
+        let Some(label) = self.current_ident().map(str::to_owned) else { return };
+        let loc = self.loc();
+        self.labels.insert(loc.offset, ArgumentLabel { function: function.to_owned(), index, label, loc });
+    }
+
+    fn check_labels(&mut self, f: &FileAst) {
+        for ArgumentLabel { function, index, label, loc } in std::mem::take(&mut self.labels).into_values() {
+            if self.bound_names.contains(&function) {
+                continue;
+            }
+            let params = match f.functions.iter().find(|g| g.name == function) {
+                Some(pure) => &pure.params,
+                None => match f.action_functions.get(&function) {
+                    Some(action) => &action.params,
+                    None => continue,
+                },
+            };
+            if let Some(parameter) = params.get(index)
+                && *parameter != label
+            {
+                let mut warning = Self::error_at(
+                    format!("{function} takes its arguments by position, so {label}: gives the value of {parameter}"),
+                    loc,
+                );
+                warning.strict = true;
+                self.warnings.push(warning);
+            }
         }
     }
 
@@ -370,6 +476,8 @@ impl Parser {
             f.functions.retain(|function| function_names.remove(&function.name));
             f.functions.reverse();
         }
+        self.check_labels(&f);
+        f.misspelled = self.misspelled.iter().map(|&(index, keyword)| self.misspelling(index, keyword)).collect();
         f.spans = std::mem::take(&mut self.spans);
         Ok(f)
     }
@@ -567,6 +675,7 @@ impl Parser {
                 while !self.is_symbol(")") {
                     let at = self.loc();
                     let parameter = self.ident()?;
+                    self.bound_names.insert(parameter.clone());
                     if self.is_symbol(":") {
                         self.next();
                         annotations.insert(parameter.clone(), self.type_name()?);
@@ -593,6 +702,10 @@ impl Parser {
             if self.is_symbol("}") {
                 return Err(self.surplus_brace());
             }
+            self.note_misspelled(&[
+                "state", "let", "var", "func", "component", "enum", "type", "import", "title", "meta", "on", "async", "export",
+                "if", "for", "else",
+            ]);
             let root = self.view()?;
             f.roots.push(root);
         }
@@ -653,6 +766,7 @@ impl Parser {
                 return Err(Self::error_at(format!("duplicate parameter {parameter}"), at));
             }
             params.push(parameter.clone());
+            self.bound_names.insert(parameter.clone());
             if self.is_symbol(":") {
                 self.next();
                 annotations.insert(parameter, self.type_name()?);
@@ -781,7 +895,11 @@ impl Parser {
                 Ok(())
             }
             Err(failure) => {
-                Err(furthest(action_failure.into_iter().chain(Some(pure_failure)).chain(Some(failure)).collect()))
+                let assigns = ["=", "+=", "-=", "*="].iter().any(|operator| self.is_symbol(operator));
+                Err(match action_failure {
+                    Some(action_failure) if assigns => action_failure,
+                    other => furthest(other.into_iter().chain([pure_failure, failure]).collect()),
+                })
             }
         }
     }
@@ -953,6 +1071,7 @@ impl Parser {
         {
             return self.local_view();
         }
+        self.note_misspelled(&["if", "for", "else", "let", "var"]);
         self.call_view()
     }
 
@@ -978,11 +1097,10 @@ impl Parser {
         }
         self.next();
         let item = self.ident()?;
-        let mut index = None;
-        if self.is_symbol(",") {
-            self.next();
-            index = Some(self.ident()?);
+        if inline {
+            self.bound_names.insert(item.clone());
         }
+        let index = self.loop_index(&item)?;
         if !self.is_ident("in") {
             return Err(self.error("expected 'in'"));
         }
@@ -1016,6 +1134,12 @@ impl Parser {
             self.next();
         }
         let body = if self.is_symbol("{") { Some(self.view_block()?) } else { None };
+        if body.is_some() {
+            self.bound_names.extend(arguments.iter().filter_map(|a| match a {
+                Expr::Ident(parameter, _) => Some(parameter.clone()),
+                _ => None,
+            }));
+        }
         Ok(View::Slot(name, arguments, body, l))
     }
 
@@ -1024,6 +1148,7 @@ impl Parser {
         self.next();
         let l = self.loc();
         let name = self.ident()?;
+        self.bound_names.insert(name.clone());
         let mut declared = None;
         if self.is_symbol(":") {
             self.next();
@@ -1122,10 +1247,11 @@ impl Parser {
         Ok(self.finished_list(out))
     }
 
-    fn call_args(&mut self) -> Result<Vec<Expr>> {
+    fn call_args(&mut self, function: &str, receivers: usize) -> Result<Vec<Expr>> {
         self.expect("(")?;
         let mut args = Vec::new();
         while !self.is_symbol(")") {
+            self.note_label(function, args.len() + receivers);
             self.skip_label();
             args.push(self.expr()?);
             self.comma_or(")")?;
@@ -1151,7 +1277,7 @@ impl Parser {
         }
         if let Some(name) = self.current_ident().filter(|_| self.is_symbol_at("(", 1)).map(str::to_owned) {
             self.next();
-            let args = self.call_args()?;
+            let args = self.call_args(&name, 0)?;
             return Ok((name, args, timeout));
         }
         Err(self.error("expected a function call after await"))
@@ -1247,6 +1373,7 @@ impl Parser {
         if self.is_ident("if") {
             return self.if_statement();
         }
+        self.note_misspelled(&["if", "for", "else", "let", "var", "return", "await", "try", "emit", "send"]);
         self.mutation(l)
     }
 
@@ -1270,15 +1397,27 @@ impl Parser {
         Ok(Stmt::TryCatch { body, error, catch_body, loc: l })
     }
 
+    fn loop_index(&mut self, item: &str) -> Result<Option<String>> {
+        if !self.is_symbol(",") {
+            return Ok(None);
+        }
+        self.next();
+        let at = self.loc();
+        let index = self.ident()?;
+        if self.collect_warnings && index == item && index != "_" {
+            let message = format!(
+                "{index} names both the item and the index of this loop: {index} reads the index, and nothing can read the item. Give them two names"
+            );
+            self.warnings.push(Self::error_at(message, at).linted("loop-names"));
+        }
+        Ok(Some(index))
+    }
+
     #[inline(never)]
     fn for_statement(&mut self, l: Location) -> Result<Stmt> {
         self.next();
         let item = self.ident()?;
-        let mut index = None;
-        if self.is_symbol(",") {
-            self.next();
-            index = Some(self.ident()?);
-        }
+        let index = self.loop_index(&item)?;
         if !self.is_ident("in") {
             return Err(self.error("expected 'in'"));
         }
@@ -1356,6 +1495,7 @@ impl Parser {
         let mutable = self.is_ident("var");
         self.next();
         let name = self.ident()?;
+        self.bound_names.insert(name.clone());
         let mut declared = None;
         if self.is_symbol(":") {
             self.next();
@@ -1385,7 +1525,7 @@ impl Parser {
     fn mutation(&mut self, l: Location) -> Result<Stmt> {
         let name = self.ident()?;
         if self.is_symbol("(") {
-            let args = self.call_args()?;
+            let args = self.call_args(&name, 0)?;
             return Ok(Stmt::CallAction { name, args, loc: l });
         }
         let mut awaited = Vec::new();
@@ -1611,7 +1751,7 @@ impl Parser {
                     let call_location = self.loc();
                     self.next();
                     let mut args = vec![e];
-                    args.extend(self.call_args()?);
+                    args.extend(self.call_args(&f, 1)?);
                     e = Expr::Call(f, args, call_location);
                 } else {
                     self.next();
@@ -1762,6 +1902,7 @@ impl Parser {
     #[inline(never)]
     fn single_lambda(&mut self, l: Location) -> Result<Expr> {
         let name = self.ident()?;
+        self.bound_names.insert(name.clone());
         self.next();
         Ok(Expr::Lambda(vec![name], Box::new(self.expr()?), l))
     }
@@ -1778,6 +1919,7 @@ impl Parser {
         }
         self.next();
         self.next();
+        self.bound_names.extend(params.iter().cloned());
         Ok(Expr::Lambda(params, Box::new(self.expr()?), l))
     }
 
@@ -1801,6 +1943,7 @@ impl Parser {
         let mut args = Vec::new();
         let mut labels = Vec::new();
         while !self.is_symbol(")") {
+            self.note_label(&name, args.len());
             labels.push(self.take_label());
             args.push(self.expr()?);
             self.comma_or(")")?;
@@ -1935,13 +2078,19 @@ impl Parser {
 
     fn is_method_call(&self) -> bool {
         let TokenKind::Ident(base) = &self.tok().kind else { return false };
-        if self.imports.contains(base) || self.module_aliases.contains(base) || self.enum_names.contains(base) {
+        if self.imports.contains(base) || self.enum_names.contains(base) {
             return false;
         }
-        match self.tokens.get(self.p + 2) {
-            Some(Token { kind: TokenKind::Ident(f), .. }) => is_named(f),
-            _ => false,
+        let mut last = 2;
+        if self.module_aliases.contains(base) {
+            while self.is_symbol_at(".", last + 1) && self.peek_ident(last + 2).is_some() {
+                last += 2;
+            }
+            if last == 2 {
+                return false;
+            }
         }
+        self.peek_ident(last).is_some_and(is_named)
     }
 
     fn is_lambda_head(&self) -> bool {
@@ -2000,6 +2149,8 @@ impl Parser {
                 }
                 self.warnings.append(&mut lexer.warnings);
                 self.warnings.append(&mut sub.warnings);
+                self.labels.append(&mut sub.labels);
+                self.bound_names.append(&mut sub.bound_names);
                 self.environment_slots = sub.environment_slots;
                 code.clear();
                 in_code = false;
@@ -2118,4 +2269,53 @@ fn store(name: String, index: Option<Expr>, field: Option<String>, value: Expr, 
         (Some(i), None) => Stmt::SetIndex(name, i, value, l),
         (index, Some(f)) => Stmt::SetField(name, index, f, value, l),
     }
+}
+
+const KEYWORDS: [&str; 21] = [
+    "state", "let", "var", "func", "component", "enum", "type", "import", "title", "meta", "on", "async", "export",
+    "if", "for", "else", "return", "await", "try", "emit", "send",
+];
+
+fn rare_near_keywords(tokens: &[Token]) -> BTreeMap<usize, String> {
+    let mut words: BTreeMap<usize, String> = tokens
+        .windows(2)
+        .enumerate()
+        .filter_map(|(index, pair)| {
+            let TokenKind::Ident(word) = &pair[0].kind else { return None };
+            let named = matches!(pair[1].kind, TokenKind::Ident(_) | TokenKind::String(_) | TokenKind::Symbol("{"));
+            let near = named
+                && pair[0].loc.line == pair[1].loc.line
+                && !KEYWORDS.contains(&word.as_str())
+                && KEYWORDS.iter().any(|keyword| is_misspelling(word, keyword));
+            near.then(|| (index, word.clone()))
+        })
+        .collect();
+    words.retain(|_, word| {
+        tokens.iter().filter(|t| matches!(&t.kind, TokenKind::Ident(other) if other == word)).take(2).count() == 1
+    });
+    words
+}
+
+fn is_misspelling(word: &str, keyword: &str) -> bool {
+    if matches!((word, keyword), ("fn" | "function", "func") | ("struct", "type")) {
+        return true;
+    }
+    if word.eq_ignore_ascii_case(keyword) {
+        return word != keyword;
+    }
+    if !word.bytes().all(|b| b.is_ascii_lowercase()) {
+        return false;
+    }
+    let (word, keyword) = (word.as_bytes(), keyword.as_bytes());
+    let differ: Vec<_> = (0..word.len().min(keyword.len())).filter(|&i| word[i] != keyword[i]).collect();
+    if word.len() == keyword.len() {
+        return match differ[..] {
+            [_] => keyword.len() > 3,
+            [i, j] => j == i + 1 && word[i] == keyword[j] && word[j] == keyword[i],
+            _ => false,
+        };
+    }
+    let (short, long) = if word.len() < keyword.len() { (word, keyword) } else { (keyword, word) };
+    let at = differ.first().copied().unwrap_or(short.len());
+    long.len() == short.len() + 1 && short[at..] == long[at + 1..] && (keyword.len() > 2 || word.len() > keyword.len())
 }

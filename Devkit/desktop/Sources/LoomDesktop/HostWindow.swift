@@ -37,6 +37,7 @@ final class HostWindow: LoomRenderWindow {
 
     private(set) lazy var frames = LoomWindowFrames(now: { LoomHostMotion.now() }) { [weak self] wait in
         guard let self else { return }
+        if Desktop.window === self, Desktop.frameHost.selected() == id { return Desktop.frameHost.link(wait) }
         perform { if Desktop.frameHost.selected() == self.id { Desktop.frameHost.link(wait) } }
     }
 
@@ -83,10 +84,10 @@ final class HostWindow: LoomRenderWindow {
         else if handled { lastHandledScroll = screen?.clock.now ?? 0 }
     }
 
-    func lift(velocity: CGPoint = .zero) -> Bool {
+    func lift(velocity: CGPoint = .zero, sample: LoomScrollState = .init()) -> Bool {
         let elapsed = (screen?.clock.now ?? 0) - lastHandledScroll
         lastHandledScroll = -.infinity
-        if stage?.endScroll(.ended) == true || screen?.lift(velocity: velocity) == true { return true }
+        if stage?.endScroll(.ended, sample: sample) == true || screen?.lift(velocity: velocity) == true { return true }
         #if os(Linux)
         return !(0.0...0.1).contains(elapsed) && screen?.scrollingByTouch != true
         #else
@@ -101,7 +102,7 @@ final class HostWindow: LoomRenderWindow {
 
     func open(_ title: String, size: CGSize, at place: WindowPlace?, minimumSize: CGSize?) {
         start(at: place, minimumSize: minimumSize)
-        loom_host_open_window(id, title, Float(size.width), Float(size.height))
+        loom_host_open_window(id, title, Float(size.width), Float(size.height), floats, isBorderless)
     }
 
     func close() {
@@ -151,7 +152,6 @@ extension Desktop {
     static func holder(of id: String) -> Screen? { stage?.holder(of: id) ?? document }
 
     static func start(with document: Screen) throws -> Screen {
-        guard document.options?.isFixture != true else { return document }
         DesktopStage.install()
         let host = LoomViewWindow(size: document.initialSize), stage = try DesktopStage(host, title: document.title)
         stage.asksFocusedViewFirst = false
@@ -260,7 +260,7 @@ extension Desktop {
 
     static func stepFrames() {
         guard drivesFrames else { return }
-        if front == nil || Screen.isWindowActive() { front = window }
+        if front !== window, front == nil || Screen.isWindowActive() { front = window }
         if stepping !== stepped {
             stepped = stepping
             LoomWindowFrames.currentChanged()

@@ -33,6 +33,16 @@ fn duplicate_assets_and_shaders_report_the_declaration() {
 }
 
 #[test]
+fn an_action_function_value_in_an_action_asks_for_await() {
+    for body in ["seen += 1", "await time.sleep(1)"] {
+        let source = format!("import time\nstate seen = 0\nstate n = 0\nfunc pick() {{\n    {body}\n    return 1\n}}\nButton(\"x\") {{\n    let r = pick()\n    n = r\n}}");
+        let message = diagnostic(&source).message;
+        assert!(message.ends_with("call it with `await`"), "{source}: {message}");
+        compiled(&source.replace("= pick()", "= await pick()")).unwrap();
+    }
+}
+
+#[test]
 fn action_function_syntax_error_reports_its_own_location() {
     let source = r#"state n = 0
 state items = [["id": 1, "n": 1]]
@@ -154,5 +164,33 @@ fn a_rejected_name_is_reported_at_the_name() {
         let failure = diagnostic(source);
         assert!(failure.message.starts_with(message), "{source}: {failure}");
         assert_eq!((failure.line, failure.column), (line, column), "{source}: {failure}");
+    }
+}
+
+#[test]
+fn one_name_for_the_item_and_index_of_a_loop_is_a_warning_at_the_second_name() {
+    let loops = |names: &str| {
+        [
+            (format!("for {names} in [1, 2] {{ Text(str(x)) }}"), 1),
+            (format!("inline for {names} in [1, 2] {{ Text(str(x)) }}"), 1),
+            (format!("state n = 0\nButton(\"b\") {{\n    for {names} in [1, 2] {{ n += x }}\n}}"), 3),
+        ]
+    };
+    let warnings = |source: &str| {
+        let found = compiled(source).unwrap().warnings;
+        found.into_iter().filter(|w| w.lint() == Some("loop-names")).collect::<Vec<_>>()
+    };
+    let drawn = |source: &str| format!("{:?}", compiled(source).unwrap().document.encoded());
+    for ((source, line), (other, _)) in loops("x, x").into_iter().zip(loops("y, x")) {
+        let found = warnings(&source);
+        assert_eq!(found.len(), 1, "{source}: {found:?}");
+        let column = source.lines().nth(line - 1).unwrap().find("x, x").unwrap() + 4;
+        assert_eq!((found[0].line as usize, found[0].column as usize), (line, column), "{source}");
+        assert_eq!(drawn(&source), drawn(&other), "{source}");
+        assert!(warnings(&other).is_empty(), "{other}");
+    }
+    for (source, _) in loops("_, _") {
+        let source = source.replace("str(x)", "\"a\"").replace("n += x", "n += 1");
+        assert!(warnings(&source).is_empty(), "{source}");
     }
 }

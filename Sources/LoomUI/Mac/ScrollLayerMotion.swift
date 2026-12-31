@@ -1,4 +1,3 @@
-import CLoomBridge
 import Foundation
 import LoomCore
 import LoomCoreAnimation
@@ -25,9 +24,9 @@ extension LoomRowPins {
         let end = animation.beginTime + animation.duration
         return LoomRowMotion.verticalFlight(on: content, key: key) { from, begin, progress in
             let span = end - begin
-            let steps = loom_pin_steps(span)
-            let times = (0...steps).map { loom_pin_time(begin, span, $0, steps) }
-            let offsets = times.map { CGFloat(loom_pin_offset(from, progress($0 - begin))) }
+            let steps = span.isFinite && span > 0 ? Int(min(max(ceil(span * 120), 1), 12_000)) : 1
+            let times = (0...steps).map { begin + span * Double($0) / Double(steps) }
+            let offsets = times.map { CGFloat(-from * (1 - progress($0 - begin))) }
             return LoomGlidePath(times: times, offsets: offsets, content: content)
         }
     }
@@ -74,11 +73,6 @@ extension LoomView {
 }
 
 extension LoomGlideFollower {
-    @discardableResult
-    public func follow(_ layer: CALayer, path: LoomGlidePath, origin: CGFloat = 0, kinks: [CGFloat], base: CGFloat, position: (CGFloat) -> CGFloat?) -> Outcome {
-        let (times, values) = LoomGlideFollow.keyframes(times: path.times, offsets: path.offsets, origin: origin, kinks: kinks, base: base, position: position)
-        return follow(layer, times: times, values: values, base: base, content: path.content)
-    }
 }
 
 extension CALayer {
@@ -127,8 +121,8 @@ extension ScrollLayer {
             a = CABasicAnimation(keyPath: "position")
             a.timingFunction = LoomCurve.timingFunction(timing)
         } else {
-            let parameters = loom_scroll_spring(duration)
-            let spring = CASpringAnimation("position", mass: 1, stiffness: parameters.x, damping: parameters.y, seconds: duration)
+            let omega = 9.23 / max(0.05, duration)
+            let spring = CASpringAnimation("position", mass: 1, stiffness: omega * omega, damping: 2 * omega, seconds: duration)
             spring.initialVelocity = 0
             a = spring
         }
@@ -188,13 +182,20 @@ final class LoomRustScrollBars {
     }
 
     private func update(_ index: Int, _ element: Element) {
-        let layer = bars[index].layer, insets = element.styleScrollerInsets ?? (view.scrollerInsets.top, view.scrollerInsets.bottom)
+        let layer = bars[index].layer
         layer.contentsScale = view.renderer.scale
-        layer.scrollerInsets = NSEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
-        layer.chromeInsets = NSEdgeInsets(top: element.contentInsetTop, left: 0, bottom: element.contentInsetBottom, right: 0)
         layer.showsIndicator = element.style.scrollIndicators
         layer.configure(element, theme: view.theme)
-        layer.placeIndicator(offset: element.scrollOffset, contentSize: element.contentSize, viewport: element.frame.size)
+        layer.placeIndicator(knobs(of: element))
+    }
+
+    func knobs(of element: Element, at offset: CGFloat? = nil) -> (resting: ScrollLayer.Knob, expanded: ScrollLayer.Knob)? {
+        let insets = element.styleScrollerInsets ?? (view.scrollerInsets.top, view.scrollerInsets.bottom)
+        let geometry = [element.frame.width, element.frame.height, element.contentSize.height, offset ?? element.scrollOffset.y, max(1, view.renderer.scale),
+                        insets.top, insets.bottom, element.contentInsetTop, element.contentInsetBottom]
+        var reply = view.runtime.pageSession?.request([.string("barKnobs")] + geometry.map { .double(Double($0)) }, observing: true)
+        guard let resting = reply?.rect(), let radius = reply?.double(), let expanded = reply?.rect(), let rounding = reply?.double() else { return nil }
+        return ((resting, CGFloat(radius)), (expanded, CGFloat(rounding)))
     }
 
     private func attach(_ index: Int, _ element: Element) {

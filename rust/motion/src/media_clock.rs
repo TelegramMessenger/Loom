@@ -179,7 +179,7 @@ impl MediaClock {
         } else if let Some(held) = self.held.take() {
             self.start = now - held;
         }
-        let elapsed = self.held.unwrap_or((now - self.start).max(0.));
+        let elapsed = self.elapsed(now) + 1e-9;
         let pass = (elapsed / length).floor();
         let ended = !repeats && elapsed >= length * times as f64;
         let playing = timeline.frame(from + elapsed - pass * length).clamp(first, last);
@@ -272,6 +272,8 @@ mod tests {
         ] {
             assert_eq!(play(steps), shown, "{steps:?}");
         }
+        let beyond = MediaSource::read("gif:wave:from=18:to=2").unwrap();
+        assert_eq!([5, 0].map(|count| beyond.range(count)), [Some((2, 4)), None]);
     }
 
     #[test]

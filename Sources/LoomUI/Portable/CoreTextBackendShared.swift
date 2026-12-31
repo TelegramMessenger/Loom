@@ -223,6 +223,10 @@ public final class LoomCoreTextBackend {
         key == 1 ? .middle : key == 2 ? .start : .end
     }
 
+    #if canImport(CoreText)
+    private static let stackedMark = LoomTypesetter.Mark(token: truncationTokenKey, ink: storedColorKey)
+    #endif
+
     static func stacked(_ text: LoomSpanStorage, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment,
                         truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false,
                         alignsToSystemBaseline: Bool = true) -> Shaped? {
@@ -231,19 +235,9 @@ public final class LoomCoreTextBackend {
             Shaped(lines: $0.lines, origins: $0.origins, size: $0.size, lineHeight: $0.lineHeight, truncated: $0.truncated)
         }
         #else
-        guard let shaped = LoomTypesetter.lines(text, maxWidth: width, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, alignment: alignment, alignsToSystemBaseline: alignsToSystemBaseline, token: { site in
-            switch site {
-            case let .attributes(at):
-                let fields = text.attributes(at: at, effectiveRange: nil).merging([truncationTokenKey: true]) { $1 }
-                return LoomTypesetter.line(NSAttributedString(string: "…", attributes: fields))
-            case let .lastLine(start, breaker):
-                let colorIndex = min(text.length - 1, breaker.clusterEnd(at: start, width: width))
-                let color = text.attribute(storedColorKey, at: colorIndex, effectiveRange: nil) ?? LoomTextInk.value(.black)
-                let font = LoomFont.attribute(text.attribute(.font, at: 0, effectiveRange: nil)) ?? .systemFont(ofSize: LoomFont.systemFontSize)
-                return LoomTypesetter.line(NSAttributedString(string: "…", attributes: [.font: font, storedColorKey: color, truncationTokenKey: true]))
-            }
-        }) else { return nil }
-        let (size, origins) = LoomStackedLines.placement(shaped.lines, width: shaped.width, stacking: shaped.stacking)
+        guard let shaped = LoomTypesetter.lines(text, maxWidth: width, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, alignment: alignment, alignsToSystemBaseline: alignsToSystemBaseline,
+                                                mark: stackedMark, fallback: LoomTextInk.value(.black)) else { return nil }
+        let (size, origins) = shaped.placed
         return Shaped(lines: shaped.lines, origins: origins, size: size, lineHeight: shaped.lineHeight, truncated: shaped.truncated)
         #endif
     }
@@ -516,8 +510,19 @@ public final class LoomCoreTextBackend {
 }
 
 extension LoomCoreTextBackend.Label: LoomParagraphText {
-    public func lineBreaker(offset: Double) -> LoomLineBreaking {
-        LoomTypesetter.breaker(storage, offset: offset)
+    public func layParagraph(ask: LoomLabelAsk, options: LoomBlockOptions, blocks: [LoomLayoutBlock],
+                             wants: [LoomLabelWant], mark: (_ at: Int) -> LoomShapedLine) -> LoomParagraphFlow? {
+        #if LOOM_PORTABLE && !canImport(CoreText)
+        return paragraphText.layParagraph(ask: ask, options: options, blocks: blocks, wants: wants, mark: mark)
+        #else
+        guard let laid = LoomTypesetter.Breaker(storage, offset: 100).lay(ask, options: [options], blocks: blocks,
+                                                                          makeMark: { at, _ in mark(at) }) else { return nil }
+        let rows = zip(laid.lines, laid.rows).map { line, row in
+            LoomParagraphFlow.Row(line: line, location: row.location, length: row.length, x: CGFloat(row.x), y: CGFloat(row.y), boxed: row.boxed)
+        }
+        return LoomParagraphFlow(rows: rows, boxes: laid.boxes, width: CGFloat(laid.found.width), turnedWidth: CGFloat(laid.found.turnedWidth),
+                                 height: CGFloat(laid.found.height), boxWidth: CGFloat(laid.found.boxWidth), truncated: laid.found.truncated)
+        #endif
     }
 
     public func foregroundColor(at location: Int, effectiveRange: inout NSRange) -> LoomColor? {

@@ -65,9 +65,15 @@ impl Snapshot {
                         ".mock.json",
                         ".libraries.json",
                         "TelegramLibraries.json",
+                        "Localizable.strings",
                     ]
                     .iter()
                     .any(|suffix| name.ends_with(suffix))
+                {
+                    continue;
+                }
+                if name == "Localizable.strings"
+                    && entry.metadata().map_err(|e| e.to_string())?.len() > 2 << 20
                 {
                     continue;
                 }

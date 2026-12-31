@@ -2,8 +2,10 @@
 
 use crate::{find, keep};
 use loom_render::text::{
-    label::{Ask, Label, Letter, Line, LineName, Mark, Missing, Row, Source, Spot, SpotAsk, Wanted},
-    line_geometry::{self, Found, Hit, Laid, Placed, Question, Run},
+    block_layout::{Backdrop, Block, Options},
+    label::{Ask, Label, Letter, Line, Mark, Missing, Row, Source, Want, Wanted, WantedSpot},
+    line_fit::Widths,
+    line_geometry::{self, Placed, Run},
 };
 
 #[repr(C)]
@@ -18,10 +20,14 @@ pub struct Held {
 #[derive(Clone, Copy, Default)]
 pub struct Lay {
     pub width: f64,
+    pub turned_width: f64,
     pub height: f64,
+    pub box_width: f64,
     pub lines: usize,
     pub glyphs: usize,
     pub runs: usize,
+    pub boxes: usize,
+    pub spots: usize,
     pub wanted_start: isize,
     pub wanted_length: isize,
     pub mark_at: isize,
@@ -30,6 +36,8 @@ pub struct Lay {
     pub wants_mark: bool,
     pub mark_styled: bool,
     pub short: bool,
+    pub has_source: bool,
+    pub keeps: Widths,
 }
 
 #[repr(C)]
@@ -38,6 +46,17 @@ pub struct Marked {
     pub id: u64,
     pub start: isize,
     pub length: isize,
+}
+
+pub struct Blocks<'a> {
+    pub options: Option<&'a Options>,
+    pub items: &'a [Block],
+    pub wants: &'a [Want],
+}
+
+pub struct Found<'a> {
+    pub boxes: &'a mut [Backdrop],
+    pub spots: &'a mut [WantedSpot],
 }
 
 pub struct Buffers<'a> {
@@ -59,7 +78,7 @@ impl Buffers<'_> {
             short |= found.is_none();
             let found = found.unwrap_or(line.placed.len());
             if let Some(slot) = self.rows.get_mut(index) {
-                *slot = Row { glyphs: line.placed.len(), runs: found, ..line.row };
+                *slot = Row { glyphs: line.placed.len(), runs: found, edge: line.edge(), ..line.row };
             }
             glyphs += line.placed.len();
             runs += found;
@@ -76,77 +95,105 @@ pub fn open(earlier: u64, source: Source) -> Held {
     Held { seam: label.seam(), tabs: label.tabs(), id: keep(|_| 0, || Some(label)).id }
 }
 
-pub fn line(id: u64, question: Question, letters: &[Letter], buffers: Buffers) -> Found {
-    let refused = Found { line: Laid { kept: -1, ..Default::default() }, ..Default::default() };
-    let Some(label) = find::<Label>(id) else { return refused };
-    if !question.exact {
-        return label.found(question, &label.shape(letters));
-    }
-    let length = label.taken(question.start, question.count);
-    let keeps = Some(question.width)
-        .filter(|&width| width != 0.)
-        .and_then(|width| label.keeps(question.start, question.count, width))
-        .unwrap_or_default();
-    let found = Found { line: refused.line, length, keeps, ..Default::default() };
-    let Some(slot) = buffers.rows.first_mut() else { return found };
-    if !letters.is_empty() {
-        label.supply(Wanted { start: question.start, length }, letters);
-    }
-    let draws = !buffers.placed.is_empty();
-    let Ok(mut row) = label.walk(question.start, question.count, buffers.placed) else {
-        return Found { reshape: true, ..found };
-    };
-    let Some(runs) = line_geometry::runs(&buffers.placed[..row.glyphs], buffers.runs) else { return refused };
-    if draws && row.logical < 0 {
-        return refused;
-    }
-    row.runs = runs;
-    if draws {
-        label.keep(LineName { start: row.location, length: row.length, ..Default::default() }, row.logical, buffers.placed[..row.glyphs].to_vec());
-    }
-    *slot = row;
-    let laid = Laid {
-        width: row.width,
-        trailing: row.trailing,
-        kept: row.logical,
-        contains_rtl: row.contains_rtl,
-        starts_rtl: row.starts_rtl,
-        ..Default::default()
-    };
-    Found { line: laid, count: row.glyphs, ..found }
+fn copied<T: Copy>(from: &[T], into: &mut [T]) -> bool {
+    into.get_mut(..from.len()).map(|slots| slots.copy_from_slice(from)).is_some()
 }
 
-pub fn lay(id: u64, ask: Ask, mark: Marked, wanted: Wanted, letters: &[Letter], mut buffers: Buffers) -> Lay {
+pub fn lay(
+    id: u64,
+    ask: Ask,
+    mark: Marked,
+    blocks: Blocks,
+    (wanted, letters): (Wanted, &[Letter]),
+    mut buffers: Buffers,
+    out: Found,
+) -> Lay {
     let Some(label) = find::<Label>(id) else { return Lay::default() };
     if wanted.length > 0 {
         label.supply(wanted, letters);
+    }
+    if blocks.options.is_none() && ask.length >= 0 && mark.id == 0 {
+        let keeps = Some(ask.width)
+            .filter(|&width| width != 0. && width.is_finite())
+            .and_then(|width| label.keeps(ask.start, ask.length, width))
+            .unwrap_or_default();
+        if buffers.rows.is_empty() {
+            return Lay { laid: true, keeps, ..Default::default() };
+        }
+        let draws = !buffers.placed.is_empty() || !blocks.wants.is_empty();
+        return match label.line(ask.start, ask.length, draws) {
+            Ok(line) => {
+                let width = line.row.width;
+                let mut spots = Vec::new();
+                if !blocks.wants.is_empty() {
+                    line.spots(0, blocks.wants, &mut spots);
+                }
+                let (lines, glyphs, runs, short) = buffers.write(&[line]);
+                let short = !copied(&spots, out.spots) | short;
+                Lay { width, lines, glyphs, runs, spots: spots.len(), laid: true, short, keeps, ..Default::default() }
+            }
+            Err(Missing::Letters(Wanted { start, length })) => {
+                Lay { wanted_start: start, wanted_length: length, ..Default::default() }
+            }
+            Err(Missing::Mark { .. }) => Lay::default(),
+        };
+    }
+    if blocks.options.is_none() && ask.length < 0 && ask.breaks_clusters {
+        return match label.cluster_length(ask.start, ask.width) {
+            Ok(length) => {
+                if let Some(slot) = buffers.rows.first_mut() {
+                    *slot = Row { location: ask.start, length, ..Default::default() };
+                }
+                Lay { lines: 1, laid: true, short: buffers.rows.is_empty(), ..Default::default() }
+            }
+            Err(Missing::Letters(Wanted { start, length })) => {
+                Lay { wanted_start: start, wanted_length: length, ..Default::default() }
+            }
+            Err(Missing::Mark { .. }) => Lay::default(),
+        };
     }
     let held = (mark.id != 0).then(|| find::<Label>(mark.id)).flatten();
     let marked = held.as_ref().and_then(|held| {
         let line = held.line(mark.start, mark.length, true).ok()?;
         Some((line, held))
     });
-    let stacked = label.stack(ask, |at, styled| {
+    let mark_at = |at, styled| {
         marked
             .as_ref()
             .map(|(line, held)| Mark { line, looks: held.looks() })
             .ok_or(Missing::Mark { at, styled })
-    });
+    };
+    let draws = mark.id != 0 || !buffers.placed.is_empty() || !buffers.runs.is_empty() || !blocks.wants.is_empty();
+    let stacked = match blocks.options {
+        Some(options) => label.flow_lines(ask, options, blocks.items, draws, mark_at).map(Some),
+        None => label.stack_lines(ask, draws, mark_at),
+    };
     match stacked {
         Ok(Some(stacked)) => {
             let (lines, glyphs, runs, short) = buffers.write(&stacked.lines);
-            for Line { row, placed, .. } in stacked.lines {
-                label.keep(LineName::of(&row, mark.id, mark.start, mark.length), row.logical, placed);
+            let shown = stacked.lines.len().saturating_sub(usize::from(stacked.has_source));
+            let mut spots = Vec::new();
+            if !blocks.wants.is_empty() {
+                for (index, line) in stacked.lines[..shown].iter().enumerate() {
+                    line.spots(index, blocks.wants, &mut spots);
+                }
             }
+            let short = !copied(&stacked.boxes, out.boxes) | !copied(&spots, out.spots) | short;
             Lay {
                 width: stacked.width,
+                turned_width: stacked.turned_width,
                 height: stacked.height,
+                box_width: stacked.box_width,
                 lines,
                 glyphs,
                 runs,
+                boxes: stacked.boxes.len(),
+                spots: spots.len(),
                 laid: true,
                 truncated: stacked.truncated,
+                has_source: stacked.has_source,
                 short,
+                keeps: stacked.keeps,
                 ..Default::default()
             }
         }
@@ -158,15 +205,4 @@ pub fn lay(id: u64, ask: Ask, mark: Marked, wanted: Wanted, letters: &[Letter], 
             Lay { wants_mark: true, mark_at: at, mark_styled: styled, ..Default::default() }
         }
     }
-}
-
-pub fn spots(id: u64, asks: &[SpotAsk], out: &mut [Spot]) -> bool {
-    let Some(label) = find::<Label>(id) else { return false };
-    label.spots(asks, out, find::<Label>);
-    true
-}
-
-pub fn character(id: u64, line: LineName, x: f64, fallback: isize) -> Hit {
-    let refused = Hit { character: fallback, ..Default::default() };
-    find::<Label>(id).map_or(refused, |label| label.hit(line, x, fallback, find::<Label>))
 }

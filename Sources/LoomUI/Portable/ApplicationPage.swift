@@ -11,13 +11,16 @@ private final class PageImages: LoomImageSource {
     func contentIdentity(_ name: String) -> String { "\(name):\(version(name) ?? 0)" }
     func imageSize(_ name: String, scale: CGFloat) -> CGSize? { nil }
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
+        loadImage(name, size: size, scale: scale, options: LoomImageOptions(), update: update)
+    }
+    func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
         guard let page, let version = version(name),
               let pixels = LoomRuntimeLimits.bitmap(width: size.width, height: size.height, scale: scale) else { return nil }
-        let spec = MediaRequest(width: pixels.width, height: pixels.height, version: version)
-        return LoomImageRequest(cancel: page.media(name, request: spec) { media in
-            guard let media else { update(nil, false); return true }
+        let spec = MediaRequest(width: pixels.width, height: pixels.height, size: size, scale: scale, version: version, options: options)
+        return LoomImageRequest(cancel: page.media(name, request: spec) { media, picture, animated in
+            guard let media else { update(picture, animated); return true }
             #if os(macOS) && !LOOM_PORTABLE
-            guard let image = media.decoded ?? LoomBitmap.image(media.pixels, width: media.width, height: media.height, bytesPerRow: media.stride,
+            guard let image = LoomBitmap.image(media.pixels, width: media.width, height: media.height, bytesPerRow: media.stride,
                                                space: LoomRasterSpace.sRGB, bits: 8, format: LoomBitmap.bgra) else { return false }
             #else
             guard let image = LoomPixelGrid(width: media.width, height: media.height, bytesPerRow: media.stride, pixels: Array(media.pixels)).image else { return false }
@@ -75,6 +78,13 @@ private extension LoomUIContext {
 }
 
 public extension LoomView {
+    func followPageScroll(_ report: @escaping (any LoomScrollMetrics) -> Void) { onScroll = report }
+
+    func interactiveRegion(at point: CGPoint) -> (id: String, frame: CGRect)? {
+        guard let element = interactiveElement(at: point), !element.style.id.isEmpty else { return nil }
+        return (element.style.id, rect(of: element))
+    }
+
     static func destination<Host: LoomPlatformView>(id: DocumentID, document: Document, context: LoomUIContext, frame: CGRect, trust: LoomTrust,
                             mediaVersion: ((String) -> UInt64?)? = nil, mount: @escaping (Host) -> Void) -> Destination {
         Destination { page, requested, values, environment in
@@ -83,8 +93,8 @@ public extension LoomView {
             var base = context
             try base.bind(page, document: document, trust: trust)
             #if os(macOS) && !LOOM_PORTABLE
-            if #available(macOS 14.0, *), base.platform.directPage == id {
-                guard trust == .app else { throw PageFailure(.refused, .open) }
+            if #available(macOS 14.0, *), base.platform.directPage == id, trust != .app { throw PageFailure(.refused, .open) }
+            if #available(macOS 14.0, *), trust == .app, LoomMacPageView.self is Host.Type, base.platform.opensDirectly(document, id: id) {
                 let view = LoomMacPageView(page: page, document: document, context: base.applying(environment), values: values, frame: frame,
                                            images: mediaVersion.map { PageImages(page, $0) })
                 guard let host = view as? Host else { throw PageFailure(.unavailable, .open) }
@@ -120,39 +130,111 @@ public extension LoomView {
     }
 }
 
+public protocol LoomPageView: LoomSplitPane, LoomHostFramedControl, LoomThemeReader where Self: LoomPlatformView {
+    var images: LoomImageSource? { get set }
+    var media: LoomNativeControlFactory? { get set }
+    var mediaMeasure: LoomNativeControlMeasure? { get set }
+    var hostedLayers: LoomHostedLayerFactory? { get set }
+    var childDocuments: [String: LoomChildDocument] { get set }
+    var acceptsFocus: Bool { get set }
+    var structuralAnimation: Double { get set }
+    var sounds: LoomAudioAssetSource? { get set }
+    var onUpdate: ((LoomMetrics) -> Void)? { get set }
+    var onWindowChange: ((LoomWindowChange) -> Void)? { get set }
+    var firstMouse: ((LoomPlatformEvent?) -> Bool)? { get set }
+    var onFrameSizeChange: ((CGSize, CGSize) -> Void)? { get set }
+    var onHostHide: (() -> Void)? { get set }
+    var onHostUnhide: (() -> Void)? { get set }
+    var shouldScroll: ((LoomPlatformEvent) -> Bool)? { get set }
+    var makeRevealIcon: LoomRevealIconFactory? { get set }
+    var allowsRevealDirection: ((CGFloat) -> Bool)? { get set }
+    var onRevealChange: ((String?) -> Void)? { get set }
+    var isRevealActive: Bool { get }
+    var isRevealOpen: Bool { get }
+    var isTrackingReveal: Bool { get }
+    func closeReveal(animated: Bool)
+    var allowsHitTest: ((CGPoint) -> Bool)? { get set }
+    var hitTestRegions: [CGRect]? { get set }
+    var claimsHitBeforeSubviews: ((CGPoint) -> Bool)? { get set }
+    var claimsUnhandledHit: ((CGPoint) -> Bool)? { get set }
+    var passesThroughNonInteractive: Bool { get set }
+    var passesThroughUnpainted: Bool { get set }
+    var theme: LoomTheme { get }
+    var backgroundToken: String { get set }
+    var aboveNativesInScrolls: Bool { get set }
+    var liftsContentOverMedia: Bool { get set }
+    var pagerBlocksSwipeBack: Bool { get }
+    var tracksPointerInActiveApp: Bool { get set }
+    var tracksPointerDuringDrag: Bool { get set }
+    var pointerTrackingRects: [CGRect]? { get set }
+    var pausesWhenInactive: Bool { get set }
+    var menuEvent: LoomPlatformEvent? { get }
+    var onHostPointerMove: ((CGPoint?) -> Void)? { get set }
+    var onHostPrimaryPointer: ((LoomPlatformEvent, CGPoint) -> Bool)? { get set }
+    var onHostSecondaryPointer: ((LoomPlatformEvent, CGPoint) -> Bool)? { get set }
+    var hostHitTest: ((CGPoint, () -> LoomPlatformView?) -> LoomPlatformView?)? { get set }
+    var horizontalScrollClaim: ((CGPoint) -> Bool)? { get set }
+    var dragThreshold: CGFloat { get set }
+    var onHostLayout: (() -> Void)? { get set }
+    var onHostScrollWheel: ((LoomPlatformEvent) -> Bool)? { get set }
+    var onWindowWillChange: ((LoomPlatformWindow?) -> Void)? { get set }
+    func measurePage(in size: CGSize) -> CGSize
+    func revealWhenReady(id: String, flash: Bool)
+    var windowAttachment: UInt64 { get }
+    var windowOverlays: [LoomWindowOverlay] { get set }
+    var overlayEffects: LoomOverlayEffectFactory? { get set }
+    var hasTextInput: Bool { get }
+    func firstTextInputResponder() -> LoomPlatformResponder?
+    var hasPendingUpdate: Bool { get }
+    func updateNow()
+    func invalidateMedia(_ matching: (String) -> Bool)
+    func releaseNative(id: String) -> LoomPlatformView?
+    func interactiveRegion(at point: CGPoint) -> (id: String, frame: CGRect)?
+    func attachmentLayer(id: String) -> LoomPlatformLayer?
+    func snapshot(id: String, scale: CGFloat?) -> LoomPixelImage?
+    func snapshotPicture(in region: CGRect) -> LoomPixelImage?
+    func artworkImage(source: String, scale: CGFloat) -> LoomPixelImage?
+    func setScrollInsets(top: CGFloat, bottom: CGFloat)
+    var scrollElasticity: LoomScrollElasticity { get set }
+    func followPageScroll(_ report: @escaping (any LoomScrollMetrics) -> Void)
+    var selectedPageText: (id: String, range: NSRange, text: String)? { get }
+    func clearTextSelection(inID id: String)
+    var focusedFieldId: String? { get }
+    var hasEnteredText: Bool { get }
+    @discardableResult func paste(_ text: String) -> Bool
+    func shake(id: String, silent: Bool)
+    func shakeWhole(id: String)
+    func revealMinimalWhenReady(id: String, edge: String, previous: String?)
+    func textInputResponder(id: String) -> LoomPlatformResponder?
+    @discardableResult func focusField(id: String, selectAll: Bool) -> Bool
+    @discardableResult func reveal(id: String, animated: Bool, flash: Bool) -> Bool
+}
+
 public final class LoomApplicationPage: PageEvents {
-    public private(set) var platformView: LoomPlatformView!
+    public private(set) var platformView: (any LoomPageView)!
     public var view: LoomView! { platformView as? LoomView }
     public private(set) var page: Page?
     private weak var requests: PageEvents?
     private var base: LoomUIContext
-    private var images: LoomImageSource?
     public var onReady: (() -> Void)?
     public var onEvent: ((String, [LoomApp.Value]) -> Void)?
     public var onFailure: ((PageFailure) -> Void)?
     private let id: String
+    private var hasStarted = false, wasReady = false
 
     public init(id: String?, document: Document, context: LoomUIContext, initialState: [String: LoomApp.Value], frame: CGRect,
                 images: LoomImageSource? = nil, media: LoomNativeControlFactory? = nil, mediaMeasure: LoomNativeControlMeasure? = nil,
-                layers: LoomHostedLayerFactory? = nil, trust: LoomTrust, hostTextRegistry: LoomHostText? = nil, events: PageEvents? = nil) {
-        self.id = id ?? "embedded"
-        requests = events
-        base = context
+                layers: LoomHostedLayerFactory? = nil, trust: LoomTrust, hostTextRegistry: LoomHostText? = nil, events: PageEvents? = nil, mountsPlatformView: Bool = true) {
+        (self.id, requests, base) = (id ?? "embedded", events, context)
         #if os(macOS) && !LOOM_PORTABLE
-        if #available(macOS 14.0, *), let id, context.platform.directPage == id, trust == .app {
-            self.images = images
+        if #available(macOS 14.0, *), mountsPlatformView, trust == .app, context.platform.opensDirectly(document, id: self.id) {
             let destination = Destination { [self] page, _, values, _ in
                 if requests != nil { try base.bind(page, document: document, trust: trust) }
-                let source = images.map { images in PageImages(page) { name in
-                    images.handles(name) ? UInt64(bitPattern: Int64(images.contentIdentity(name).hashValue)) : nil
-                } }
-                let host = LoomMacPageView(page: page, document: document, context: base, values: values, frame: frame, images: source, media: media, mediaMeasure: mediaMeasure)
+                let host = LoomMacPageView(page: page, document: document, context: base, values: values, frame: frame, images: delivery(page, document), media: media, mediaMeasure: mediaMeasure, layers: layers, source: images, texts: hostTextRegistry)
                 platformView = host
-                try page.attach(host.session) { [weak self] environment in
-                    host.apply(environment, context: self?.base.applying(environment))
-                }
+                try attach(host, to: page)
             }
-            perform { page = try Page(id, destination, initialState, .init(), self) }
+            perform { page = try Page(self.id, destination, initialState, .init(), self) }
             return
         }
         #endif
@@ -162,9 +244,7 @@ public final class LoomApplicationPage: PageEvents {
     }
 
     public init(id: String?, view: LoomView, context: LoomUIContext, events: PageEvents? = nil) {
-        self.id = id ?? "embedded"
-        requests = events
-        base = context
+        (self.id, requests, base) = (id ?? "embedded", events, context)
         connect(view)
     }
 
@@ -192,33 +272,59 @@ public final class LoomApplicationPage: PageEvents {
 
     deinit { page?.cancellationEvents = requests; page?.close() }
 
+    #if os(macOS) && !LOOM_PORTABLE
+    private func delivery(_ page: Page, _ document: Document) -> PageImages? {
+        guard document.has(.image) || document.has(.media) else { return nil }
+        return PageImages(page) { [weak self] name in
+            guard let images = self?.platformView?.images, images.handles(name) else { return nil }
+            return UInt64(bitPattern: Int64(images.contentIdentity(name).hashValue))
+        }
+    }
+
+    private func attach(_ host: LoomMacPageView, to page: Page) throws {
+        try page.attach(host.session) { [weak self] environment in
+            host.apply(environment, context: self?.base.applying(environment))
+        }
+    }
+
+    private func reload(_ host: LoomMacPageView, context: LoomUIContext, document: Document) {
+        guard let old = page?.session, old.document != document else { return update(context: context) }
+        guard context.platform.opensDirectly(document, id: id) else { onFailure?(PageFailure(.refused, .update)); return }
+        let destination = Destination { [self] page, _, values, _ in
+            var next = context
+            if requests != nil { try next.bind(page, document: document, trust: old.trust) }
+            try host.replace(document, on: page, context: next, values: values, images: delivery(page, document))
+            base = next
+            try attach(host, to: page)
+        }
+        perform {
+            let typing = host.hostedTyping
+            page = try Page(id, destination, LoomReloadState.slots(of: old), .init(), self)
+            if hasStarted { startSources() }
+            host.updateNow()
+            if let typing { host.resume(typing) }
+        }
+    }
+
+    private var settings: LoomApp.Environment { .init(direction: LoomView.interfaceRightToLeft ? .rightToLeft : .leftToRight, reducedMotion: LoomAccessibilityDisplay.reduceMotion()) }
+    #endif
+
     public func startSources() {
+        hasStarted = true
         (view?.runtime ?? page?.session)?.activateSources()
         #if os(macOS) && !LOOM_PORTABLE
-        (platformView as? LoomMacPageView)?.apply(.init(), context: nil)
+        (platformView as? LoomMacPageView)?.apply(settings, context: nil)
         #endif
     }
 
-    @discardableResult public func handle(_ name: String, _ arguments: [LoomApp.Value] = []) -> Bool {
-        view?.handle(name, arguments) ?? page?.session?.handle(name, arguments) ?? false
+    @discardableResult public func handle(_ name: String, _ arguments: [LoomApp.Value] = [], directInput: Bool = false) -> Bool {
+        view?.handle(name, arguments, directInput: directInput) ?? page?.session?.handle(name, arguments, directInput: directInput) ?? false
     }
+    public func value(of slot: String) -> LoomApp.Value? { (view?.runtime ?? page?.session)?.value(of: slot) }
 
-    public func value(of slot: String) -> LoomApp.Value? {
-        view?.value(of: slot) ?? page?.session?.value(of: slot)
-    }
-
-    public func onUpdate(_ update: @escaping (LoomMetrics) -> Void) {
-        #if os(macOS) && !LOOM_PORTABLE
-        if let host = platformView as? LoomMacPageView { host.onUpdate = update; return }
-        #endif
-        view?.onUpdate = update
-    }
-
-    public func setScrollInsets(top: CGFloat, bottom: CGFloat) {
-        #if os(macOS) && !LOOM_PORTABLE
-        if let host = platformView as? LoomMacPageView { host.scrollInsets = (top, bottom); return }
-        #endif
-        view?.setScrollInsets(top: top, bottom: bottom)
+    public func listHeight(measureOutside: LoomApp.Value?) -> CGFloat {
+        var reply = page?.session?.handle?.observe([.string("listHeight"), measureOutside ?? .null, .bool(measureOutside?.isTruthy == true)])
+        return CGFloat(reply?.double() ?? 0)
     }
 
     public func update(context: LoomUIContext, themeOnly: Bool = false) {
@@ -226,13 +332,11 @@ public final class LoomApplicationPage: PageEvents {
             if themeOnly { base.theme = context.theme }
             else {
                 var next = context
-                if requests != nil, let page, let session = page.session {
-                    try next.bind(page, document: session.document, trust: session.trust)
-                }
+                if requests != nil, let page, let session = page.session { try next.bind(page, document: session.document, trust: session.trust) }
                 base = next
             }
             #if os(macOS) && !LOOM_PORTABLE
-            if let host = platformView as? LoomMacPageView { return host.apply(.init(), context: base) }
+            if let host = platformView as? LoomMacPageView { return host.apply(settings, context: base) }
             #endif
             if themeOnly { view.update(theme: context) }
             else { view.update(context: base); view.runtime.restoreDeferredFlush() }
@@ -244,6 +348,9 @@ public final class LoomApplicationPage: PageEvents {
     }
 
     public func reload(context: LoomUIContext, document: Document, preservingInteraction: Bool = true, bindLazyRowResources: ((LoomView) -> Void)? = nil) {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let host = platformView as? LoomMacPageView { return reload(host, context: context, document: document) }
+        #endif
         guard let view else { onFailure?(PageFailure(.unavailable, .update)); return }
         let old = view.runtime
         var context = context
@@ -269,7 +376,11 @@ public final class LoomApplicationPage: PageEvents {
     }
 
     public func action(_ page: Page, name: String, arguments: [LoomApp.Value]) { onEvent?(name, arguments) }
-    public func ready(_ page: Page) { onReady?() }
+    public func ready(_ page: Page) {
+        guard !wasReady else { return }
+        wasReady = true
+        onReady?()
+    }
     public func needRows(_ page: Page, list: String, after: RowID?, limit: Int) { onEvent?("needRows", [.string(list), after.map(LoomApp.Value.string) ?? .null, .int(limit)]) }
     public func call(_ page: Page, request: Request, library: String, function: String, arguments: [LoomApp.Value]) {
         guard let requests else { return perform { try page.reply(to: request, result: .failure(PageFailure(.unavailable, .call))) } }
@@ -277,19 +388,19 @@ public final class LoomApplicationPage: PageEvents {
     }
     public func cancel(_ page: Page, request: Request) { requests?.cancel(page, request: request) }
     public func mediaNeeded(_ page: Page, ticket: Ticket, source: String, request: MediaRequest) {
-        #if os(macOS) && !LOOM_PORTABLE
-        let scale = platformView.window?.backingScaleFactor ?? 1
-        let size = CGSize(width: CGFloat(request.width) / scale, height: CGFloat(request.height) / scale)
-        ticket.provider = images?.loadImage(source, size: size, scale: scale) { [weak page, weak ticket] image, _ in
-            guard let page, let ticket else { return }
-            let result: Result<Media, PageFailure> = image.map { .success(Media(decoded: $0, version: request.version)) } ?? .failure(PageFailure(.missing, .deliver))
-            try? page.deliver(ticket, result: result)
+        let update: (LoomPixelImage?, Bool) -> Void = { [weak page, weak ticket] image, animated in
+            guard let ticket else { return }
+            if Thread.isMainThread { page?.deliver(ticket, picture: image, animated: animated) }
+            else { DispatchQueue.main.async { page?.deliver(ticket, picture: image, animated: animated) } }
         }
-        if ticket.provider == nil, ticket.pending { try? page.deliver(ticket, result: .failure(PageFailure(.missing, .deliver))) }
-        #endif
+        let images = platformView.images, transforms = images?.appliesTransforms(source) == true
+        let load = transforms ? images?.loadImage(source, size: request.size, scale: request.scale, options: request.options, update: update)
+            : images?.loadImage(source, size: request.size, scale: request.scale, update: update)
+        ticket.provider = load
+        if load == nil, ticket.pending { try? page.deliver(ticket, result: .failure(PageFailure(.missing, .deliver))) }
     }
     public func mediaReleased(_ page: Page, ticket: Ticket) {
-        (ticket.provider as? LoomImageRequest)?.cancel()
+        ticket.provider?.cancel()
         ticket.provider = nil
     }
     public func failed(_ page: Page, failure: PageFailure) { onFailure?(failure) }

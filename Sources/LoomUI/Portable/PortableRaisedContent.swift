@@ -38,7 +38,37 @@ extension LoomView {
 
     @_spi(LoomDesktop) public func takesRaisedPress(at p: CGPoint, over scroll: ObjectIdentifier) -> Bool {
         guard let raise = scrollRaises.first(where: { ObjectIdentifier($0.scroll) == scroll }), rect(of: raise.scroll).contains(p) else { return false }
-        return LoomStillPoses.foregroundHit(runtime.root, p, shape: inHitShape, isRaised: { raisedSpace(of: $0)?.host === raise.scroll })
+        return raisedContentHit(at: p, over: raise.scroll)
+    }
+
+    /// Whether a press at the point is one of the page's views over the host's natives: of the plane of
+    /// `scroll`, or of the root, and only of what is drawn above `part`. The page decides; a hosted layer
+    /// with a shape of its own is asked when the page names its slot, at most once for a press.
+    func raisedContentHit(at p: CGPoint, over scroll: Element? = nil, above part: Element? = nil) -> Bool {
+        guard runtime.document.uses(.aboveNatives) || !markedContent.isEmpty, let page = presentedPage else { return false }
+        var shaped: [Int: (layer: LoomMountedLayer, shape: LoomHostedHitShape)] = [:], missed: [Value] = []
+        for (id, slot) in pageSlots.mounts {
+            guard let layer = mountedLayer(slot.element), layer.isCurrent, let shape = layer.hosted as? LoomHostedHitShape else { continue }
+            shaped[Int(truncatingIfNeeded: id)] = (layer, shape)
+        }
+        func identity(_ e: Element?) -> Value { e.flatMap { raisedIdentities[ObjectIdentifier($0)] } ?? .null }
+        let host = (raisesInScrolls ? 1 : 0) | (liftsOverMedia ? 2 : 0)
+        while var reply = page.observe([.string("foreground"), .double(p.x), .double(p.y), identity(scroll), identity(part), .int(host),
+                                        .list(markedContent), .list(shaped.keys.sorted().map(Value.int)), .list(missed)]), let answer = reply.byte() {
+            guard answer == 2, let id = reply.integer(8), let asked = shaped.removeValue(forKey: Int(truncatingIfNeeded: id)) else { return answer == 1 }
+            if !asked.shape.takesPointer(at: asked.layer.view.convert(p, from: self)) { missed.append(.int(Int(truncatingIfNeeded: id))) }
+        }
+        return false
+    }
+
+    private func nameRaisedContent() {
+        markedContent = []
+        raisedIdentities = [:]
+        let marked = overMedia.elements.filter(LoomOverMediaMarks.staysOverMedia)
+        let named = marked + scrollRaises.map(\.scroll) + viewsInRaisedParts.map(\.part)
+        guard !named.isEmpty, let page = presentedPage else { return }
+        for row in runtime.handles(named, observe: { page.observe($0) }) { raisedIdentities[ObjectIdentifier(row.element)] = .int(row.id) }
+        markedContent = marked.compactMap { raisedIdentities[ObjectIdentifier($0)] }
     }
 
     func liesUnderRaisedContent(_ view: LoomHostView, at p: CGPoint) -> Bool {
@@ -52,6 +82,7 @@ extension LoomView {
 
     func syncRaisedContent(over media: some Sequence<Element>, hosted views: @autoclosure () -> [(element: Element, view: LoomHostView)]) {
         (scrollRaises, viewsInRaisedParts) = ([], [])
+        defer { nameRaisedContent() }
         let raisesNatives = raisesInScrolls && runtime.document.uses(.aboveNatives)
         let hasRaised = pageSlots.mounts.values.contains(where: \.isRaised)
         guard raisesNatives || liftsOverMedia || !overMedia.isEmpty || hasRaised else { return }

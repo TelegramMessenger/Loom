@@ -641,6 +641,9 @@ impl Codegen<'_> {
                         ("weight", Ast::EnumCase(weight)) => Ast::Literal(Value::string(weight)),
                         _ => e.clone(),
                     };
+                    if self.lints && label == "weight" {
+                        self.lint_value(PropKey::Symbol, &value, ".symbol", scope, at.unwrap_or(m.loc));
+                    }
                     fields.push((label.to_owned(), value));
                 }
                 if fields.is_empty() {
@@ -942,6 +945,9 @@ impl Codegen<'_> {
                     let ArgValue::Expr(e) = &a.value else {
                         return Err(error("glass takes values, not actions", a.loc.or(Some(m.loc))));
                     };
+                    if a.label.as_deref() == Some("tint") {
+                        self.lint_effect_color(e, scope, a.loc.unwrap_or(m.loc));
+                    }
                     fields.push((a.label.clone().unwrap_or_else(|| "radius".into()), e.clone()));
                 }
                 props.push(Prop::new(PropKey::Backdrop, self.prop_value(&Ast::Record(fields), scope)?));
@@ -969,6 +975,12 @@ impl Codegen<'_> {
                 let label = a.label.clone().unwrap_or_else(|| "value".into());
                 if self.lints {
                     self.lint_curve(key, &label, e, &m.name, scope, a.loc.unwrap_or(m.loc));
+                }
+                if matches!(
+                    (m.name.as_str(), label.as_str()),
+                    ("shadow", "color") | ("gradient", "colors") | ("backdrop", "tint")
+                ) {
+                    self.lint_effect_color(e, scope, a.loc.unwrap_or(m.loc));
                 }
                 if key == PropKey::AboveNatives && !matches!(label.as_str(), "value" | "inScroll") {
                     return Err(error("aboveNatives takes a condition and inScroll:", a.loc.or(Some(m.loc))));

@@ -380,7 +380,7 @@ fn has_groups(items: &[Item]) -> bool {
     items.iter().any(|item| matches!(item.shape, Shape::Group(..)))
 }
 
-fn group_pairs(items: &[Item]) -> Vec<(usize, usize)> {
+pub(super) fn group_pairs(items: &[Item]) -> Vec<(usize, usize)> {
     let (mut open, mut pairs) = (Vec::new(), Vec::new());
     for (at, item) in items.iter().enumerate() {
         match &item.shape {
@@ -1093,7 +1093,7 @@ struct Cutter<'a> {
 impl<'a> Cutter<'a> {
     fn new(scene: &Scene, moving: &'a [Range<usize>], scale: f32) -> Self {
         let mut still = scene.clone();
-        still.parts.clear();
+        still.parts = Default::default();
         Self { scene: Rc::new(still), start: scene.visible_start(scale), scale, moving, pieces: Vec::new(), lines: None, views: VecDeque::new() }
     }
 
@@ -1363,6 +1363,10 @@ impl Steps {
         self.is_whole
     }
 
+    pub fn plays(&self, scene: &Scene) -> bool {
+        scene.visible_parts().all(|part| self.pieces.iter().all(|piece| piece.view.is_none() || piece.items.end <= part.items.start || piece.items.start >= part.items.end))
+    }
+
     #[cfg(test)]
     pub fn shows_like_a_whole_frame(&self, scene: &Scene, scale: f32) -> bool {
         let shown = self.pieces.iter().flat_map(Piece::visible);
@@ -1380,6 +1384,7 @@ impl Steps {
     pub fn paint(&self, scene: &Scene, views: Option<Vec<AnyElement>>, window: &mut Window, cx: &mut App) {
         scene.show_cursor(window);
         group::begin_steps(self.gone.take().into_iter());
+        scene.begin_groups(0, window);
         let mut letters = Letters::default();
         let mut views = views.map(Vec::into_iter);
         for piece in &self.pieces {
@@ -1949,6 +1954,11 @@ mod diff_tests {
                 let motion = loom_render::presentation::Motion::hold(0., position).unwrap();
                 moving.carry(ScrollBand { generation: 1, items: 0..2, viewport: view, prepared: 0. ..=100., origin: 50., motion }, 0.).unwrap();
                 assert_eq!(moving.replace_picture(first.id, &second, [0.; 4]), Some((true, visible)));
+            }
+            let mut covered = page(20., first.clone(), ink);
+            Rc::get_mut(covered.frame.as_mut().unwrap()).unwrap().hidden = 1;
+            for (old, new) in [(&first, &second), (&second, &first)] {
+                assert_eq!(covered.replace_picture(old.id, new, [0.; 4]), Some((false, false)));
             }
         }
     }

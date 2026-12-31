@@ -88,7 +88,7 @@ final class SwipeTests: ScreenTestCase {
         ZStack {
             if revealing == "" { Rect().frame(height: 1) }
             ScrollView { List(spacing: 0) { for row in range(20) key row {
-                Rect().frame(height: 70).fillWidth().id("row" + str(row)).onTap { emit("tap") }.reveal(\(Self.options)) { emit("swipe", action) }
+                Rect().frame(height: 70).fillWidth().id("row" + str(row)).onTap { emit("tap") }.reveal(\(Self.options.replacingOccurrences(of: "\"Archive\"", with: "\"Add\""))) { emit("swipe", action) }
             } } }.fillWidth().fillHeight()
         }
         """)
@@ -106,7 +106,7 @@ final class SwipeTests: ScreenTestCase {
         _ = Desktop.window.lift()
         stageFrames(size, step: 0.5)
         let row = try pageRow(XCTUnwrap(view.surface as? Screen))
-        let width = dx > 0 ? 64.0 : 139.5
+        let width = dx > 0 ? 64.0 : 120.0
         XCTAssertEqual(row.offset, dx > 0 ? width : -width, accuracy: 0.5)
         let x = dx > 0 ? Float(width / 2) : Float(size.width) - Float(width) + 25
         for kind: UInt32 in 0...2 { LoomDesktop.mouse(kind, x, 35, 0, 1, 0) }
@@ -323,6 +323,7 @@ final class SwipeTests: ScreenTestCase {
         LoomDesktop.mouse(1, 225, 75, 0, 1, 0)
         XCTAssertTrue(screen.rustHoldsTab)
         LoomDesktop.mouse(2, 225, 75, 0, 1, 0)
+        XCTAssertFalse(screen.rustHoldsTab)
         XCTAssertEqual(events, ["select 1"])
         checkCursor(screen)
     }
@@ -638,6 +639,13 @@ final class SwipeTests: ScreenTestCase {
         pass(screen, 1.0 / 120)
         click(screen, 182.75)
         XCTAssertEqual(events, ["swipe 0 archive"])
+    }
+
+    func testTheNumbersOfThePageMoveBothPlacesOfAViewWithItsSwipedRow() throws {
+        let screen = try open(#"ZStack { Spinner().frame(width: 60, height: 30).padding(leading: 8).scale(1.2) }.frame(height: 60).reveal(leading: [["id": "read", "title": "Read"]]) { }"#)
+        let leaf = try XCTUnwrap(screen.runtime.root?.children.first), resting = (screen.window(leaf).tx, screen.layer(leaf).tx)
+        swipe(screen, screen.size.height / 2, by: 120, settle: true)
+        XCTAssertEqual([screen.window(leaf).tx - resting.0, screen.layer(leaf).tx - resting.1].map { $0.rounded() }, [64, 64])
     }
 
     func testAFillingOptionSlidesFromTheMomentOfTheClick() throws {

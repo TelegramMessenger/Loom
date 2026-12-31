@@ -32,7 +32,7 @@ Scene3D(camera: .perspective(fov: 45, position: [0, 2.2, 5], target: [0, 1, 0]))
 }.frame(height: 420)
 ```
 
-`hero.usdz` here is the engine's demo character: a host or test makes it available with `ModelLibrary.registerPayload(name: "hero.usdz", data: DemoCharacter3D.payload().encoded())`. `DemoGLTF3D` builds `robot.glb`, a glTF demo with `idle`, `walk`, `run`, `wave`, `dance` and `jump` clips.
+`hero.usdz` here is the engine's demo character: a host or test makes it available by answering `Loom3D.modelLoader` for that name with `DemoCharacter3D.payload().encoded()`. `DemoGLTF3D` builds `robot.glb`, a glTF demo with `idle`, `walk`, `run`, `wave`, `dance` and `jump` clips.
 
 ## Pipeline
 
@@ -56,13 +56,11 @@ model in the page's Rust library (shared, cached) ──▶ player (per node) �
 | API | Use |
 |---|---|
 | `LoomView(…, models:)` (a `LoomModelAssetSource`: `modelAssetScope`, `modelPayloadData(named:)`) | Per-view source, set when the view is created; used for plugin packages. When set, it is the only source for that view; assets are cached under its scope (a package digest, for example). |
-| `ModelLibrary.registerPayload(name:data:)` | Registers a model for app-trusted documents. |
 | `Loom3D.modelLoader` | Asynchronous loader for app-trusted documents: called with a name, answers with payload bytes. At most 64 requests per scene; the scene redraws when the model arrives. LoomDesktop asks it too. |
-| `ModelLibrary.unregister(name:)` | Removes a registration. |
 
 Model names are 1–200 bytes. Below app trust, a view without a `models` source resolves no models.
 
-Without `LoomView`, set `Options.models` in LoomDesktop. The [desktop CLI](../Devkit/desktop/README.md) accepts `--models` with a JSON map of names to payload files. A source resolves names within its own scope. If it has no entry, that model stays absent even if an app registered the same name globally.
+The [desktop CLI](../Devkit/desktop/README.md) accepts `--models` with a JSON map of names to payload files. A source resolves names within its own scope. If it has no entry, that model stays absent even if an app registered the same name globally.
 
 ## Payload format (`LoomModelPayload`)
 
@@ -119,7 +117,7 @@ Every decode rejects:
 
 | glTF | Payload and engine |
 |---|---|
-| Meshes: `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN` (points and lines are skipped), indexed or not, `POSITION`, `NORMAL`, `TEXCOORD_n`, sparse accessors, `KHR_mesh_quantization` | One payload mesh per primitive instance. Static meshes are baked to world space (normals by the inverse transpose, winding flipped under mirroring); missing normals are generated. |
+| Meshes: `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN` (points and lines are skipped), indexed or not, `POSITION`, `NORMAL`, `TEXCOORD_n`, sparse accessors, `KHR_mesh_quantization` | One payload mesh per primitive instance. Static meshes are baked to world space (normals by the inverse transpose, winding flipped under mirroring). A lit mesh without normals gets flat faces: a vertex is repeated for every face that turns away from the first one. If the repeated vertices of all meshes don't fit in the limits, the normals of the model stay smooth. A primitive without `POSITION` is skipped. |
 | `EXT_meshopt_compression`, `KHR_meshopt_compression` (required or optional) | A compressed buffer view is decompressed when the file is read: attributes, triangles and index sequences, with the octahedral, quaternion, exponential and color filters. If the extension is optional and the file has an uncompressed copy, the copy is read instead. |
 | `KHR_draco_mesh_compression` (required or optional) | The indices and the listed attributes of a primitive are decompressed when it is read. If the extension is optional and the file has uncompressed data, that data is read instead. |
 | Materials: `pbrMetallicRoughness` base colour factor (linear, converted to sRGB), metallic and roughness factors, `doubleSided`, `KHR_materials_unlit` | PBR or constant material. A `metallicRoughnessTexture` multiplies them in every pixel, or is averaged into them when it can't be used as a map. |
@@ -131,9 +129,9 @@ Every decode rejects:
 | Sampler `wrapS` and `wrapT` of the base colour and emissive textures | Repeat, clamp or mirror. Filters are ignored: textures are filtered linearly. |
 | `KHR_node_visibility` | A node with `visible: false` and everything below it is left out, also when an animation would show it later. If a model has nothing else, the flag is ignored. |
 | `baseColorTexture` (PNG, JPEG, still WebP via `EXT_texture_webp`, KTX2 via `KHR_texture_basisu` or DDS via `MSFT_texture_dds`) from a buffer view or data URI | RGBA8 texture, downscaled to `maxTextureDimension`; dropped (the material keeps its colour) past `maxTextures` / `maxTextureBytes`. Its alpha counts only when the material's `alphaMode` is `MASK` or `BLEND`. |
-| Base colour UVs: `baseColorTexture.texCoord` and `KHR_texture_transform` (required or optional) | Each primitive keeps one UV set. The extension’s `texCoord` overrides the texture’s set (default `0`). Scale, rotation in radians about the origin and offset are applied in that order, **before** converting V to `1 − V`. UVs are not clamped. |
+| Base colour UVs: `baseColorTexture.texCoord` and `KHR_texture_transform` (required or optional) | Each primitive keeps one UV set. The extension’s `texCoord` overrides the texture’s set (default `0`). Scale, rotation in radians about the origin and offset are applied in that order, **before** converting V to `1 − V`. A positive rotation turns the picture clockwise. UVs are not clamped. |
 | Node hierarchy: TRS or `matrix`, default scene or all roots | Skeleton joints: every skin joint and every animated node with a mesh below it, plus their ancestors, so joint names are node names (`.attach("head")`). Meshes on non-skinned nodes under an animated node are bound rigidly to it (a spinning propeller). |
-| Skins: `joints`, `inverseBindMatrices`, `JOINTS_0/1`, `WEIGHTS_0/1` | All skins share one skeleton; a node bound by two skins with different inverse bind matrices is duplicated (`name~skin`). The 4 largest influences are kept and normalised. |
+| Skins: `joints`, `inverseBindMatrices`, `JOINTS_0/1`, `WEIGHTS_0/1` | All skins share one skeleton; a node bound by two skins with different inverse bind matrices is duplicated (`name~skin`). The 4 largest influences are kept and normalised. The skins of one skeleton are baked to the place where its top joint holds them in the pose of the file, if that brings the joints closer to this pose. A model that plays nothing is then turned and sized as its top joint; the other joints bend their vertices only in a clip. The winding is flipped when `skeleton`, or the closest common parent of the joints, is mirrored. |
 | Animations: `translation`, `rotation`, `scale`; `LINEAR`, `STEP`, `CUBICSPLINE` | One clip per animation, one track per joint on the union of its channels' key times. `STEP` adds a hold key before each step; `CUBICSPLINE` is evaluated as a Hermite spline; rotations are normalised. Tracks longer than `maxKeyframesPerTrack` are resampled uniformly. |
 | `EXT_mesh_gpu_instancing` (required or optional) | Each instance of a triangle primitive becomes a payload mesh. Its local translation, quaternion rotation and scale are applied before the node’s world transform. Children are not duplicated; animated nodes retain rigid binding. |
 | Morph targets: `POSITION`, `NORMAL`, default weights of the mesh or node | A mesh that no animation moves is baked at its default weights. A mesh with a `weights` channel is baked the same way and keeps its targets, moved into the space of the baked mesh. `TANGENT` deltas aren't read. |

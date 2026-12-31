@@ -65,30 +65,6 @@ impl Page<'_> {
         loose.into_iter().for_each(|id| self.layout.forget_code(id));
     }
 
-    pub fn take_code_cells(&mut self, id: crate::identity::InstanceId, cells: &[Option<u8>]) -> Result<()> {
-        self.layout.ensure_by_identity();
-        let Some(element) = self.layout.live(id) else { return Ok(()) };
-        let instance = self.layout.instance_of(element);
-        if !self.is_code(instance) || crate::access::is_secret(&self.session, instance)?
-            || crate::controls::field_capture::protected_ancestor(&self.session, instance as usize)
-        {
-            return Ok(());
-        }
-        let mut entry = self.layout.typed_code(&self.session, instance)?;
-        if entry.cells().len() != cells.len() || !entry.cells().iter().flatten().eq(cells.iter().flatten()) {
-            return Ok(());
-        }
-        if entry.cells() != cells {
-            for (i, &digit) in cells.iter().enumerate() {
-                entry.set(digit, i);
-            }
-            self.layout.keep_code(&self.session, instance, &entry);
-            self.framed_at = None;
-            self.show_rows_again();
-        }
-        Ok(())
-    }
-
     pub fn code_caret(&mut self, offset: Option<usize>) -> Option<(usize, Frame)> {
         let instance = self.focus().filter(|&instance| self.is_code(instance))?;
         let entry = self.layout.typed_code(&self.session, instance).ok()?;
@@ -112,21 +88,42 @@ impl Page<'_> {
         DraftField::secret_name(self.session.values(), props).map(|name| name.into_owned())
     }
 
-    fn secret_field(&self, name: &str) -> Option<(u32, u32)> {
-        self.session.instances().iter().enumerate().find_map(|(at, node)| {
-            if self.secret_name(at)? != name { return None; }
-            let element = self.layout.live(node.identity)?;
-            (!self.layout.is_out_of_sight(element)).then_some((at as u32, element))
+    pub fn holds_secret_input(&self) -> bool {
+        let focus = self.focus().map(|at| at as usize);
+        (0..self.session.instances().len()).any(|at| {
+            let name = self.secret_name(at).filter(|name| !name.is_empty());
+            name.is_some_and(|name| focus == Some(at) || self.secret_text(&name).is_some_and(|text| !text.is_empty()))
         })
     }
 
+    pub fn named_field(&self, name: &str, secret_only: bool) -> Result<Option<u32>> {
+        let mut ordinary = None;
+        let values = self.session.values();
+        for (at, node) in self.session.instances().iter().enumerate() {
+            let Some(kind) = Kind::from_code(node.kind) else { continue };
+            if !kind.is_input() || kind == Kind::TimePicker { continue; }
+            let props = node.properties.slice(self.session.properties()).ok_or(Error::InvalidReference)?;
+            let secret = match DraftField::secret_name(values, props) {
+                Some(key) if kind != Kind::KeyEntry => key == name || ((!key.is_ascii() || !name.is_ascii()) && values.canonical(&key)? == values.canonical(name)?),
+                _ => false,
+            };
+            if !secret && (secret_only || ordinary.is_some()) { continue; }
+            if !secret && !crate::layout::flights::is_named(&self.session, at, name)? { continue; }
+            if !self.editor_visible(at)? { continue; }
+            if secret { return Ok(Some(at as u32)); }
+            ordinary = Some(at as u32);
+        }
+        Ok(ordinary)
+    }
+
     pub fn secret_text(&self, name: &str) -> Option<String> {
-        let (instance, _) = self.secret_field(name)?;
+        let instance = self.named_field(name, true).ok()??;
         self.layout.content(&self.session, instance).ok().map(|content| content.0)
     }
 
     pub fn write_secret_text(&mut self, name: &str, text: &str) -> Result<bool> {
-        let Some((instance, element)) = self.secret_field(name) else { return Ok(false) };
+        let Some(instance) = self.named_field(name, true)? else { return Ok(false) };
+        let Some(element) = self.layout.element(instance as usize).filter(|&e| self.layout.identity(e) == self.session.instances()[instance as usize].identity) else { return Ok(false) };
         if self.is_bound(instance) {
             return Ok(false);
         }

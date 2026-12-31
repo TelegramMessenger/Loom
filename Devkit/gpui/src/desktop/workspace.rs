@@ -29,7 +29,7 @@ fn opens(open: impl FnOnce() -> bool + Send + 'static) -> bool {
     worker(move || _ = send.send(open())) && opened.recv_timeout(PATIENCE).unwrap_or_else(|error| error == RecvTimeoutError::Timeout)
 }
 
-fn workspace_path(address: &str) -> Option<String> {
+pub(super) fn workspace_path(address: &str) -> Option<String> {
     if let Some(rest) = address.get(5..).and_then(|rest| rest.strip_prefix("//")) {
         let host = rest.split('/').next()?.to_ascii_lowercase();
         if host.contains(['@', ':']) || host.contains("%40") || host.contains("%3a") {
@@ -335,5 +335,48 @@ mod tests {
     fn web_links_have_a_program_and_unknown_schemes_have_none() {
         assert!(loom_win32_shell::program("https").is_some_and(|program| !program.is_empty() && program != "https"));
         assert_eq!(loom_win32_shell::program("loom-unknown"), None);
+    }
+
+    #[test]
+    fn both_spellings_of_a_file_are_shown_in_its_exact_folder() {
+        let addresses = ["file:///C:/docs/%C3%A9.txt", "file:///C:/docs/e%CC%81.txt", "file:///C:/%CC%81a.txt", "file://server/%CC%81share/%EF%B8%8Fc.txt"];
+        assert_eq!(folders(&addresses.join("\n")), [
+            (r"C:\docs".into(), vec!["C:\\docs\\\u{e9}.txt".into(), "C:\\docs\\e\u{301}.txt".into()]),
+            (r"C:\".into(), vec!["C:\\\u{301}a.txt".into()]),
+            ("\\\\server\\\u{301}share".into(), vec!["\\\\server\\\u{301}share\\\u{fe0f}c.txt".into()]),
+        ]);
+    }
+
+    #[test]
+    fn a_file_on_a_share_is_shown_but_not_opened() {
+        for address in ["file://localhost/share/folder/file.txt", "file:////localhost/share/folder/file.txt"] {
+            assert_eq!(local_path(address, true), None, "{address}");
+            assert_eq!(folders(address), [(r"\\localhost\share\folder".into(), vec![r"\\localhost\share\folder\file.txt".into()])]);
+        }
+        for path in [r"\\?\UNC\fileserver\share\doc.pdf", r"\\?\uNc\server\share\"] {
+            assert_eq!(local_path(path, false), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_refused_address_is_neither_opened_nor_shown() {
+        for address in [
+            "relative", "https:/missing", "file:///etc/passwd", "file:///C:/a%2fb.txt", "file:///C:/a%5cb.txt", "file:///C:/a.txt?x=1", "file:///C:/a.txt#frag",
+            "file://user@localhost/C:/test.txt", "file://server:8080/share/doc.txt",
+        ] {
+            assert_eq!(local_path(address, true), None, "{address}");
+            assert!(folders(address).is_empty(), "{address}");
+        }
+        for path in ["", r"relative\a.txt", "C:rel.txt", "C:/slash.txt", r"\\.\PhysicalDrive0", r"\\?\Volume{123}\a", "C:\\a\0b.txt"] {
+            assert_eq!(local_path(path, false), None, "{path:?}");
+        }
+    }
+
+    #[test]
+    fn the_address_of_a_recycled_file_keeps_its_spelling() {
+        let mut answers = Vec::new();
+        let moved = vec![r"C:\$Recycle.Bin\S-1\$R123.txt".into(), "C:\\bin\\\u{301}a.txt".into()];
+        recycled(|kind, text| answers.push((kind, text.to_string())), (moved, true));
+        assert_eq!(answers, [(1, "file:///C:/$Recycle.Bin/S-1/$R123.txt\nfile:///C:/bin/%CC%81a.txt".into())]);
     }
 }

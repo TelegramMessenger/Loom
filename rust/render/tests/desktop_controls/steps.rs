@@ -120,6 +120,16 @@ fn a_press_picks_the_nearest_drawn_step() {
 }
 
 #[test]
+fn a_right_to_left_slider_puts_its_first_step_on_the_right() {
+    let mut screen = Setup { steps: r#"["1h", "1d", "1w", "Never"]"#, value: "1", ..Setup::default() }.mirrored().open();
+    assert_eq!(screen.pick(370., 47.).as_deref(), Some("0"));
+    screen.tab();
+    screen.key("left");
+    screen.frame_at(screen.now + 0.6);
+    assert_eq!(screen.picked(), ["1"]);
+}
+
+#[test]
 fn a_press_above_the_track_does_nothing() {
     let mut screen = open(TIMES);
     assert_eq!(screen.pick(262., 19.), None);
@@ -401,6 +411,17 @@ fn every_part_is_drawn() {
 fn crowded_steps_keep_their_titles() {
     let shown: [&[(usize, &str)]; 4] = [&[], &[(0, "First")], &[(100, "Last")], &[(0, "First"), (50, "Middle"), (100, "Last")]];
     all_differ(&shown.map(|shown| open(&titles(101, shown)).picture()));
+}
+
+#[test]
+fn eighty_steps_share_the_track() {
+    let setup = Setup { steps: "range(80)", value: "79", surface: surface(200., 70.), ..Setup::default() };
+    let place = |step: usize| 30. + 140. * step as f64 / 79.;
+    let steps = [0, 1, 40, 78];
+    let named: Vec<_> = steps.iter().map(|step| Some(step.to_string())).collect();
+    assert_eq!(setup.open().picks(&steps.map(place)), named);
+    assert_eq!(setup.mirrored().open().picks(&steps.map(|step| 200. - place(step))), named);
+    all_differ(&["0", "1", "40", "79"].map(|value| Setup { value, ..setup }.open().picture()));
 }
 
 #[test]

@@ -4,7 +4,6 @@ import LoomCoreAnimationCA
 
 extension LoomLayerHost: LoomHitWalkHost {
     static func localPose(_ e: Element) -> LoomTransform3D? { LoomView.localPose(e) }
-    static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool { LoomView.inHitShape(e, p) }
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? { runtime.pageHit(p, match).map { ($0.element, $0.local) } }
 }
 
@@ -18,7 +17,6 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
     public var onIntrinsicSizeChange: ((CGSize) -> Void)?
     public var intrinsicSize: CGSize { cycle.intrinsicSize }
     public private(set) var renderPasses = 0
-    public var structuralAnimation: Double = 0
 
     let pipeline: LoomPipeline
     let content = LoomPlaneLayer.make()
@@ -120,14 +118,6 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
 
     public var hostedLayers: LoomHostedLayerFactory? { get { pipeline.renderer.hostedLayers } set { pipeline.renderer.hostedLayers = newValue; rebuild() } }
 
-    public weak var mediaVisibilityView: LoomHost? {
-        didSet {
-            guard mediaVisibilityView !== oldValue else { return }
-            pipeline.renderer.mediaVisibilityView = mediaVisibilityView
-            pipeline.renderer.rehostMedia(under: content)
-        }
-    }
-
     public var playsMedia = false { didSet { if playsMedia != oldValue { syncPlayback() } } }
     public var hasPendingUpdate: Bool { cycle.isScheduled || runtime.hasPendingChanges }
     public func updateNow() { update(force: !committed) }
@@ -202,7 +192,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         let size = sizesToFit ? measured : layer.bounds.size
         if size != layer.bounds.size { setBounds(size) }
         let pass = cycle.pass(force: force, needsLayout: result.needsLayout, removes: !result.removed.isEmpty, size: size, contentFrame: content.frame,
-                              animation: result.animation, structuralAnimation: structuralAnimation)
+                              animation: result.animation)
         guard page.present(size, layout: pass.laysOut) else { return }
         if pass.renders || !result.changed.isEmpty { renderPasses += 1 }
         foregroundSlot?.align()

@@ -1255,6 +1255,12 @@ static void revealText(LoomMacDisplay *display, LoomDisplayLayer *layer, LoomMac
     if (display.loopChanged) display.loopChanged(mask, YES);
 }
 
+@interface LoomPlainTextLayer : CATextLayer
+@end
+@implementation LoomPlainTextLayer
+- (void)drawInContext:(CGContextRef)context { CGContextSetAllowsFontSmoothing(context, false); [super drawInContext:context]; }
+@end
+
 @interface LoomLetterLayer : CALayer
 @end
 @implementation LoomLetterLayer
@@ -1408,7 +1414,6 @@ id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, 
 
 @implementation LoomMacDisplay {
     uint64_t _handle, _presentingPage;
-    CADisplayLink *_link API_AVAILABLE(macos(14.0));
     CGFloat _backing;
     LoomMacDisplay *_panel;
     BOOL _enabled;
@@ -2262,6 +2267,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         panel.resourceLayer = display.resourceLayer;
         panel.shaderSource = display.shaderSource;
         panel.blurLayer = display.blurLayer;
+        panel.shaderLayer = display.shaderLayer;
         panel.bindDeferredPaint = display.bindDeferredPaint;
         display->_panel = panel;
         return true;
@@ -2338,6 +2344,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         case 32:
             for (size_t i = 0; i < count; i++) [display->_scenes forget:children[i]];
             return true;
+        case 36: return getLayer(display->_layers, identifier).sublayers.firstObject.sublayers.count > 0;
         case 33: {
             LoomSceneLayer *scene = (LoomSceneLayer *)getLayer(display->_layers, identifier);
             return ![scene isKindOfClass:LoomSceneLayer.class] || scene.takesFrame;
@@ -2368,23 +2375,36 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             uint32_t resource = s->kind == displacementGroup ? LoomMacResourceGlass : s->kind == shaderGroup ? LoomMacResourceShader : s->kind;
             if (!mask && resource != LoomMacResourceShader && resource != LoomMacResourceGlass && resource != LoomMacResourceGlassGroup && (resource < LoomMacResourceText || resource > LoomMacResourceControl)) return true;
+            BOOL isShader = resource == LoomMacResourceShader;
+            LoomShaderList *shader = isShader ? [[LoomShaderList alloc] initWithWords:children count:count bytes:bytes length:length] : nil;
             id prepared;
             if (resource == LoomMacResourceText && !(s->flags & (1 << 14)) && s->args[3] > 0) {
                 prepared = smoothedLine([[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding], frame.size, s);
             } else if (s->kind == shaderGroup && (s->flags & 2) && display.blurLayer) {
                 prepared = display.blurLayer(CGSizeMake(s->args[0], s->args[1]), CGSizeMake(s->args[2], s->args[3]),
-                    CGRectMake(s->color[0], s->color[1], s->color[2], s->color[3]), (uint32_t)s->args[4], s->args[5]);
+                    CGRectMake(s->color[0], s->color[1], s->color[2], s->color[3]), (uint32_t)s->args[4], s->args[5], shader);
+            } else if (isShader && display.shaderLayer) {
+                prepared = display.shaderLayer(identifier, instance, frame, shader);
             } else {
-                prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame,resource == LoomMacResourceText ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 30) : 0) : nil;
+                prepared = !mask && display.resourceContent ? display.resourceContent(resource,identity,instance,frame,resource == LoomMacResourceText ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 30) : 0, shader) : nil;
             }
             CALayer *content = [prepared isKindOfClass:CALayer.class] ? prepared : nil;
-            NSString *name = nil;
-            if (!prepared) {
-                name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
+            NSString *name = isShader ? @"shader" : nil;
+            if (!prepared && !isShader) {
+                BOOL label = !display.resourceContent && resource == LoomMacResourceText && (s->flags & 128);
+                name = label ? @"" : [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
                 BOOL picture = !display.resourceContent && (resource == LoomMacResourcePicture || resource == LoomMacResourceMedia);
-                BOOL rich = !display.resourceContent && resource == LoomMacResourceText && (s->flags & 64);
-                content = (picture || rich || (resource == LoomMacResourcePicture && instance == UINT32_MAX && [name hasPrefix:@"swipe:"])) && display.resourceLayer
-                    ? display.resourceLayer(resource,identity,instance,name,frame) : nil;
+                BOOL surface = !display.resourceContent && (resource == LoomMacResourceGlass || resource == LoomMacResourceGlassGroup || resource == LoomMacResourceControl);
+                if ((surface || picture || label || (resource == LoomMacResourcePicture && instance == UINT32_MAX && [name hasPrefix:@"swipe:"])) && display.resourceLayer) {
+                    BOOL paint = (label || resource == LoomMacResourcePicture) && (s->flags & 128);
+                    prepared = display.resourceLayer(resource,identity,instance,name ?: @"",frame,paint,label ? ((s->flags >> 8) & 1) | ((s->flags >> 10) & 30) : 0);
+                    if ((surface || label) && !prepared) return false;
+                    if (paint && prepared) {
+                        setObj(display->_prepared, identifier, prepared);
+                        return true;
+                    }
+                    content = prepared;
+                }
                 if (!content && (mask || s->kind == LoomMacResourcePicture) && display.decodedPicture) {
                     content = decodedLayer(display.decodedPicture(name),mask ? display->_presentingPage : 0,(uint32_t)s->args[0],s->args[1]);
                 }
@@ -2408,9 +2428,8 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             if (content && s->kind == shaderGroup) {
                 CALayer *source = display.shaderSource ? display.shaderSource(content) : nil;
-                if (!source || source == content) {
-                    if (!name) name = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
-                    display->_fallbackReason = [NSString stringWithFormat:@"Missing shader input for %@",name];
+                if (!source || (!display.shaderLayer && source == content)) {
+                    display->_fallbackReason = [NSString stringWithFormat:@"Missing shader input for instance %u",instance];
                     return false;
                 }
                 if (!display->_preparedSources) display->_preparedSources = CFDictionaryCreateMutable(NULL, 8, NULL, &kCFTypeDictionaryValueCallBacks);
@@ -3501,7 +3520,7 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
             }
             CALayer *content = prepared;
             if (!content || [content isKindOfClass:CATextLayer.class]) {
-                CATextLayer *text = (CATextLayer *)content ?: CATextLayer.layer;
+                CATextLayer *text = (CATextLayer *)content ?: LoomPlainTextLayer.layer;
                 text.contentsScale = s->args[5];
                 text.allowsFontSubpixelQuantization = YES;
                 if (!content) {
@@ -3611,28 +3630,13 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
     return loom_ca_slide(_handle,page,moves,count,slid,shown,scale,now,(uintptr_t)(__bridge void *)self,apply);
 }
 
-- (void)setFrameView:(NSView *)view {
-    if (view && _frameView == view) return;
-    if (@available(macOS 14.0, *)) {
-        [_link invalidate];
-        _link = nil;
-    }
-    _frameView = view;
-}
-
-- (void)advanceFrame:(CADisplayLink *)link API_AVAILABLE(macos(14.0)) {
-    NSView *view = _frameView;
-    if (!view.window || view.isHiddenOrHasHiddenAncestor) {
-        self.frameView = nil;
-        return;
-    }
-    uint32_t result = loom_ca_present(_handle,_presentingPage,_backing,(uintptr_t)(__bridge void *)self,apply,link.targetTimestamp);
-    if (!(result & 4)) {
-        if (result & 8) view.needsLayout = YES;
-        if (result == 2) _fallbackReason = @"Cannot advance the Mac page";
-        [link invalidate];
-        _link = nil;
-    }
+- (BOOL)advanceTo:(CFTimeInterval)time {
+    uint32_t result = loom_ca_present(_handle,_presentingPage,_backing,(uintptr_t)(__bridge void *)self,apply,time);
+    if ((result & 3) == 1 && _afterPresent) _afterPresent();
+    if (result & 4) return NO;
+    if (result == 2) _fallbackReason = @"Cannot advance the Mac page";
+    if (_wantsFrames) _wantsFrames(NO);
+    return (result & 8) != 0;
 }
 
 - (LoomMacDisplayResult)presentPage:(uint64_t)page scale:(CGFloat)scale {
@@ -3646,19 +3650,9 @@ static bool apply(uintptr_t context, uint32_t event, uint64_t identifier, uint64
         CALayer *content = contentLayer(_root);
         content.bounds = (CGRect){content.bounds.origin,_root.bounds.size};
         uint32_t result = loom_ca_present(_handle,page,scale,(uintptr_t)(__bridge void *)self,apply,0);
-        if (@available(macOS 14.0, *)) {
-            if (result & 4) {
-                result &= ~4u;
-                _backing = scale;
-                if (!_link && _frameView.window) {
-                    _link = [_frameView displayLinkWithTarget:self selector:@selector(advanceFrame:)];
-                    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-                }
-            } else if (_link) {
-                [_link invalidate];
-                _link = nil;
-            }
-        }
+        _backing = scale;
+        if (_wantsFrames) _wantsFrames((result & 4) != 0);
+        result &= ~4u;
         if (result < 2) return result;
         if (!_fallbackReason) _fallbackReason = @"Unsupported drawing command or unavailable page handle";
     }

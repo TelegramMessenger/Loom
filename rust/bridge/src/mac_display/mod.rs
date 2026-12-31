@@ -25,6 +25,7 @@ pub(crate) mod fits;
 mod leaving;
 mod places;
 mod scenes;
+mod shades;
 mod slide;
 mod tree;
 mod vectors;
@@ -199,6 +200,7 @@ struct Node {
     children: Vec<u64>,
     rgba: Option<std::sync::Arc<[u8]>>,
     list: Option<scenes::List>,
+    shade: Option<shades::Shade>,
     stops: Vec<[f64; 5]>,
     operands: Vec<f64>,
     path: PathRows,
@@ -281,7 +283,7 @@ struct Presenter {
     failures: loom_render::recovery::Failures,
     direct_controls: bool,
     raises_in_scrolls: bool,
-    stamp: Option<(u64, u64, u64, u64)>,
+    stamp: Option<(u64, u64, u64, u64, bool)>,
     media_fades: Vec<(u32, f64)>,
     keys: LayerKeys,
     next: u64,
@@ -385,6 +387,9 @@ thread_local! {
 }
 
 fn send(sink: Sink, context: usize, event: u32, id: u64, node: &Node) -> bool {
+    if let Some(shade) = node.shade.as_ref().filter(|_| event == 0) {
+        return shade.send(sink, context, id, node);
+    }
     if let Some(list) = node.list.as_ref().filter(|_| event == 2) {
         return scenes::draw(sink, context, id, node, &list.0);
     }
@@ -471,6 +476,12 @@ fn snapped(frame: Frame, scale: f64) -> Frame {
         placed.height = frame.height;
     }
     placed
+}
+
+fn set_hint_beside_caret(label: &mut loom_runtime::controls::field_label::FieldLabel) {
+    if label.hint && label.align == loom_runtime::layout::style::Align::Start && label.lines.is_some_and(|lines| lines.single_line()) {
+        (label.frame.x, label.frame.y, label.frame.width) = (label.frame.x + 1., label.frame.y + 1., (label.frame.width - 1.).max(0.));
+    }
 }
 
 fn snapped_text(frame: Frame, scale: f64) -> Frame {
@@ -822,7 +833,7 @@ fn uniform_radius(radii: [f64; 4]) -> Option<f64> {
 
 const RESIZE_FROM_BOTTOM: u32 = 1 << 10;
 const BOTTOM_CONTENT: u32 = 1 << 12;
-const RICH_TEXT: u32 = 1 << 6;
+const SHAPED_TEXT: u32 = 1 << 7;
 const ANIMATED_TEXT: u32 = 1 << 11;
 const TEXT_EDITS: u32 = 12;
 const LIFT_ROOT: u64 = u64::MAX - 130;
@@ -847,6 +858,7 @@ const THUMB_SHOWN: u32 = 1;
 const THUMB_SURFACE: u32 = 2;
 const THUMB_CLOSES: u32 = 4;
 const LIST_CONTENT: u32 = 1 << 22;
+const SCROLL_THUMB: u32 = 1 << 21;
 const PROGRESS_FILL: u32 = 1 << 30;
 const PROTECTED: u32 = 1 << 31;
 const ROW_PIN: u16 = 292;
@@ -1348,7 +1360,7 @@ impl Presenter {
                 leaving.open(i, false, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
             }
             let letters;
-            let mut field = None;
+            let (mut field, mut is_wordless) = (None, false);
             let (cmd, shown_letters) = if let Step::Letters { text, copy, frame, color, align } = cmd.step {
                 letters = loom_runtime::display::Command { step: Step::Content(Op::Text { frame, color, align }), ..*cmd };
                 (&letters, Some((scene.letters.get(text as usize)?, copy)))
@@ -1357,10 +1369,16 @@ impl Presenter {
             {
                 use loom_runtime::{controls::field_label::FieldLabel, display::DisplayLayer};
                 let layer = DisplayLayer { instance: cmd.instance, element: cmd.element, frame, clip: canvas, opacity: 1., ops: 0 };
-                let Some(label) = FieldLabel::read(s.layout, s.session, &layer).ok()? else { return Some(()) };
-                letters = loom_runtime::display::Command { step: Step::Content(label.text_op()), ..*cmd };
-                field = Some(label);
-                (&letters, None)
+                let label = if s.layout.hosted_fields.contains(&cmd.element) { None } else { FieldLabel::read(s.layout, s.session, &layer).ok()? };
+                if let Some(mut label) = label {
+                    if s.layout.fields.aligns_by_writing_direction { set_hint_beside_caret(&mut label); }
+                    letters = loom_runtime::display::Command { step: Step::Content(label.text_op()), ..*cmd };
+                    field = Some(label);
+                    (&letters, None)
+                } else {
+                    is_wordless = true;
+                    (cmd, None)
+                }
             } else {
                 (cmd, None)
             };
@@ -1372,7 +1390,7 @@ impl Presenter {
                 leaving.open(i, true, &mut tree, &mut planes, &groups, canvas, &mut reserve, &stencil_starts)?;
             }
             let copy = u64::from(copies.at(i)) << COPY_SHIFT;
-            if omitted || i < painted || absorbed.remove(&i) {
+            if omitted || is_wordless || i < painted || absorbed.remove(&i) {
                 return Some(());
             }
             if !masked.is_empty() {
@@ -2322,6 +2340,7 @@ impl Presenter {
                     };
                     style.shell(snap_shell(shell));
                     style.args[5] = scale;
+                    node.shade = Some(shades::Shade::new(program));
                     if style.kind == 41 && program.name.as_ref() == "identity"
                         && let [blur] = program.blurs.as_slice()
                     {
@@ -2336,8 +2355,6 @@ impl Presenter {
                             (node.resource_instance, node.look) = labels.shader(s.session, prop_value(135), program)?;
                         }
                         node.name = program.name.to_string();
-                        node.operands.push(f64::from(program.seconds));
-                        node.operands.extend(program.arguments.iter().flatten().copied().map(f64::from));
                     }
                 }
                 Step::Group { effect, end: stop } => {
@@ -2852,24 +2869,23 @@ impl Presenter {
                                 None => s.layout.content_into(s.session, cmd.instance, &mut node.name).ok()?,
                             };
                             let values = s.session.values();
-                            let text = |key| match last(key) {
-                                Value::String(i) => values.string(i).unwrap_or(""),
-                                _ => "",
-                            };
-                            let single_line = values.integer(last(27)) == Some(1)
-                                && !node.name.contains(['\r', '\n'])
-                                && props.iter().all(|p| {
-                                    p.action.is_some()
-                                        || matches!(p.key, 0..=28 | 38..=48 | 57 | 111)
-                                        || p.key == 145
-                                            && matches!(p.value, Value::Null | Value::Bool(false))
-                                });
+                            let mut font = [Value::Null; 4];
+                            let (mut shaped, mut simple) = (false, true);
+                            for p in props.iter().filter(|p| p.action.is_none()) {
+                                if (24..=27).contains(&p.key) { font[usize::from(p.key - 24)] = p.value; }
+                                shaped |= matches!(p.key, 11 | 14 | 15 | 26..=28 | 53..=56 | 107 | 108 | 139 | 172 | 216 | 256 | 271 | 272)
+                                    || p.key == 145 && p.value == Value::Bool(true);
+                                simple &= matches!(p.key, 0..=28 | 38..=48 | 57 | 111)
+                                    || p.key == 145 && matches!(p.value, Value::Null | Value::Bool(false));
+                            }
+                            let [role, size, weight_name, limit] = font;
+                            let single_line = simple && values.integer(limit) == Some(1) && !node.name.contains(['\r', '\n']);
                             let field_lines = field.and_then(|label| label.lines);
                             style.args[2] = f64::from(field_lines.map_or(single_line, |lines| lines.single_line()));
-                            let role = text(24);
-                            let (base, weight) = match labels.as_ref().and_then(|l| l.fonts).and_then(|fonts| fonts.base(role)) {
+                            let name = |v| if let Value::String(i) = v { values.string(i).unwrap_or("") } else { "" };
+                            let (base, weight) = match labels.as_ref().and_then(|l| l.fonts).and_then(|fonts| fonts.base(name(role))) {
                                 Some(font) => (font.size, mac_weight(font.weight)),
-                                None => match role {
+                                None => match name(role) {
                                     "largeTitle" => (26., 0.4),
                                     "title" => (20., 0.3),
                                     "title2" => (17., 0.3),
@@ -2881,22 +2897,21 @@ impl Presenter {
                                 },
                             };
                             style.args[0] = values
-                                .double(last(25))
-                                .or_else(|| values.double(last(24)))
+                                .double(size)
+                                .or_else(|| values.double(role))
                                 .filter(|v| v.is_finite())
                                 .unwrap_or(base)
                                 .clamp(1., 200.);
-                            style.args[1] = font_weight(text(26), weight);
+                            style.args[1] = font_weight(name(weight_name), weight);
                             if let Some(lines) = field_lines.filter(|lines| !lines.wraps())
                                 && let Some(line) = labels.as_deref_mut()?.measure("A", style.args[0] as f32, None, None)
                                 && line.height > 0. && line.height < frame.height
                             {
                                 style.rect(text_frame(Frame { y: lines.top(frame, line.height, 0.), height: line.height, ..frame }));
                             }
-                            if spans != Value::Null || !matches!(last(67), Value::Null | Value::Bool(false)) {
-                                style.flags |= RICH_TEXT;
-                                node.resource = s.layout.theme.generation();
-                            }
+                            let direct = item.kind == Kind::Text as u8 && labels.as_ref().is_some_and(|host| host.direct);
+                            let rich = spans != Value::Null || !matches!(last(67), Value::Null | Value::Bool(false));
+                            if rich { node.resource = s.layout.theme.generation(); }
                             apply_uniform_span(style, spans, values, &s.layout.theme);
                             if let Some((_, reveal, timing)) = text_reveal.filter(|(id, ..)| *id == cmd.instance) {
                                 let count = node.name.encode_utf16().count();
@@ -2928,7 +2943,21 @@ impl Presenter {
                             let rolls = last(173) != Value::Null;
                             let roll = if rolls { s.layout.text_roll(cmd.element) } else { None };
                             let counter = !rolls && last(131) != Value::Null && values.truth(last(131)).ok()?;
-                            if counter || rolls || shown_letters.is_some() { style.flags |= ANIMATED_TEXT; }
+                            let text_path = s.layout.text_path(cmd.element);
+                            if direct && text_path.is_some() {
+                                style.flags |= SHAPED_TEXT;
+                                node.resource = s.layout.theme.generation();
+                                if labels.as_ref().is_some_and(|host| host.reduces_motion) {
+                                    node.look ^= 1;
+                                }
+                            } else if counter || rolls || shown_letters.is_some() {
+                                style.flags |= ANIMATED_TEXT;
+                            }
+                            let still = style.flags & ANIMATED_TEXT == 0 && (rich || shaped && style.flags & (1 << 14) == 0);
+                            if direct && (spans != Value::Null || still) {
+                                style.flags |= SHAPED_TEXT;
+                                node.resource = s.layout.theme.generation();
+                            }
                             if (counter || roll.is_some())
                                 && shown_letters.is_none() && spans == Value::Null
                                 && [244, 265, 272].into_iter().all(|key| last(key) == Value::Null)
@@ -2937,7 +2966,7 @@ impl Presenter {
                             {
                                 let count = || match last(132) {
                                     Value::Int(n) => n.to_string(),
-                                    Value::String(_) => text(132).to_owned(),
+                                    v @ Value::String(_) => name(v).to_owned(),
                                     _ => node.name.clone(),
                                 };
                                 let look = self.looks.of(&s, cmd.element, cmd.instance);
@@ -3123,7 +3152,7 @@ impl Presenter {
                         Kind::TokenField => steps::token_field(scene, &s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
                         _ => steps::time_picker(&s, cmd, frame, node.identity, labels, scale, &mut tree, &mut reserve)?,
                     };
-                    if !labels.direct || kind != Kind::SearchField {
+                    if !labels.direct || !matches!(kind, Kind::SearchField | Kind::TimePicker) {
                         let mut field = Node { identity: node.identity, instance: cmd.instance, resource: s.resources, ..Node::default() };
                         field.style.control(frame, kind as u8);
                         field.style.args[5] = scale;
@@ -3197,7 +3226,7 @@ impl Presenter {
                             style.kind = 11;
                             style.rect(frame);
                             style.flags = kind as u32;
-                        } else {
+                        } else if !self.direct_controls || kind != Kind::KeyEntry {
                             style.control(frame, kind as u8);
                         }
                         node.resource = s.resources;
@@ -3431,8 +3460,14 @@ impl Presenter {
                 && let Some(mark) = s.layout.marked_text(cmd.element)
             {
                 let origin = frame_on_page(&s.layout.layout.tree, cmd.element);
+                let caret = match prop_value(285) {
+                    Value::String(id) => s.session.values().string(id).ok(),
+                    _ => None,
+                };
+                let caret = caret.into_iter().chain(["fieldCaret", "indicator"]).filter(|_| mark.from == mark.to);
+                let ink = caret.filter_map(|name| s.layout.theme.resolve_color(name)).next();
                 for rect in s.layout.marked_rects(cmd.element) {
-                    let mut color = s.layout.theme.token("accent");
+                    let mut color = ink.unwrap_or_else(|| s.layout.theme.token("accent"));
                     if mark.from != mark.to && rect.height > 1. { color[3] *= 0.25; }
                     let mut style = Style { kind: 28, color, ..Style::default() };
                     style.rect(snapped(Frame { x: origin.x + rect.x, y: origin.y + rect.y, ..*rect }, scale));
@@ -3525,6 +3560,23 @@ impl Presenter {
                 tree.add(fill_id, fill, fill_place);
             }
             if let Some(end) = end {
+                if item.kind == Kind::Scroll as u8 && let Step::Group { effect: Effect::Clip(shell), .. } = cmd.step
+                    && let Some((knob, color, clock)) = s.layout.native_scroller(cmd.element, shell.frame)
+                {
+                    let (site, id) = reserve(node.identity, SCROLL_THUMB)?;
+                    let mut style = Style { kind: 4, flags: 2, color, ..Style::default() };
+                    style.shell(knob);
+                    let mut operands = tree.take_operands();
+                    if let Some([start, duration]) = clock {
+                        style.flags |= 512 | 64;
+                        style.args[1..3].copy_from_slice(&[1., start]);
+                        operands.extend([7., 0., 2., start, duration, 0., 1.,
+                                         8., 0., 1., 0., 0., 1., 1.,
+                                         8., 1., 0., 0., 0., 1., 1.]);
+                    }
+                    tree.push_child(parent, id)?;
+                    tree.add(id, Node { identity: node.identity, instance: node.instance, style, operands, ..Node::default() }, site);
+                }
                 if node.style.kind == 4 && item.kind == Kind::Scroll as u8 && s.layout.groups_scrolled_rows(cmd.element) {
                     let (site, content) = reserve(node.identity, LIST_CONTENT)?;
                     let mut style = Style { kind: 5, flags: LIST_CONTENT, ..Style::default() };
@@ -3548,7 +3600,16 @@ impl Presenter {
                 tree.add(lens, raised, site);
                 return Some(());
             }
+            let found = if matches!(cmd.step, Step::Content(Op::Text { .. })) { s.layout.found_marks(cmd.element) } else { &[] };
+            let ([x, y, ..], identity, instance) = (node.style.frame, node.identity, node.instance);
             tree.add(id, node, place);
+            for &(mark, color) in found {
+                let mut style = Style { kind: 28, color, ..Style::default() };
+                style.rect(snapped(Frame { x: x + mark.x, y: y + mark.y, ..mark }, scale));
+                let (place, id) = reserve(identity, style.kind)?;
+                tree.add(id, Node { identity, instance, style, ..Node::default() }, place);
+                tree.push_child(parent, id)?;
+            }
             Some(())
         };
         let mut omitted_until = 0;
@@ -3572,7 +3633,7 @@ impl Presenter {
         tree.remember(scene, &marks);
         recycle_vec(&mut marks, 4096);
         self.marks = marks;
-        leaving.fill(scene, known, &mut tree);
+        leaving.fill(scene, known, &mut tree, |view| labels.as_ref().is_some_and(|labels| labels.hands_exit(view)));
         let shield = (capture_end > 0).then_some(canvas);
         let _ = effects::mount(s.effects, s.seconds, s.resources, shield, &mut tree, &mut reserve, &protected);
         recycle(&mut first_child);
@@ -3747,7 +3808,7 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
     const PENDING_IMAGE: u32 = 1 << 31;
     let snapshot = crate::page::with_display(page, |s, labels| {
         next_frame = u32::from(labels.next_frame) << 2;
-        let stamp = (s.session_id, s.revision, s.resources, scale.to_bits());
+        let stamp = (s.session_id, s.revision, s.resources, scale.to_bits(), labels.reduces_motion);
         if Some(stamp) == state.stamp
             && (tick || !state.pending_images)
             && !state.files.is_refused
@@ -3771,7 +3832,11 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
         labels.native_rolls = Some(Vec::new());
         state.pictures.glyph_mask = state.files.enabled.then_some(scene_letters::mask);
         state.pictures.pipelines = Some(scenes::pipelines(sink, ctx));
+        let session = s.session;
         let frame = state.collect_frame(s, scale, &mut command, Some(labels));
+        if next_frame == 0 && labels.direct && (!state.pictures.lists().is_empty() || !state.pictures.images().is_empty()) && session.scene_moving() {
+            next_frame = 4;
+        }
         state.pictures.pipelines = None;
         if frame.is_none() { labels.native_rolls = None; }
         if labels.native_rolls.as_ref().is_some_and(Vec::is_empty) { state.counters.retire_rolls(); }
@@ -3832,6 +3897,9 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
         } else {
             if let Some(o) = before {
                 scenes::wait(sink, ctx, *id, o, n);
+                if n.is_leaving && n.identity != 0 && !send_style(sink, ctx, 36, *id, &n.style) {
+                    *n = Node { style: Style { kind: 5, frame: n.style.frame, ..Style::default() }, instance: n.instance, is_leaving: true, ..Node::default() };
+                }
             }
             match before {
                 Some(o) if o.pixels == n.pixels
@@ -3839,6 +3907,7 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
                     && o.looped == n.looped
                     && o.rgba == n.rgba
                     && o.list == n.list
+                    && o.shade == n.shade
                     && o.stops == n.stops
                     && o.operands == n.operands
                     && o.name == n.name
@@ -4121,17 +4190,117 @@ fn scrolling_a_whole_pixel_picture_across_zero_keeps_its_size() {
 }
 
 #[test]
+fn direct_labels_request_the_measured_layout_only_for_styled_text() {
+    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    let page = hosted_document(&test_document(r#"VStack {
+        Text("Plain")
+        Text("Heavy").fontWeight(.bold)
+        Text("Aligned").textAlign(.center)
+        Text("Wrapped").lineLimit(2)
+        Text("Marked").markdown().selectable()
+        Text("Centered").frame(height: 32)
+        Text("Part").glyphRange(0, 2)
+        Text("Mono").monospaced()
+        Text("12:30").monospaced("digits")
+        Text("Later").firstLineIndent(20)
+        Text("Later").firstLineIndent(30)
+        Text("169").fontFeatures(["cv09"])
+    }"#), 1);
+    let tree = crate::page::with_display(page, |s, labels| {
+        labels.direct = true;
+        Presenter::default().collect_frame(s, 2., &mut None, Some(labels))
+    }).flatten().unwrap();
+    let texts: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 9).collect();
+    let flags: Vec<_> = texts.iter().map(|n| n.style.flags & SHAPED_TEXT != 0).collect();
+    assert_eq!(flags, [[false].as_slice(), &[true; 11]].concat());
+    assert_ne!(texts[9].look, texts[10].look);
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_direct_token_field_shows_what_is_typed_after_its_chips() {
+    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    let typed = |tokens: &str, direct: bool| {
+        let body = format!(r#"state text = "tay"
+        TokenField("To", text: $text, tokens: {tokens}).frame(width: 240, height: 40)"#);
+        let page = hosted_document(&test_document(&body), 1);
+        let tree = crate::page::with_display(page, |s, labels| {
+            labels.direct = direct;
+            Presenter::default().collect_frame(s, 2., &mut None, Some(labels))
+        }).flatten().unwrap();
+        let shown: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 9 && n.name == "tay").map(|n| n.style.frame[0]).collect();
+        assert!(crate::free(page));
+        shown
+    };
+    let (alone, beside) = (typed("[]", true), typed(r#"[["id": 1, "title": "Ann"]]"#, true));
+    assert_eq!((alone.len(), beside.len()), (1, 1));
+    assert!(beside[0] > alone[0] + 20.);
+    assert!(typed("[]", false).is_empty());
+}
+
+#[test]
+fn direct_path_text_uses_measured_paint_tracks_motion_and_asks_for_no_frames() {
+    use crate::page::{host::tests::hosted_document, motion_tests::test_document};
+    let page = hosted_document(&test_document(r#"
+        ZStack {
+            Text("Around").frame(width: 140, height: 100).alongPath(rect: [0, 0, 120, 80], radius: 16, speed: 18)
+        }.frame(width: 200, height: 160)
+    "#), 1);
+    let display = open_with_controls(true).id;
+    let render = |flags: i64| {
+        let mut w = vec![b'L', b'P', b'S', b'1', b'L', b'P', b'I', b'1', 6, 3, 0, 0, 0, 5, 6, 0, 0, 0];
+        w.extend_from_slice(b"render");
+        w.extend([6, 8, 0, 0, 0]);
+        for n in [200, 160, 0, 1, 2, flags, 0, 1] {
+            w.push(3);
+            w.extend_from_slice(&n.to_le_bytes());
+        }
+        w.extend([6, 0, 0, 0, 0]);
+        let answer = crate::page::step(page, Some(&w), crate::page::Output::Advance);
+        assert_eq!(answer.state, crate::DONE);
+        if answer.id != 0 { assert!(crate::free(answer.id)); }
+    };
+    render(1 << 25);
+    assert_eq!(crate::border::loom_ca_present(display, page, 2., 0, Some(slide_tests::accept), 0.), 1);
+    assert_eq!(crate::border::loom_ca_present(display, page, 2., 0, Some(slide_tests::accept), 0.), 0);
+    let look = {
+        let state = find::<Mutex<Presenter>>(display).unwrap();
+        let state = state.lock().unwrap();
+        let text = state.previous.nodes.iter().map(|(_, n)| n).find(|n| n.style.kind == 9).unwrap();
+        assert_ne!(text.style.flags & SHAPED_TEXT, 0);
+        text.look
+    };
+    assert_eq!(crate::page::motion_tests::schedule(page), (false, f64::INFINITY));
+    render((1 << 25) | 4);
+    assert_eq!(crate::border::loom_ca_present(display, page, 2., 0, Some(slide_tests::accept), 0.), 1);
+    let calm_look = {
+        let state = find::<Mutex<Presenter>>(display).unwrap();
+        let state = state.lock().unwrap();
+        state.previous.nodes.iter().map(|(_, n)| n).find(|n| n.style.kind == 9).unwrap().look
+    };
+    assert_ne!(calm_look, look);
+    assert_eq!(crate::page::motion_tests::schedule(page), (false, f64::INFINITY));
+    assert!(crate::free(display) && crate::free(page));
+}
+
+#[test]
 fn only_rich_labels_request_their_runs() {
     use crate::page::{host::tests::hosted_document, motion_tests::test_document};
     let page = hosted_document(&test_document(r#"VStack {
         Text("Plain")
         Text("[Open](target)").markdown()
         Text(spans: [["text": "Label", "bold": true]])
+        Text { Span("+5").badge(.accent); Span(" points") }
+        Text { Span("+5").badge(.separator); Span(" points") }
+        Text(spans: [["text": "7"]]).counter()
     }"#), 1);
-    let tree = crate::page::with_display(page, |s, labels| Presenter::default().collect_frame(s, 2., &mut None, Some(labels)))
-        .flatten().unwrap();
-    let flags = tree.nodes.iter().filter(|(_, n)| n.style.kind == 9).map(|(_, n)| n.style.flags & RICH_TEXT != 0);
-    assert!(flags.eq([false, true, true]));
+    let tree = crate::page::with_display(page, |s, labels| {
+        labels.direct = true;
+        Presenter::default().collect_frame(s, 2., &mut None, Some(labels))
+    }).flatten().unwrap();
+    let texts: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 9).collect();
+    assert!(texts.iter().map(|n| n.style.flags & SHAPED_TEXT != 0).eq([false, true, true, true, true, true]));
+    assert!(texts[3].look != 0 && texts[4].look != 0 && texts[3].look != texts[4].look);
     assert!(crate::free(page));
 }
 
@@ -4507,6 +4676,65 @@ fn the_direct_mac_host_centers_a_single_line_in_the_field() {
     assert_eq!(height, 16.);
     assert_eq!(y + height / 2., frame.y + frame.height / 2.);
     assert!(crate::free(page));
+}
+
+#[test]
+fn the_hint_of_an_app_field_leaves_room_for_the_caret_and_typed_text_does_not_move() {
+    use crate::page::{Output, host::tests::hosted_surface, motion_tests, step};
+
+    for (value, moved) in [("", 1.), ("Anna", 0.)] {
+        let doc = motion_tests::test_document(&format!(r#"
+            state name = "{value}"
+            TextField("First", text: $name).frame(width: 240, height: 16)
+        "#));
+        let page = motion_tests::hosted(hosted_surface(&doc, 1, 0));
+        assert_eq!(step(page, Some(&motion_tests::packet(None, None)), Output::Advance).state, crate::DONE);
+        let mut frames = [false, true].map(|app| {
+            motion_tests::use_app_fields(page, app);
+            let mut presenter = Presenter::default();
+            presenter.direct_controls = true;
+            let tree = crate::page::with_display(page, |s, labels| {
+                labels.direct = true;
+                presenter.collect_frame(s, 2., &mut None, Some(labels))
+            }).flatten().unwrap();
+            let frame = tree.nodes.iter().find(|(_, n)| n.style.kind == 9).unwrap().1.style.frame;
+            frame
+        });
+        frames[0][0] += moved;
+        frames[0][1] += moved;
+        frames[0][2] -= moved;
+        assert_eq!(frames[0], frames[1], "{value}");
+        assert!(crate::free(page));
+    }
+}
+
+#[test]
+fn a_field_that_the_host_shows_leaves_its_text_to_the_host() {
+    use crate::page::{Output, host::tests::hosted_surface, motion_tests, step};
+
+    let doc = motion_tests::test_document(r#"
+        state name = "Anna"
+        VStack {
+            VStack { TextField("First", text: $name).frame(width: 240, height: 40) }.frame(width: 100, height: 20).cornerRadius(4).clip()
+            SearchField("Search", text: $name).frame(width: 240, height: 40)
+        }
+    "#);
+    for (flags, labels_drawn) in [(0, 2), (128, 1)] {
+        let page = motion_tests::hosted(hosted_surface(&doc, 1, flags));
+        let mut packet = motion_tests::packet(None, None);
+        packet[60] = flags as u8;
+        assert_eq!(step(page, Some(&packet), Output::Advance).state, crate::DONE);
+        let mut presenter = Presenter::default();
+        presenter.direct_controls = true;
+        let tree = crate::page::with_display(page, |s, labels| {
+            labels.direct = true;
+            presenter.collect_frame(s, 2., &mut None, Some(labels))
+        }).flatten().unwrap();
+        assert_eq!(tree.nodes.iter().filter(|(_, n)| n.style.kind == 9 && n.name == "Anna").count(), labels_drawn, "{flags}");
+        let (_, clip) = tree.nodes.iter().find(|(_, n)| n.instance == 1).unwrap();
+        assert_eq!(clip.children.len(), if flags == 0 { 2 } else { 0 }, "{flags}");
+        assert!(crate::free(page));
+    }
 }
 
 #[test]

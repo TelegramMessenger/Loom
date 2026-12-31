@@ -200,7 +200,13 @@ pub fn closed(id: u32) {
         FRONT.set(next);
     }
     #[cfg(target_os = "windows")]
-    super::window_handle::tell();
+    {
+        if CURRENT.get() == id {
+            window::ACTIVE.set(false);
+        }
+        foreground_changed();
+        window::tell_presence();
+    }
     match next {
         Some(next) if CURRENT.get() == id => select(next),
         Some(_) => {}
@@ -276,16 +282,59 @@ pub fn front_display(cx: &mut App) -> Option<DisplayId> {
     front.update(cx, |_, window, cx| window.display(cx).map(|display| display.id())).ok().flatten()
 }
 
-pub fn report(window: &Window) {
-    let (handle, active, visible) = (window.window_handle(), window.is_window_active(), window.is_visible());
+pub fn report(window: &Window) -> bool {
+    let (handle, visible) = (window.window_handle(), window.is_visible());
+    #[cfg(target_os = "windows")]
+    let native = super::window_handle::handle(window).is_some();
+    #[cfg(not(target_os = "windows"))]
+    let native = false;
+    #[cfg(target_os = "windows")]
+    if native {
+        foreground_changed();
+    }
     OPEN.with_borrow_mut(|open| {
-        if let Some(pane) = open.iter_mut().find(|pane| pane.window == handle) {
-            (pane.active, pane.visible) = (active, visible && !pane.undrawn);
-            if active {
+        let Some(pane) = open.iter_mut().find(|pane| pane.window == handle) else {
+            return window.is_window_active() && visible;
+        };
+        pane.visible = visible && !pane.undrawn;
+        if !native {
+            pane.active = window.is_window_active();
+            if pane.active {
                 FRONT.set(pane.id);
             }
         }
+        pane.active && visible
+    })
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn foreground_changed() -> bool {
+    use super::window_handle::{foreground, loom_window_handle};
+
+    let front = foreground();
+    if let Some(id) = front {
+        FRONT.set(id);
+    }
+    let mut changed = false;
+    OPEN.with_borrow_mut(|open| {
+        for pane in open.iter_mut().filter(|pane| loom_window_handle(pane.id) != 0) {
+            let active = front == Some(pane.id);
+            if std::mem::replace(&mut pane.active, active) == active {
+                continue;
+            }
+            changed = true;
+            if pane.id == current() {
+                window::ACTIVE.set(active);
+            } else {
+                KEPT.with_borrow_mut(|kept| {
+                    if let Some(kept) = kept.get_mut(&pane.id) {
+                        kept.window.active = active;
+                    }
+                });
+            }
+        }
     });
+    changed
 }
 
 pub fn presence() -> (bool, bool) {
@@ -333,6 +382,10 @@ pub fn shield(wanted: bool) -> bool {
         }
         wanted || open.iter().any(|pane| pane.shielded)
     })
+}
+
+pub(super) fn is_shielded() -> bool {
+    OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == CURRENT.get() && pane.shielded))
 }
 
 pub fn share_requests() {
@@ -398,7 +451,9 @@ pub fn loom_host_on_close(ask: extern "C" fn(u32) -> bool) {
 }
 
 #[ffi_export]
-pub fn loom_host_open_window(id: u32, title: char_p::Ref<'_>, width: f32, height: f32) {
+pub fn loom_host_open_window(id: u32, title: char_p::Ref<'_>, width: f32, height: f32, floats: bool, borderless: bool) {
+    if floats { place::make_floating(id); }
+    if borderless { wm::make_borderless(id); }
     ASKED.with_borrow_mut(|asked| asked.push(Asked { id, title: title.to_str().to_owned(), width, height }));
     window::loom_host_signal();
 }
@@ -500,14 +555,14 @@ mod tests {
             loom_host_select_window(old);
         }
     }
-    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
     extern "C" fn key(_: u32, _: u32, _: u32) {
         got(Got::Key(current()));
     }
-    extern "C" fn edited(_: u32, session: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+    extern "C" fn edited(_: u32, session: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32, _: u32) {
         got(Got::Text(current(), session));
     }
-    extern "C" fn released(_: char_p::Raw) {
+    extern "C" fn released(_: char_p::Raw, _: u32) {
         got(Got::Up(current()));
     }
     extern "C" fn place(_: u32, _: u32, _: u32) -> field::LoomHostRect {
@@ -640,12 +695,11 @@ mod tests {
             cx.platform().simulate_display_added(DisplayId::new(2), None);
             [0, 7, 8].into_iter().for_each(|id| screens::loom_host_scale_window(id, 1.5));
             cx.update_window(first, |_, window, cx| screens::scale(0, window, cx)).unwrap();
-            screens::loom_host_float_window(7);
             for (id, place) in [(0, asked(560., 360.)), (7, asked(1520., 500.))] {
                 screens::loom_host_reframe_window(id, place);
             }
             for id in [7, 8] {
-                loom_host_open_window(id, c"Chat".into(), 400., 900.);
+                loom_host_open_window(id, c"Chat".into(), 400., 900., id == 7, false);
             }
             cx.update(|cx| {
                 screens::move_asked(cx);
@@ -977,7 +1031,7 @@ mod tests {
     fn text_goes_to_the_field_of_its_window() {
         two(|cx, first, second| {
             loom_host_select_window(0);
-            field::loom_host_field(4, c"abc".into(), false, 0, 0, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+            field::loom_host_field(4, false, c"abc".into(), false, 0, 0, u32::MAX, u32::MAX, 0., 0., 1., 16.);
             cx.update_window(first, |_, window, cx| window::settle(window, cx)).unwrap();
             draw(cx, first);
             draw(cx, second);
@@ -1012,7 +1066,7 @@ mod tests {
     fn a_field_is_asked_in_its_window_after_another_one_drew() {
         two(|cx, first, second| {
             loom_host_select_window(0);
-            field::loom_host_field(4, c"abc".into(), false, 1, 2, 0, 1, 0., 0., 1., 16.);
+            field::loom_host_field(4, false, c"abc".into(), false, 1, 2, 0, 1, 0., 0., 1., 16.);
             cx.update_window(first, |_, window, cx| window::settle(window, cx)).unwrap();
             let asks: [fn(&mut field::Session, &mut Window, &mut App) -> bool; 7] = [
                 |field, window, cx| field.accepts_text_input(window, cx),
@@ -1034,7 +1088,7 @@ mod tests {
     #[test]
     fn a_window_closed_before_it_opens_is_reported_and_stays_closed() {
         two(|cx, _, _| {
-            loom_host_open_window(7, c"Late".into(), 200., 100.);
+            loom_host_open_window(7, c"Late".into(), 200., 100., false, false);
             loom_host_close_window(7);
             cx.update(|cx| {
                 window::change_windows(cx);
@@ -1055,11 +1109,11 @@ mod tests {
                 window::loom_host_title(c"Old".into());
                 GOT.take();
                 if opens_first {
-                    loom_host_open_window(7, c"Next".into(), 200., 100.);
+                    loom_host_open_window(7, c"Next".into(), 200., 100., false, false);
                 }
                 loom_host_close_window(0);
                 if !opens_first {
-                    loom_host_open_window(7, c"Next".into(), 200., 100.);
+                    loom_host_open_window(7, c"Next".into(), 200., 100., false, false);
                 }
                 cx.update(window::change_windows);
                 cx.run_until_parked();
@@ -1073,7 +1127,7 @@ mod tests {
     #[test]
     fn a_window_asked_for_while_the_last_one_closes_is_opened_first() {
         extern "C" fn ask(_: u32) -> bool {
-            loom_host_open_window(7, c"Next".into(), 200., 100.);
+            loom_host_open_window(7, c"Next".into(), 200., 100., false, false);
             true
         }
         two(|cx, first, second| {
@@ -1092,7 +1146,7 @@ mod tests {
     fn between_windows(test: impl FnOnce(&mut TestAppContext, u32)) {
         two(|cx, first, second| {
             let kept = window::retain_probe_text();
-            loom_host_open_window(7, c"Next".into(), 200., 100.);
+            loom_host_open_window(7, c"Next".into(), 200., 100., false, false);
             for window in [first, second] {
                 cx.update_window(window, |_, window, _| window.remove_window()).unwrap();
                 cx.run_until_parked();
@@ -1153,7 +1207,7 @@ mod tests {
     #[test]
     fn a_window_closed_while_it_opens_closes_once_it_is_open() {
         two(|cx, _, _| {
-            loom_host_open_window(7, c"Late".into(), 200., 100.);
+            loom_host_open_window(7, c"Late".into(), 200., 100., false, false);
             asked();
             loom_host_close_window(7);
             cx.update(close_asked);
@@ -1170,7 +1224,7 @@ mod tests {
     #[test]
     fn a_window_closed_right_after_it_was_asked_for_leaves_nothing() {
         two(|cx, _, _| {
-            loom_host_open_window(7, c"Late".into(), 200., 100.);
+            loom_host_open_window(7, c"Late".into(), 200., 100., false, false);
             cx.update(window::open_asked);
             loom_host_close_window(7);
             cx.update(close_asked);
@@ -1208,7 +1262,7 @@ mod tests {
     fn glass_looks_active_under_a_viewer_and_not_under_an_ordinary_window() {
         for is_viewer in [false, true] {
             if is_viewer {
-                wm::loom_host_bare_window(1);
+                wm::make_borderless(1);
             }
             two(|cx, first, second| {
                 let shown = std::rc::Rc::new(Cell::new(None));
@@ -1234,7 +1288,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_new_window_opens_on_the_screen_of_the_front_window() {
         two(|cx, first, second| {
@@ -1244,7 +1297,7 @@ mod tests {
             for (front, screen) in [(second, screens[1]), (first, screens[0])] {
                 cx.update_window(front, |_, window, _| window.activate_window()).unwrap();
                 cx.run_until_parked();
-                loom_host_open_window(7, c"Late".into(), 200., 100.);
+                loom_host_open_window(7, c"Late".into(), 200., 100., false, false);
                 cx.update(window::open_asked);
                 cx.run_until_parked();
                 let late = OPEN.with_borrow(|open| open.iter().find(|pane| pane.id == 7).map(|pane| pane.window)).unwrap();
@@ -1285,7 +1338,7 @@ mod tests {
     #[test]
     fn a_window_that_fails_to_open_is_reported() {
         two(|_, _, _| {
-            loom_host_open_window(7, c"Late".into(), 200., 100.);
+            loom_host_open_window(7, c"Late".into(), 200., 100., false, false);
             asked();
             loom_host_close_window(7);
             failed(7);
@@ -1397,11 +1450,8 @@ mod tests {
         two(|cx, _, _| {
             assert!(!is_raised_again(|| cx.update(window::open_asked)));
             for (id, floats) in [(7, false), (8, true)] {
-                loom_host_open_window(id, c"Late".into(), 200., 100.);
+                loom_host_open_window(id, c"Late".into(), 200., 100., floats, false);
                 place::loom_host_place_window(id, place::LoomWindowPlace { state: 0, x: 10., y: 10., width: 200., height: 100. });
-                if floats {
-                    place::loom_host_float_window(id);
-                }
                 assert!(is_raised_again(|| {
                     cx.update(window::open_asked);
                     cx.run_until_parked();

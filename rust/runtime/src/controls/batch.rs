@@ -166,6 +166,10 @@ impl Target {
         }
     }
 
+    fn scrolls_content(&self) -> bool {
+        self.scroll.is_some_and(|s| s.furthest > 0.) && !(self.scroll_policy.pager && self.control.disabled)
+    }
+
     fn keeps_press(&self) -> bool {
         self.takes_press_first || self.control.kind == Kind::Field
     }
@@ -337,6 +341,9 @@ pub enum Input<'a> {
         point: Point,
         clicks: u32,
     },
+    BarPress {
+        point: Point,
+    },
     MovePress {
         point: Point,
         threshold: f64,
@@ -423,6 +430,7 @@ pub enum Input<'a> {
     },
     /// Whether the window lets a list stretch past its end (`LoomView.scrollElasticity`).
     HostBounces(bool),
+    HostTrackpad(&'a loom_motion::ScrollEvent),
     /// Whether the host ends a scroll that no lift ends once the wheel has been quiet (`Screen.endsScrollAtRest`).
     HostRests(bool),
     /// A pull that a host above this page left unclaimed, to stretch the list under `point`.
@@ -473,6 +481,7 @@ impl Input<'_> {
             Self::Field(_)
                 | Self::Press { .. }
                 | Self::ClickPress { .. }
+                | Self::BarPress { .. }
                 | Self::DragBegin { .. }
                 | Self::PressHandlerBegin { .. }
                 | Self::Wheel { .. }
@@ -702,7 +711,8 @@ pub struct Controls {
     scroll: ScrollRoute,
     pub(super) wheel_router: super::chain::Router,
     wheel_chain: Vec<super::chain::Target>,
-    wheel_owner: Option<u32>,
+    pub(super) wheel_owner: Option<u32>,
+    pub(super) trackpad: Option<loom_motion::GestureVelocity>,
     wheel_field: Option<crate::identity::InstanceId>,
     pub(crate) editor_wheel: Option<super::chain::Target>,
     rolls_wheel: bool,
@@ -729,7 +739,7 @@ pub struct Controls {
     pub(super) streamed_turn: Option<super::row_wheel::RowTurn>,
     pub(super) row_stream: super::swipe::Stream,
     pub(super) row_wheel: super::row_wheel::RowWheel,
-    scroll_point: Point,
+    pub(super) scroll_point: Point,
     pinch_point: Point,
     pinches: [PinchTarget; 2],
     drag: Option<DragGesture>,
@@ -787,6 +797,7 @@ pub(crate) struct LiveScrollStep {
     pub precise: bool,
     pub elastic: bool,
     pub ends_after: bool,
+    pub held: bool,
     pub time: f64,
 }
 
@@ -1060,9 +1071,7 @@ impl Controls {
         if let Some(hit) = self.drag_hit(scene, point) {
             targets.draggable = true;
             targets.long_press = scene.targets[hit.instance as usize].control.long_press.is_some();
-            targets.scrolling = in_scroll || self.hit(scene, point, |_, t| {
-                t.scroll.is_some_and(|s| s.furthest > 0.) && !(t.scroll_policy.pager && t.control.disabled)
-            }).is_some();
+            targets.scrolling = in_scroll || self.hit(scene, point, |_, t| t.scrolls_content()).is_some();
             targets.menu = !targets.long_press && !targets.scrolling
                 && self.hit(scene, point, |_, t| t.on_menu.is_some() && !t.control.disabled).is_some();
         }
@@ -1093,6 +1102,7 @@ impl Controls {
         if !scene.tree.panels.is_empty() {
             self.walk.panel_point = events.iter().rev().find_map(|input| match input.event {
                 Input::ClickPress { point, .. }
+                | Input::BarPress { point }
                 | Input::Release { point, .. }
                 | Input::Hover { point, .. }
                 | Input::MovePress { point, .. }
@@ -1127,9 +1137,12 @@ impl Controls {
             let rolls = matches!(input.event, Input::Wheel { .. });
             self.links.follow(&input.event);
             if matches!(input.event, Input::CancelScroll)
-                || matches!(input.event, Input::Press { .. } | Input::ClickPress { .. })
+                || matches!(input.event, Input::Press { .. } | Input::ClickPress { .. } | Input::BarPress { .. })
                     && (self.wheel_lifted || self.wheel_owner.is_none())
             {
+                if self.trackpad.take().is_some() && self.wheel_pulled {
+                    self.drop_edge(scene);
+                }
                 self.stop_glide();
             }
             self.bar_time = input.time;
@@ -1200,13 +1213,12 @@ impl Controls {
                     if let Some(hit) = self.menu_hit(scene, point) {
                         let t = scene.targets[hit.instance as usize];
                         if let Some(action) = t.on_menu {
-                            let segment = segments
-                                .filter(|(id, _, _)| {
-                                    *id == hit.instance && t.control.kind == Kind::Segments
-                                })
-                                .and_then(|(_, x, slots)| {
-                                    slots.iter().position(|f| x >= f.x && x < f.x + f.width)
-                                });
+                            let segment = match segments.filter(|(id, ..)| *id == hit.instance) {
+                                _ if t.control.kind != Kind::Segments => None,
+                                Some((_, x, slots)) => slots.iter().position(|f| x >= f.x && x < f.x + f.width),
+                                None => ChoiceInput::find(scene.choices, hit.instance)
+                                    .and_then(|choice| choice.title(choice.on_titles(mirrored(scene, hit.instance, t.control, hit.point)))),
+                            };
                             self.changes.push(Change::ContextMenu {
                                 instance: hit.instance,
                                 action,
@@ -1215,6 +1227,11 @@ impl Controls {
                                 segment,
                             });
                         }
+                    }
+                }
+                Input::BarPress { point } => {
+                    if self.press_bar(scene, point, input.time) {
+                        self.changes.push(Change::Consumed);
                     }
                 }
                 Input::Press { point } | Input::ClickPress { point, .. } => {
@@ -1795,8 +1812,11 @@ impl Controls {
                 Input::HoverAction { point, slide } => {
                     self.leave_removed();
                     let place = scene.slide(slide);
-                    let hit = point.and_then(|p| self.hover_targets(scene, p, 1).targets[0]);
-                    self.hover_action(scene, hit.map(|h| Hit { instance: h.instance, point: h.local }), None, point, false);
+                    let questions = if scene.sliders.is_empty() { 1 } else { 1 | 8 };
+                    let targets = point.map_or_else(Default::default, |p| self.hover_targets(scene, p, questions).targets);
+                    let [hit, _, _, scrubbed, ..] = targets.map(|t| t.map(|h| Hit { instance: h.instance, point: h.local }));
+                    self.scrub_hover(scene, scrubbed);
+                    self.hover_action(scene, hit, None, point, false);
                     scene.put_back(place);
                 }
                 Input::LeaveHover(point) => {
@@ -2135,7 +2155,12 @@ impl Controls {
                     (self.late_swipe, self.refused_swipes) = (late, refused);
                 }
                 Input::LiftSpeed { velocity } => self.lift_speed = velocity,
+                Input::HostTrackpad(event) => {
+                    self.host_stops_bounce = false;
+                    self.track_fling(scene, event, input.time);
+                }
                 Input::HostBounces(bounces) => {
+                    self.trackpad = None;
                     self.host_stops_bounce = !bounces;
                     if !bounces {
                         self.drop_edge(scene);
@@ -2676,6 +2701,10 @@ impl Controls {
         *next_page
     }
 
+    pub(crate) fn holds_bar_of(&self, instances: &[crate::session::Instance], id: InstanceId) -> bool {
+        self.pressed_bar().and_then(|at| instances.get(at as usize)).is_some_and(|entry| entry.identity == id)
+    }
+
     fn stops_paging(&mut self) -> bool {
         let Some(Press { tracking: Tracking::Bar { next_page, .. }, .. }) = &mut self.press else {
             return false;
@@ -2698,12 +2727,12 @@ impl Controls {
 
     fn aim_bar(&mut self, scene: &Scene<'_>, event: Input<'_>, is_held: bool) {
         let is_key = matches!(event, Input::Key(_));
-        self.holds_shift &= is_key || matches!(event, Input::Press { .. } | Input::ClickPress { .. } | Input::RepeatsKey);
+        self.holds_shift &= is_key || matches!(event, Input::Press { .. } | Input::ClickPress { .. } | Input::BarPress { .. } | Input::RepeatsKey);
         self.repeats_key &= is_key || matches!(event, Input::HoldShift);
         self.rests_at = match event {
             Input::Hover { point, content_changed, .. } if !is_held => Some(point).filter(|_| !content_changed || self.rests_at.is_some()),
             Input::Release { point, .. } => self.pointer.map(|_| point),
-            Input::Press { .. } | Input::ClickPress { .. } | Input::MovePress { .. } | Input::DragMove { .. } => None,
+            Input::Press { .. } | Input::ClickPress { .. } | Input::BarPress { .. } | Input::MovePress { .. } | Input::DragMove { .. } => None,
             Input::Leave | Input::LeaveLook => None,
             _ => self.rests_at,
         };
@@ -2768,7 +2797,8 @@ impl Controls {
         let Some((instance, y, mut s, bar)) = scene.bar_at(&mut self.walk, point) else {
             return false;
         };
-        let (knob, length) = bar.knob(s.value, self.bar_scale);
+        let before = s.value;
+        let (knob, length) = bar.knob(before, self.bar_scale);
         let keeps_page = std::mem::take(&mut self.keeps_page);
         let (grab, next_page) = match Scroller::press(y, knob, length, std::mem::take(&mut self.holds_shift), s.page_length) {
             ScrollerPress::Holds { grab, moves } => {
@@ -2794,9 +2824,16 @@ impl Controls {
         });
         self.forget_drag();
         self.bars.shown = Some(scene.targets[instance as usize].identity);
-        self.move_scroll(scene, instance, s);
+        self.move_by_bar(scene, instance, before, s, time);
         self.hover(scene, point, None, false, true, time);
         true
+    }
+
+    fn move_by_bar(&mut self, scene: &mut Scene<'_>, instance: u32, before: f64, s: ScrollPosition, time: f64) {
+        self.move_scroll(scene, instance, s);
+        if s.value != before {
+            self.note_live_scroll(scene, instance, before, s, false, false, false, time);
+        }
     }
 
     pub(super) fn move_scroll(&mut self, scene: &mut Scene<'_>, instance: u32, s: ScrollPosition) {
@@ -2836,8 +2873,9 @@ impl Controls {
                 let offset = bar.offset(p.y, grab, length);
                 let aligned = s.value == s.clamp(s.value) && (knob + grab * length - p.y).abs() <= 1e-6;
                 if !aligned && (offset - s.value).abs() > 0.01 {
+                    let before = s.value;
                     s.settle(offset);
-                    self.move_scroll(scene, id, s);
+                    self.move_by_bar(scene, id, before, s, self.bar_time);
                 }
             } else if let Some(Press { tracking: Tracking::Bar { grab, next_page, .. }, .. }) = &mut self.press {
                 *grab = None;
@@ -2853,8 +2891,9 @@ impl Controls {
                 }
                 Some(((mut s, bar), p)) if matches!(event, Input::ReportSteps) && !self.defer_bar_page && self.bar_time >= due => {
                     if let Some(offset) = bar.page_offset(s, p.y, self.bar_scale) {
+                        let before = s.value;
                         s.settle(offset);
-                        self.move_scroll(scene, id, s);
+                        self.move_by_bar(scene, id, before, s, self.bar_time);
                         if let Some(Press { tracking: Tracking::Bar { next_page, .. }, .. }) = &mut self.press {
                             *next_page = Some(self.bar_time + Scroller::PAGE_INTERVAL);
                         }
@@ -2993,6 +3032,22 @@ impl Controls {
             Some(PagerTurn { owner: route.owner, locked: route.axis.is_some(), consumed: !steps.is_empty() || route.owner.is_some() && rest == 0., steps })
         });
         WheelTargets { targets: [container, handler, above], tokens, pager }
+    }
+
+    pub(crate) fn scrolls_at(&mut self, scene: &Scene<'_>, point: Point, in_field: bool) -> ScrollsAt {
+        let touch = self.hit(scene, point, |_, t| t.scrolls_content()).is_some();
+        let wheel = touch && self.hit(scene, point, |_, t| {
+            let policy = t.scroll_policy;
+            t.scrolls_content() && (t.scroll.is_some_and(|s| !s.horizontal) || !policy.pager && (!policy.horizontal_only || policy.passes_wheel))
+        }).is_some();
+        let settled = if self.swallower(scene, point).is_some() {
+            Some(false)
+        } else if in_field || self.tokens_under(scene, point, 0., 1.).is_some() {
+            Some(true)
+        } else {
+            self.hit(scene, point, |_, t| t.control.kind == Kind::Slider && t.control.vertical && t.takes_press()).map(|_| false)
+        };
+        ScrollsAt { touch, wheel, settled }
     }
 
     pub(crate) fn wheel_handler(&mut self, scene: &Scene<'_>, point: Point) -> Option<u32> {
@@ -3598,6 +3653,7 @@ impl Controls {
                 precise,
                 elastic,
                 ends_after,
+                held: self.pressed_bar() == Some(instance),
                 time,
             });
         }
@@ -4245,6 +4301,13 @@ pub struct PagerTurn {
     pub locked: bool,
     pub consumed: bool,
     pub steps: Vec<super::chain::Step>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollsAt {
+    pub touch: bool,
+    pub wheel: bool,
+    pub settled: Option<bool>,
 }
 
 pub struct WheelTargets {

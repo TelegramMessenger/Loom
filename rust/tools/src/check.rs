@@ -9,10 +9,11 @@ use std::{
 };
 
 mod animated_layout;
-mod exemptions;
+pub(crate) mod exemptions;
 mod fixed_text;
 mod frame_work;
 pub(crate) mod localization;
+use exemptions::Exemption;
 use crate::repair::{Change, Findings, Fix, repair};
 
 #[derive(Clone, Debug)]
@@ -62,7 +63,7 @@ impl Issue {
     }
 
     fn place(&self) -> String {
-        let mut place = self.file.display().to_string();
+        let mut place = crate::files::readable(&self.file.to_string_lossy()).into_owned();
         if let Some(line) = self.line {
             place.push_str(&format!(":{line}"));
             if let Some(column) = self.column.filter(|&c| c > 0) {
@@ -95,7 +96,7 @@ impl Issue {
         if let Some(column) = self.column {
             fields.push(format!("\"column\":{column}"))
         }
-        fields.push(format!("\"file\":{}", quote(&self.file.to_string_lossy())));
+        fields.push(format!("\"file\":{}", quote(&crate::files::readable(&self.file.to_string_lossy()))));
         if let Some(line) = self.line {
             fields.push(format!("\"line\":{line}"))
         }
@@ -106,6 +107,70 @@ impl Issue {
         fields.push(format!("\"severity\":{}", quote(self.severity)));
         format!("{{{}}}", fields.join(","))
     }
+}
+
+fn screen_issues(
+    compiled: &mut loom_compiler::Compiled,
+    file: &Path,
+    text: &str,
+    imported: &HashMap<PathBuf, Vec<Exemption>>,
+    shown: fn(PathBuf) -> PathBuf,
+) -> Vec<Issue> {
+    let place = |path: Option<&str>| {
+        path.filter(|path| Some(*path) != file.to_str())
+            .map_or_else(|| file.to_path_buf(), |path| shown(path.into()))
+    };
+    let mut found: Vec<_> = std::mem::take(&mut compiled.warnings)
+        .into_iter()
+        .map(|e| Issue {
+            file: place(e.file.as_deref()),
+            ..Issue::compiler(file, if e.strict { "error" } else { "warning" }, e)
+        })
+        .collect();
+    let symbols = compiled.symbols.as_ref();
+    let checks = [
+        (
+            fixed_text::sites(&compiled.document, symbols),
+            fixed_text::MESSAGE,
+            fixed_text::NAME,
+        ),
+        (
+            frame_work::sites(&compiled.document, symbols, Some(text)),
+            frame_work::MESSAGE,
+            frame_work::NAME,
+        ),
+        (
+            animated_layout::sites(&compiled.document, symbols),
+            animated_layout::MESSAGE,
+            animated_layout::NAME,
+        ),
+    ];
+    for (sites, message, name) in checks {
+        found.extend(sites.into_iter().map(|site| Issue {
+            line: Some(site.line),
+            column: Some(site.column),
+            check: Some(name),
+            ..Issue::new(&place(site.file.as_deref()), "warning", message)
+        }));
+    }
+    exemptions::apply(found, file, text, imported)
+}
+
+pub(crate) fn editor_issues(
+    mut compiled: loom_compiler::Compiled,
+    file: &Path,
+    text: &str,
+    imported: &HashMap<PathBuf, Vec<Exemption>>,
+) -> impl Iterator<Item = (bool, CompileError)> {
+    screen_issues(&mut compiled, file, text, imported, |path| path)
+        .into_iter()
+        .map(move |issue| {
+            let is_own = issue.file == file;
+            let (line, column) = (issue.line.unwrap_or(1), issue.column.unwrap_or(1));
+            let mut error = CompileError::new(issue.message, line, column);
+            error.file = (!is_own).then(|| issue.file.to_string_lossy().into_owned());
+            (issue.severity == "error", error)
+        })
 }
 
 #[derive(Default)]
@@ -144,7 +209,10 @@ impl Report {
         for issue in self.issues.iter_mut().chain(&mut self.repaired) {
             if let Some(path) = paths.get(&issue.file) {
                 if let Some(old) = issue.file.to_str()
-                    && let Some(rest) = issue.message.strip_prefix(old)
+                    && let Some(rest) = issue
+                        .message
+                        .strip_prefix(old)
+                        .or_else(|| issue.message.strip_prefix(crate::files::readable(old).as_ref()))
                     && rest.starts_with(": ")
                 {
                     issue.message = format!("{}{rest}", path.display());
@@ -206,7 +274,7 @@ impl Report {
                         .into_iter()
                         .map(|(path, cost)| format!(
                             "{}:{}",
-                            quote(&path.to_string_lossy()),
+                            quote(&crate::files::readable(&path.to_string_lossy())),
                             cost.json(detailed || self.regressions.contains_key(path))
                         ))
                         .collect::<Vec<_>>()
@@ -226,7 +294,7 @@ impl Report {
                     "{{{}}}",
                     values
                         .into_iter()
-                        .map(|(file, v)| format!("{}:{v}", quote(&file.to_string_lossy())))
+                        .map(|(file, v)| format!("{}:{v}", quote(&crate::files::readable(&file.to_string_lossy()))))
                         .collect::<Vec<_>>()
                         .join(",")
                 )
@@ -328,7 +396,7 @@ impl Report {
             for i in self.repaired.iter().take(12) {
                 lines.push(format!(
                     "  {}:{}:{}",
-                    i.file.display(),
+                    crate::files::readable(&i.file.to_string_lossy()),
                     i.line.unwrap_or(0),
                     i.column.unwrap_or(0)
                 ))
@@ -396,7 +464,7 @@ impl Report {
             .iter()
             .filter(|(file, _)| self.costs.len() == 1 || self.regressions.contains_key(*file))
         {
-            lines.push(cost.text(&file.to_string_lossy()));
+            lines.push(cost.text(&crate::files::readable(&file.to_string_lossy())));
             lines.extend(cost.top.iter().map(|c| c.text()));
         }
         lines.join("\n")
@@ -543,9 +611,21 @@ impl Environment {
             }
             Ok(module)
         };
+        let nearby = crate::runner::nearby_prelude(&screen, self)
+            .filter(|path| std::path::absolute(&screen).is_ok_and(|screen| screen != *path));
+        let prelude = match &nearby {
+            Some(path) => Some(
+                crate::profile::read_text(path)
+                    .map_err(|e| Issue::new(path, "error", e.to_string()))
+                    .and_then(|source| {
+                        Prelude::parse(&source).map_err(|e| Issue::compiler(path, "error", e))
+                    })?,
+            ),
+            None => None,
+        };
         let options = Options {
             trust: self.trust,
-            prelude: self.prelude.as_ref(),
+            prelude: prelude.as_ref().or(self.prelude.as_ref()),
             libraries,
             resolver: Some(&resolve),
             source_id: screen.to_str(),
@@ -587,8 +667,7 @@ impl Environment {
             return Ok(());
         }
         *previous = None;
-        let first_issue = report.issues.len();
-        let compiled = match loom_compiler::check_with_assets_and_theme(
+        let mut compiled = match loom_compiler::check_with_assets_and_theme(
             text,
             &options,
             &|name| crate::files::text_resource(file, name),
@@ -614,56 +693,10 @@ impl Environment {
             }
             Err(e) => return Err(Issue::compiler(file, "error", e)),
         };
-        report.issues.extend(
-            compiled
-                .warnings
-                .into_iter()
-                .map(|e| Issue::compiler(file, if e.strict { "error" } else { "warning" }, e)),
-        );
+        let imported = imported.into_inner();
+        let found = screen_issues(&mut compiled, file, text, &imported, crate::files::report_path);
+        report.issues.extend(found);
         report.nodes += compiled.document.nodes.len();
-        let symbols = compiled.symbols.as_ref();
-        let checks = [
-            (
-                fixed_text::sites(&compiled.document, symbols),
-                fixed_text::MESSAGE,
-                fixed_text::NAME,
-            ),
-            (
-                frame_work::sites(&compiled.document, symbols, Some(text)),
-                frame_work::MESSAGE,
-                frame_work::NAME,
-            ),
-            (
-                animated_layout::sites(&compiled.document, symbols),
-                animated_layout::MESSAGE,
-                animated_layout::NAME,
-            ),
-        ];
-        for (sites, message, name) in checks {
-            for site in sites {
-                let issue_file = if site.file.as_deref() == file.to_str() {
-                    file.to_path_buf()
-                } else {
-                    site.file
-                        .as_deref()
-                        .map(PathBuf::from)
-                        .map(crate::files::report_path)
-                        .unwrap_or_else(|| file.to_path_buf())
-                };
-                report.issues.push(Issue {
-                    file: issue_file,
-                    severity: "warning",
-                    message: message.into(),
-                    line: Some(site.line),
-                    column: Some(site.column),
-                    fix: None,
-                    check: Some(name),
-                });
-            }
-        }
-        let screen_issues = report.issues.split_off(first_issue);
-        let screen_issues = exemptions::apply(screen_issues, file, text, &imported.borrow());
-        report.issues.extend(screen_issues);
         let cost = Cost::estimate(&compiled.document, |i| {
             let site = compiled.symbols.as_ref()?.node_sites.get(&(i as i32))?;
             Some(crate::cost::Site::new(site, file))

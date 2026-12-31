@@ -45,7 +45,6 @@ public final class Painter {
 
     var themePattern: (image: LoomPixelImage, picture: OwnedDerivedImage, turn: Int)?
     var below: CGFloat = 0
-    public var hovered: Element?
     var flights: Flights?
     public var pressed: Element?
     var scrub: (element: Element, fraction: Double)?
@@ -68,28 +67,19 @@ public final class Painter {
     var reusesRows = true
     var reusesChildren = true
     public var watch: DrawingWatch?
-    var artworks: [String: UInt32] = [:]
     var toggleDrag: LoomToggleDrag.Session?
     var toggleChoices: [ObjectIdentifier: LoomToggleChoice] = [:]
     let texts = FieldTexts()
-    var hoveredChart: Element?
-    var chartPointer = CGPoint.zero
-    var art: ((String, Canvas, CGRect) -> Bool)?
-    var menu: EditMenu? { didSet { if menu == nil, oldValue?.isReady == true { closingMenu = oldValue } } }
-    var closingMenu: EditMenu?
+    var menu: PageMenu?
     weak var leftPress: Element?
     var hoverColored: Element?
     var hoverContent: Element?
-    let hoverColors: Bool
-    let hasCharts: Bool
-    let stateContent: Bool
     var scrolled: (element: Element, at: Double)?
     let bar = ScrollBar()
     let swipes: RowSwipes
     let rowPins: RowPins?
     let scrollPaths: ScrollPaths?
     private(set) var wake: Double?
-    private(set) var paced: Double?
     private var stands: [String: Stand] = [:]
     var reducesMotion = false
     var isFixture = false
@@ -100,7 +90,7 @@ public final class Painter {
     var followsPointer = false
     var nativeControls: Set<NodeKind> = []
     private(set) var turn = 0
-    let glass = GlassRenderer()
+    var keyWindow: () -> Bool = { GlassHost.capturing || RenderWindows.current.isActive }
     var externalGlassPresses: [ObjectIdentifier: ExternalGlassPress] = [:]
     var glassPressesChanged = false
     let clock: Clock
@@ -109,9 +99,6 @@ public final class Painter {
     init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
         self.document = document
         self.clock = clock
-        hoverColors = document.uses(.hoverColor)
-        hasCharts = document.nodes.contains { $0.kind == .chart || $0.kind == .pieChart }
-        stateContent = document.uses(.hoverImage, .pressImage, .hoverTint, .pressTint)
         swipes = RowSwipes(clock: clock)
         self.type = type
         self.images = images
@@ -119,7 +106,7 @@ public final class Painter {
         scrollPaths = document.uses(.scrollPath) ? ScrollPaths() : nil
     }
 
-    func resetWake() { (wake, paced) = (nil, nil) }
+    func resetWake() { wake = nil }
 
     func again(_ seconds: Double) {
         wake = min(wake ?? seconds, seconds)
@@ -140,9 +127,8 @@ public final class Painter {
         if let known = (kept as? Look), known.stamp == e.styleStamp, known.palette == type.looks {
             return known
         }
-        let made = Look(e, palette, type.looks)
+        let made = Look(e, type.looks)
         if kept == nil || kept is Look { e.renderObject = made }
-        if e.kind == .codeField { made.fieldContent = (kept as? Look)?.digits ?? CodeDigits(e) }
         if e.kind == .tokenField { made.fieldContent = (kept as? Look)?.fieldContent }
         return made
     }
@@ -186,30 +172,12 @@ public final class Painter {
         return Homography(.translation(Double(e.frame.minX - rect.minX), Double(e.frame.minY - rect.minY))).then(whole)
     }
 
-    func inside(_ e: Element, _ look: Look, _ p: CGPoint) -> CGPoint? {
-        guard let tilt = Self.tilt(e, look, bodies) else { return pose(e).inverse?.apply(p) }
-        let path = scrollPaths?.shift(of: e, look.scrollPath, on: e.layerFrame.offsetBy(dx: -e.frame.minX, dy: -e.frame.minY))
-        let shift = swipes.offset(e), drop = rowPins?.shift(of: e) ?? 0, from = path?.move.inverse?.apply(p) ?? p
-        guard let flat = tilt.back(Double(from.x), Double(from.y) - Double(drop)), let own = (path?.scaled ?? Affine()).inverse?.apply(flat.x, flat.y) else { return nil }
-        return CGPoint(x: own.x - Double(shift), y: own.y)
-    }
-
     func isTilted(_ e: Element) -> Bool {
         sequence(first: e, next: \.parent).contains { !$0.kind.isTransparent && Self.tilt($0, look($0), bodies) != nil }
     }
 
-    func inside(_ p: CGPoint, of e: Element) -> CGPoint? {
-        var own = p
-        if let parent = e.parent {
-            guard let around = inside(p, of: parent), let back = Affine().pinned(e, in: parent).inside(parent, bodies).inverse else { return nil }
-            own = back.apply(around)
-        }
-        return e.kind.isTransparent ? own : inside(e, look(e), own)
-    }
-
     func shifted(_ e: Element, _ pose: Affine, in frame: CGRect) -> Affine {
-        let offset = swipes.offset(e), placed = scrollPaths?.placed(e, pose, by: look(e).scrollPath, in: frame) ?? pose
-        let own = offset == 0 ? placed : Affine.translation(Double(offset), 0).then(placed)
+        let own = scrollPaths?.placed(e, pose, by: look(e).scrollPath, in: frame) ?? pose
         return rowPins?.shift(of: e).map { own.then(.translation(0, Double($0))) } ?? own
     }
 
@@ -220,21 +188,11 @@ public final class Painter {
 
     func follow(_ session: LoomLayoutSession) {
         followed = session
-        session.onAnimatedUpdate = { [weak self] update in self?.moveRows(update) }
-    }
-
-    private func moveRows(_ update: LoomAnimatedUpdate) {
-        let duration = update.curve.delay + update.curve.duration
-        if !update.lifted.isEmpty, moveBackdrop != nil { rowMoves.lift(update.lifted, duration: duration) }
-        guard !update.fades.isEmpty else { return }
-        rowMoves.fade(update.fades, along: update.curve)
     }
 
     static func inner(_ bounds: CGRect, _ padding: Insets) -> CGRect {
         CGRect(x: bounds.minX + padding.leading, y: bounds.minY + padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
     }
-
-    var moveBackdrop: Ink? { palette.ink(followed?.hostRules.moveBackdrop.map(ColorRef.token)) }
 
     func ink(_ e: Element) -> Ink? {
         let s = e.style
@@ -254,7 +212,7 @@ public final class Painter {
     }
 
     func selectionInk(of e: Element) -> Ink {
-        glass.keyWindow() ? selectionInk?(e) ?? palette.colors["selection"] ?? palette.ink(.token("accent"), "accent").faded(0.3) : Ink(rgb: 0xaaaaaa)
+        keyWindow() ? selectionInk?(e) ?? palette.colors["selection"] ?? palette.ink(.token("accent"), "accent").faded(0.3) : Ink(rgb: 0xaaaaaa)
     }
 
     private static let pairs: [(UInt32, UInt32)] = [(0xff885e, 0xff516a), (0xffcd6a, 0xffa85c), (0x82b1ff, 0x665fff), (0xa0de7e, 0x54cb68), (0x53edd6, 0x28c9b7), (0x72d5fd, 0x2a9ef1), (0xe0a2f3, 0xd669ed)]
@@ -292,9 +250,23 @@ public final class Painter {
     }
 
 
-    func indicator(_ e: Element) -> Double {
-        if bar.shown === e { return 1 }
-        guard let scrolled, scrolled.element === e else { return 0 }
-        return LoomScrollIndicator.strength(age: time - scrolled.at, style: ScrollBar.style(for: e))
+    func indicator(_ e: Element) -> Double { bar.shown === e ? 1 : 0 }
+}
+
+extension Screen {
+    private func ask(_ name: String, of e: Element, _ values: [Value] = [], count: Int) -> [Double]? {
+        var paths: [ObjectIdentifier: [Value]] = [:]
+        guard let path = runtime.pagePath(to: e, &paths), var reply = hostedPage?.observe([.string(name), .list(path)] + values) else { return nil }
+        let found = (0..<count).compactMap { _ in reply.double() }
+        return found.count == count ? found : nil
+    }
+
+    func rustPoint(_ p: CGPoint, in e: Element) -> CGPoint? {
+        ask("elementPoint", of: e, [.double(Double(p.x)), .double(Double(p.y))], count: 2).map { CGPoint(x: $0[0], y: $0[1]) }
+    }
+
+    func swipedPlace(_ e: Element, at frame: CGRect) -> Affine? {
+        guard painter.swipes.holds(e), let n = ask("elementPlace", of: e, count: 6) else { return nil }
+        return Affine.translation(Double(frame.minX - e.frame.minX), Double(frame.minY - e.frame.minY)).then(Affine(a: n[0], b: n[1], c: n[2], d: n[3], tx: n[4], ty: n[5]))
     }
 }

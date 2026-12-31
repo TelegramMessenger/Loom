@@ -207,6 +207,7 @@ pub struct ControlPage {
     read: Option<(u64, [u64; 3])>,
     button_feedback: crate::page::ButtonFeedback,
     indicator: Option<super::scroll::Indicator>,
+    scroller_insets: [f64; 2],
     scrolls: Vec<Scrolled>,
     lists: Vec<u32>,
     pins: Vec<(u32, u32)>,
@@ -877,7 +878,7 @@ fn read_properties_iter<'a>(
     }
     control.mirrored = target.rtl
         && (control.mirrored
-            || matches!(control.kind, Kind::Toggle | Kind::StepSlider)
+            || matches!(kind, Element::Toggle | Element::StepSlider | Element::Progress)
             || control.kind == Kind::Slider && !control.vertical);
     target.press_feedback |= dims && !target.hover_color;
     focus.kind = control.kind;
@@ -1398,6 +1399,7 @@ impl ControlPage {
         self.ready = false;
         self.button_feedback = page.button_feedback;
         self.indicator = page.scrollers.style;
+        self.scroller_insets = page.scrollers.insets;
         self.has_text_actions = false;
         self.has_selectable_text = false;
         self.has_declines_focus = false;
@@ -1635,9 +1637,14 @@ impl ControlPage {
                         _ => (read_properties(values, props, n.kind, &mut sink)?, true),
                     };
                     self.z.push(z);
-                    if n.kind == Element::Scroll && let Some(style) = self.indicator {
-                        target.scroller_insets = style.insets(target.scroller_insets, target.insets);
-                        target.scroller_reach = style.reach();
+                    if n.kind == Element::Scroll {
+                        if props.iter().all(|p| p.key != 246) {
+                            target.scroller_insets = self.scroller_insets;
+                        }
+                        if let Some(style) = self.indicator {
+                            target.scroller_insets = style.insets(target.scroller_insets, target.insets);
+                            target.scroller_reach = style.reach();
+                        }
                     }
                     if n.kind == Element::TokenField {
                         read_scroll(tree, e, &mut node, &mut target);
@@ -1944,15 +1951,28 @@ impl ControlPage {
     }
 
     fn pin_headers(&mut self, session: &Session<'_>, page: &PageLayout) -> Result<()> {
-        for at in 0..self.lists.len() {
+        for at in (0..self.lists.len()).rev() {
             let list = self.lists[at];
             let Some((views, shift)) = page.pinned_views_inline(list) else { continue };
+            let host = page.header_host(list);
+            let stacks = page.stacks_rows(host);
+            let top = if stacks { list } else { host };
+            let shift = PinPosition::Viewport(shift);
             for &view in views.as_slice() {
                 self.nodes[self.by_element[view as usize] as usize].is_header = true;
-                let (mut child, mut shift) = (view, Some(shift));
-                while child != list {
-                    self.pin(self.by_element[child as usize], shift.take().map(PinPosition::Viewport))?;
+                let (mut child, mut own) = (view, Some(shift));
+                while child != top {
+                    self.pin(self.by_element[child as usize], own.take())?;
                     child = page.layout.tree.n(child).parent;
+                }
+            }
+            if stacks {
+                let mut stacked = Vec::new();
+                page.stacked_views(views.as_slice(), &mut stacked);
+                for view in stacked {
+                    let header = self.by_element[view as usize];
+                    self.nodes[header as usize].is_header = true;
+                    self.pin_in(self.by_element[host as usize], header, Some(shift))?;
                 }
             }
         }
@@ -1996,11 +2016,12 @@ impl ControlPage {
     }
 
     pub(crate) fn keeps(&self, session: &Session<'_>, page: &PageLayout) -> bool {
-        self.ready && self.button_feedback == page.button_feedback && self.indicator == page.scrollers.style && self.read == Some((session.revision(), page.shape())) && page.tilts.is_empty()
+        self.ready && self.button_feedback == page.button_feedback && self.indicator == page.scrollers.style && self.scroller_insets == page.scrollers.insets && self.read == Some((session.revision(), page.shape())) && page.tilts.is_empty()
     }
 
     pub(crate) fn is_untouched(&self, session: &Session<'_>, page: &PageLayout) -> bool {
         page.tilts.is_empty() && self.button_feedback == page.button_feedback && self.indicator == page.scrollers.style
+            && self.scroller_insets == page.scrollers.insets
             && self.read.is_some_and(|(read, [serial, laid, shape])| {
             let now = session.revision();
             laid == read
@@ -2292,7 +2313,7 @@ impl ControlPage {
         };
         actions.links = controls.links.opened();
         use super::batch::Input;
-        let direct = inputs.iter().any(|i| matches!(i.event, Input::ClickPress { .. } | Input::Release { cancelled: false, .. } | Input::Key(_)))
+        let direct = inputs.iter().any(|i| matches!(i.event, Input::ClickPress { .. } | Input::BarPress { .. } | Input::Release { cancelled: false, .. } | Input::Key(_)))
             && !inputs.iter().any(|i| matches!(i.event, Input::RepeatsKey));
         actions.dispatch_input(
             session,
@@ -2369,6 +2390,10 @@ impl ControlPage {
 
     fn pin(&mut self, child: u32, shift: Option<PinPosition>) -> Result<()> {
         let parent = self.nodes.get(child as usize).and_then(|n| n.parent).ok_or(Error::InvalidReference)?;
+        self.pin_in(parent, child, shift)
+    }
+
+    fn pin_in(&mut self, parent: u32, child: u32, shift: Option<PinPosition>) -> Result<()> {
         let node = &mut self.nodes[parent as usize];
         if node.pinned_children.slice(&self.edges).is_some_and(|edges| edges.iter().any(|e| e.child == child)) {
             return Ok(());
@@ -2716,6 +2741,43 @@ impl ControlPage {
         steps
     }
 
+    pub(crate) fn spoken_box(
+        &self,
+        instance: u32,
+        identity: crate::identity::InstanceId,
+        slide: (u32, f64),
+    ) -> Option<(Frame, Option<Frame>)> {
+        let index = if self.targets.get(instance as usize).is_some_and(|t| t.identity == identity) {
+            instance
+        } else {
+            self.targets.iter().position(|t| t.identity == identity)? as u32
+        };
+        let mut frame = self.drawn_frame(index)?;
+        let mut clip: Option<Frame> = None;
+        let mut parent = self.nodes.get(index as usize)?.parent;
+        while let Some(id) = parent {
+            let node = self.nodes.get(id as usize)?;
+            if node.hidden || node.invisible {
+                return None;
+            }
+            if id == slide.0 {
+                frame.y -= slide.1;
+                if let Some(c) = clip.as_mut() {
+                    c.y -= slide.1;
+                }
+            }
+            if node.scroll_offset.is_some() || node.clips && !node.transparent {
+                let bounds = self.drawn_frame(id)?;
+                clip = Some(match clip {
+                    Some(c) => super::popover::clipped_anchor(c, bounds).unwrap_or_default(),
+                    None => bounds,
+                });
+            }
+            parent = node.parent;
+        }
+        Some((frame, clip))
+    }
+
     pub(crate) fn spoken_frame(
         &self,
         instance: u32,
@@ -2725,33 +2787,20 @@ impl ControlPage {
         clipped: bool,
         part: Option<crate::model::Frame>,
     ) -> Option<crate::model::Frame> {
-        let index = if self.targets.get(instance as usize).is_some_and(|t| t.identity == identity) {
-            instance
-        } else {
-            self.targets.iter().position(|t| t.identity == identity)? as u32
+        let (base, clip) = self.spoken_box(instance, identity, slide)?;
+        let frame = match part {
+            Some(part) => Frame { x: base.x + part.x, y: base.y + part.y, ..part },
+            None => base,
         };
-        let mut frame = self.drawn_frame(index)?;
-        if let Some(part) = part {
-            frame = Frame { x: frame.x + part.x, y: frame.y + part.y, ..part };
+        if !clipped && part.is_none() {
+            return Some(frame);
         }
-        let mut visible = frame;
-        let mut parent = self.nodes.get(index as usize)?.parent;
-        while let Some(id) = parent {
-            let node = self.nodes.get(id as usize)?;
-            if node.hidden || node.invisible {
-                return None;
-            }
-            if id == slide.0 {
-                frame.y -= slide.1;
-                visible.y -= slide.1;
-            }
-            if (clipped || part.is_some()) && (node.scroll_offset.is_some() || node.clips && !node.transparent) {
-                visible = super::popover::clipped_anchor(visible, self.drawn_frame(id)?)?;
-            }
-            parent = node.parent;
-        }
-        let shown = super::popover::clipped_anchor(visible, viewport);
-        if clipped { shown } else if part.is_some() { shown.map(|_| frame) } else { Some(frame) }
+        let visible = match clip {
+            Some(clip) => super::popover::clipped_anchor(frame, clip)?,
+            None => frame,
+        };
+        let shown = super::popover::clipped_anchor(visible, viewport)?;
+        Some(if clipped { shown } else { frame })
     }
 
     pub(crate) fn told_frame(&self, instance: u32, part: Option<Frame>, area: Frame) -> Option<(Frame, Option<Frame>)> {
@@ -3420,6 +3469,10 @@ impl ControlPage {
                 .iter()
                 .find(|t| t.identity == id)
                 .is_some_and(|t| t.declines_focus)
+    }
+
+    pub fn bar_at(&mut self, point: Point) -> Option<u32> {
+        self.scene()?.bar_at(&mut super::hit::HitWalk::default(), point).map(|bar| bar.0)
     }
 
     pub fn declines_focus_at(&mut self, point: Point) -> bool {

@@ -63,9 +63,10 @@ fn position(v: &Value) -> Option<Position> {
     })
 }
 pub(super) fn range(text: &Text, a: usize, b: usize) -> Value {
+    let prefix = text.bom_units();
     object([
-        ("start", pos(text.position(a))),
-        ("end", pos(text.position(b))),
+        ("start", pos(text.position(prefix + a))),
+        ("end", pos(text.position(prefix + b))),
     ])
 }
 fn capabilities() -> Value {
@@ -106,7 +107,7 @@ fn capabilities() -> Value {
 
 use super::{
     completion::{self, Data},
-    diagnostics::{self, Found},
+    diagnostics::{self, Found, Nearby, Preludes},
     entries::Library,
     index::{Index, Search},
     names::Names,
@@ -129,9 +130,12 @@ pub(super) struct Local {
     pub(super) manifest: Value,
 }
 impl Open {
-    pub(super) fn new(source: String, version: Option<i64>) -> Self {
+    pub(super) fn saved(source: String) -> Self {
+        Self::new(Text::new(source), None)
+    }
+    fn new(text: Text, version: Option<i64>) -> Self {
         Self {
-            text: Text::new(source),
+            text,
             version,
             names: OnceCell::new(),
             symbols: OnceCell::new(),
@@ -140,12 +144,12 @@ impl Open {
     }
     pub(super) fn names(&self) -> &Names {
         self.names
-            .get_or_init(|| Rc::new(Names::new(self.text.as_str())))
+            .get_or_init(|| Rc::new(Names::new(self.text.source())))
     }
     fn symbols(&self) -> &(Units, Symbols) {
         self.symbols.get_or_init(|| {
-            let units = Units::new(self.text.as_str());
-            let symbols = Symbols::new(self.text.as_str(), &units);
+            let units = Units::new(self.text.source());
+            let symbols = Symbols::new(self.text.source(), &units);
             Rc::new((units, symbols))
         })
     }
@@ -162,6 +166,7 @@ pub struct Host {
     pub manifests: Vec<Value>,
     pub strings: std::collections::HashMap<String, String>,
     pub hints: Hints,
+    pub theme: Option<loom_compiler::ThemeVocabulary>,
 }
 
 impl Default for Host {
@@ -175,9 +180,12 @@ impl Default for Host {
             manifests: Vec::new(),
             strings: Default::default(),
             hints: Hints::default(),
+            theme: None,
         }
     }
 }
+
+type Named = (Option<Rc<Local>>, Option<Rc<Nearby>>, Rc<Index>);
 
 #[derive(Default)]
 pub struct Server {
@@ -188,7 +196,8 @@ pub struct Server {
     initialized: bool,
     completion_base: i64,
     completions: Vec<super::index::Item>,
-    indexes: Vec<(Option<Rc<Local>>, Rc<Index>)>,
+    indexes: Vec<Named>,
+    preludes: Preludes,
     localized_keys: OnceCell<Vec<Search>>,
     shutdown: bool,
     pub exit: Option<u8>,
@@ -232,14 +241,26 @@ impl Server {
             || self.prelude_dirty
     }
 
-    fn fits(&self, units: usize) -> bool {
-        units <= 4 << 20
-            && self.docs.values().map(|d| d.text.units()).sum::<usize>() + units <= 32 << 20
+    // Both open and didChange have taken the affected document out of docs.
+    fn document_limit(&self) -> usize {
+        let used = self.docs.values().map(|d| d.text.units()).sum::<usize>();
+        (32usize << 20).saturating_sub(used).min(4 << 20)
     }
+    fn drop_queued_diagnostics(&mut self, uri: &str) {
+        self.outgoing
+            .retain(|message| message.field("params").string("uri") != Some(uri));
+    }
+
     fn discard(&mut self, uri: &str) {
+        // An importer may already have queued a report for this buffer.
+        self.drop_queued_diagnostics(uri);
         self.docs.remove(uri);
+        self.preludes.open.remove(uri);
+        self.preludes.parsed.get_mut().clear();
         self.new_aliases.remove(uri);
-        self.prelude_dirty |= self.is_prelude(uri);
+        // A link may have changed since this buffer supplied the prelude.
+        self.prelude_dirty |=
+            self.prelude.as_ref().is_some_and(|(u, _)| u == uri) || self.is_prelude(uri);
         self.revisions.remove(uri);
         self.dirty.retain(|s| s != uri);
         self.refused.retain(|(s, _)| s != uri);
@@ -255,20 +276,23 @@ impl Server {
             self.suspend(uri, COUNT);
             return;
         }
-        if !self.fits(text.encode_utf16().count()) {
+        // A UTF-8 byte count is an upper bound on the number of UTF-16 units.
+        let limit = self.document_limit();
+        if text.len() > limit && text.encode_utf16().count() > limit {
             self.suspend(uri, SIZE);
             return;
         }
         self.suspended.remove(uri);
-        self.docs
-            .insert(uri.into(), Rc::new(Open::new(text.into(), version)));
+        let doc = Open::new(Text::from_editor(text.into()), version);
+        self.docs.insert(uri.into(), Rc::new(doc));
         self.changed(uri);
     }
     fn changed(&mut self, uri: &str) {
-        self.outgoing
-            .retain(|message| message.field("params").string("uri") != Some(uri));
         self.revision += 1;
         let opened = self.revisions.insert(uri.into(), self.revision).is_none();
+        if !opened {
+            self.drop_queued_diagnostics(uri);
+        }
         self.dirty.retain(|s| s != uri);
         self.dirty.push_front(uri.into());
         if let Some(path) = super::navigation::file(uri) {
@@ -282,21 +306,46 @@ impl Server {
                 self.prelude_dirty = true;
                 return;
             }
-            for (other, doc) in &self.docs {
-                if other != uri && !self.dirty.contains(other) && !doc.names().imports.is_empty() {
-                    self.dirty.push_back(other.clone())
+            let cached = self.preludes.parsed.get_mut().remove(&path).is_some();
+            let previous = self.preludes.open.get(uri);
+            let is_nearby_prelude = self.host.prelude_path.is_none()
+                && (cached
+                    || previous.is_some()
+                    || path.file_name().is_some_and(|name| name == "prelude.loom"));
+            if is_nearby_prelude && previous != Some(&path) {
+                if let Some(old) = previous {
+                    self.preludes.parsed.get_mut().remove(old);
                 }
+                self.preludes.open.insert(uri.into(), path);
+            }
+            self.queue_checks(is_nearby_prelude);
+        }
+    }
+
+    fn queue_checks(&mut self, all: bool) {
+        // didChange temporarily takes the edited buffer out of docs, but its
+        // revision and its place at the front of the queue are already set.
+        if self.dirty.len() == self.revisions.len() {
+            return;
+        }
+        // The usual queue has just the edited document. Keep it allocation-free.
+        let mut queued = self.dirty.iter();
+        let first = queued.next();
+        let rest: HashSet<_> = queued.collect();
+        let mut next = Vec::new();
+        for (uri, doc) in &self.docs {
+            if first != Some(uri) && !rest.contains(uri) && (all || !doc.names().imports.is_empty())
+            {
+                next.push(uri.clone())
             }
         }
+        self.dirty.extend(next);
     }
 
     pub fn bind_prelude(&mut self, source: String, path: &std::path::Path) {
         self.host.prelude_path = Some(path.to_owned());
         self.host.prelude = Some(source.clone());
-        self.prelude = Some((
-            super::navigation::uri(path),
-            Rc::new(Open::new(source, None)),
-        ));
+        self.prelude = Some((super::navigation::uri(path), Rc::new(Open::saved(source))));
         self.parse_prelude();
     }
 
@@ -338,22 +387,27 @@ impl Server {
             return;
         };
         let open = super::navigation::ByPath::new(&self.docs).find(path);
+        let previous = self.prelude.take().map(|(uri, _)| uri);
         self.prelude = match open {
             Some((u, doc)) => Some((u.clone(), doc.clone())),
             None if path.canonicalize().ok().as_deref() == Some(path) => {
                 crate::files::bytes(path, super::frames::MESSAGE_LIMIT, true)
                     .ok()
                     .and_then(|bytes| crate::files::module_text(bytes).ok())
-                    .map(|text| (super::navigation::uri(path), Rc::new(Open::new(text, None))))
+                    .map(|text| (super::navigation::uri(path), Rc::new(Open::saved(text))))
             }
             None => None,
         };
-        let text = self.prelude.as_ref().map(|(_, doc)| doc.text.as_str());
+        let text = self.prelude.as_ref().map(|(_, doc)| doc.text.source());
         let had_error = self.prelude_error.is_some();
         if !had_error && text == self.host.prelude.as_deref() {
             return;
         }
-        let closed = open.is_none().then(|| super::navigation::uri(path));
+        let closed = match open {
+            None => Some(super::navigation::uri(path)),
+            Some(_) if had_error => previous.filter(|uri| !self.docs.contains_key(uri)),
+            _ => None,
+        };
         self.host.prelude = text.map(str::to_owned);
         self.parse_prelude();
         self.dirty = self.docs.keys().cloned().collect();
@@ -392,6 +446,13 @@ impl Server {
             "textDocument/didSave" | "workspace/didChangeWatchedFiles"
         ) {
             diagnostics::refresh_saved(&mut self.reports);
+            self.preludes.parsed.get_mut().clear();
+            // A linked folder can change targets while the editor keeps the same URI.
+            for (uri, path) in &mut self.preludes.open {
+                if let Some(current) = super::navigation::file(uri) {
+                    *path = current;
+                }
+            }
             self.prelude_dirty |= params
                 .field("textDocument")
                 .string("uri")
@@ -402,13 +463,15 @@ impl Server {
                     .unwrap_or_default()
                     .iter()
                     .filter_map(|change| change.string("uri"))
-                    .any(|uri| self.is_prelude(uri));
-            for (uri, doc) in &mut self.docs {
+                    .any(|uri| self.is_prelude(uri))
+                // The watcher may spell the URI differently from the open buffer.
+                || self.prelude.as_ref().is_some_and(|(uri, _)| {
+                    self.docs.contains_key(uri) && !self.is_prelude(uri)
+                });
+            for doc in self.docs.values_mut() {
                 Rc::make_mut(doc).local.take();
-                if !self.dirty.contains(uri) {
-                    self.dirty.push_back(uri.clone())
-                }
             }
+            self.queue_checks(true);
             return;
         }
         let item = params.field("textDocument");
@@ -431,18 +494,35 @@ impl Server {
                 self.dirty = self.docs.keys().cloned().collect()
             }
             "textDocument/didChange" => {
-                let mut changes = params.field("contentChanges").as_list().unwrap_or_default();
-                if self.suspended.contains(uri)
+                let Some(mut changes) = params.field("contentChanges").as_list() else {
+                    if self.docs.contains_key(uri) {
+                        self.changed(uri);
+                        self.suspend(uri, LOST);
+                    }
+                    return;
+                };
+                let whole = |v: &Value| !v.contains("range") && !v.contains("rangeLength");
+                let suspended = self.suspended.contains(uri);
+                // A whole document supersedes even a lost edit in this batch.
+                // Ranges after it still apply in order to the new text.
+                if (suspended || changes.len() > 1)
                     && let Some(i) = changes
                         .iter()
-                        .rposition(|v| !v.contains("range") && v.string("text").is_some())
+                        .rposition(|v| whole(v) && v.string("text").is_some())
                 {
-                    self.open(uri, changes[i].string("text").unwrap(), version);
-                    changes = &changes[i + 1..]
+                    changes = &changes[i..];
+                    if suspended {
+                        self.open(uri, changes[0].string("text").unwrap(), version);
+                        changes = &changes[1..];
+                        if changes.is_empty() {
+                            return;
+                        }
+                    }
                 }
                 let Some(mut doc) = self.docs.remove(uri) else {
                     return;
                 };
+                self.changed(uri);
                 if self.prelude.as_ref().is_some_and(|(u, _)| u == uri) {
                     self.prelude = None;
                     self.prelude_dirty = true;
@@ -450,30 +530,29 @@ impl Server {
                 let editing = Rc::make_mut(&mut doc);
                 editing.names.take();
                 editing.symbols.take();
+                let limit = self.document_limit();
                 for change in changes {
                     let Some(text) = change.string("text") else {
                         self.suspend(uri, LOST);
                         return;
                     };
-                    let r = change.field("range");
-                    if r.as_record().is_some() {
+                    if whole(change) {
+                        editing.text = Text::from_editor(text.into())
+                    } else {
+                        let r = change.field("range");
                         let positions = position(r.field("start")).zip(position(r.field("end")));
                         if !positions.is_some_and(|(a, b)| editing.text.replace(a, b, text)) {
                             self.suspend(uri, LOST);
                             return;
                         }
-                    } else {
-                        editing.text = Text::new(text.into())
                     }
-                    if !self.fits(editing.text.units()) {
+                    if editing.text.units() > limit {
                         self.suspend(uri, SIZE);
                         return;
                     }
                 }
                 editing.version = version;
                 self.docs.insert(uri.into(), doc);
-                self.dirty.retain(|s| s != uri);
-                self.changed(uri);
             }
             _ => {}
         }
@@ -562,7 +641,7 @@ impl Server {
                     let Some(pos) = position(params.field("position")) else {
                         return Some(error(id, -32602, "Expected a position"));
                     };
-                    let offset = doc.text.offset(pos);
+                    let offset = doc.text.offset(pos).saturating_sub(doc.text.bom_units());
                     match method {
                         "textDocument/completion" => self.complete(uri, offset),
                         "textDocument/signatureHelp" => self
@@ -577,11 +656,28 @@ impl Server {
                                 ])
                             }),
                         _ => {
+                            let host = self
+                                .prelude
+                                .clone()
+                                .filter(|_| self.prelude_error.is_none());
+                            let by_path = super::navigation::ByPath::new(&self.docs);
+                            let prelude = |page: Option<&std::path::Path>| {
+                                if host.is_some() {
+                                    return host.clone();
+                                }
+                                let found = diagnostics::nearby(
+                                    &self.preludes,
+                                    page,
+                                    &by_path,
+                                    &self.environment,
+                                    &self.host,
+                                )?;
+                                found.parsed.as_ref().ok()?;
+                                Some((found.uri.clone(), found.open.clone()))
+                            };
                             let nav = super::navigation::Navigation::new(
                                 &self.docs,
-                                self.prelude
-                                    .clone()
-                                    .filter(|_| self.prelude_error.is_none()),
+                                &prelude,
                                 &self.host.module_paths,
                             );
                             if method == "textDocument/definition" {
@@ -616,14 +712,16 @@ impl Server {
                 } else {
                     " ".repeat(opts.integer("tabSize").unwrap_or(4).clamp(1, 16) as usize)
                 };
-                let (text, _) = formatter::format(doc.text.as_str(), &indent, 1);
-                if text == doc.text.as_str() {
-                    Value::list(vec![])
-                } else {
-                    array([object([
+                let source = doc.text.source();
+                match formatter::format_closed(source, &indent) {
+                    Some(text) if text != source => array([object([
                         ("newText", string(&text)),
-                        ("range", range(&doc.text, 0, doc.text.units())),
-                    ])])
+                        (
+                            "range",
+                            range(&doc.text, 0, doc.text.units() - doc.text.bom_units()),
+                        ),
+                    ])]),
+                    _ => Value::list(vec![]),
                 }
             }
             _ => return Some(error(id, -32601, &format!("Unknown method {method}"))),
@@ -631,19 +729,28 @@ impl Server {
         Some(outgoing(id, "result", result))
     }
 
-    fn index(&mut self, local: Option<&Rc<Local>>) -> Rc<Index> {
+    fn index(&mut self, local: Option<&Rc<Local>>, nearby: Option<&Rc<Nearby>>) -> Rc<Index> {
         let is_same = |known: &Option<Rc<Local>>| match (known, local) {
             (Some(a), Some(b)) => a.manifest == b.manifest,
             (None, None) => true,
             _ => false,
         };
-        if let Some((_, index)) = self.indexes.iter().find(|(known, _)| is_same(known)) {
+        let is_beside = |known: &Option<Rc<Nearby>>| match (known, nearby) {
+            (Some(a), Some(b)) => a.uri == b.uri && a.open.text.as_str() == b.open.text.as_str(),
+            (None, None) => true,
+            _ => false,
+        };
+        let mut indexes = self.indexes.iter();
+        if let Some((.., index)) = indexes.find(|(a, b, _)| is_same(a) && is_beside(b)) {
             return index.clone();
         }
-        self.indexes.retain(|(known, _)| {
+        self.indexes.retain(|(known, beside, _)| {
             known
                 .as_ref()
                 .is_none_or(|entry| Rc::strong_count(entry) > 1)
+                && beside
+                    .as_ref()
+                    .is_none_or(|entry| Rc::strong_count(entry) > 1)
         });
         let mut manifests = BTreeMap::new();
         catalog::with(|c| {
@@ -655,15 +762,24 @@ impl Server {
         });
         let known = local.map_or(&self.environment.libraries, |l| &l.libraries);
         manifests.retain(|name, _| known.has_library(name));
-        let bundled = catalog::with(|c| c.entries.iter().map(super::entries::Entry::bundled).collect());
+        let bundled = catalog::with(|c| {
+            c.entries
+                .iter()
+                .map(super::entries::Entry::bundled)
+                .collect()
+        });
         let index = Rc::new(Index::new(
             &self.host.name,
-            self.host.prelude.as_deref().unwrap_or_default(),
+            match nearby {
+                Some(found) if found.parsed.is_ok() => found.open.text.source(),
+                _ => self.host.prelude.as_deref().unwrap_or_default(),
+            },
             &self.host.prelude_docs,
             manifests.into_values(),
             bundled,
         ));
-        self.indexes.push((local.cloned(), index.clone()));
+        self.indexes
+            .push((local.cloned(), nearby.cloned(), index.clone()));
         index
     }
 
@@ -683,7 +799,14 @@ impl Server {
                 .and_then(|path| super::diagnostics::local(path, &self.environment).ok()?)
                 .map(Rc::new)
         });
-        let index = self.index(local.as_ref());
+        let nearby = diagnostics::nearby(
+            &self.preludes,
+            file.as_deref(),
+            &super::navigation::ByPath::new(&self.docs),
+            &self.environment,
+            &self.host,
+        );
+        let index = self.index(local.as_ref(), nearby.as_ref());
         let docs = super::navigation::ByPath::new(&self.docs);
         let resolve = |name: &str, from: Option<&str>| {
             super::diagnostics::resolve(
@@ -695,18 +818,22 @@ impl Server {
                 from,
             )
         };
+        let source = doc.text.source();
         let has_modules =
-            super::diagnostics::has_modules(file.as_deref(), doc.text.as_str(), &self.environment);
+            super::diagnostics::has_modules(file.as_deref(), source, &self.environment);
         let (units, symbols) = doc.symbols();
         answer(&Data {
-            source: doc.text.as_str(),
+            source,
             units,
             symbols,
             index: &index,
             hints: &self.host.hints,
             localized_keys: &|| self.localized_keys(),
             trust: self.environment.trust,
-            prelude: self.environment.prelude.as_ref(),
+            prelude: match &nearby {
+                Some(found) => found.parsed.as_ref().ok(),
+                None => self.environment.prelude.as_ref(),
+            },
             libraries: local
                 .as_ref()
                 .map_or(&self.environment.libraries, |l| &l.libraries),
@@ -803,8 +930,7 @@ impl Server {
                 && !self.suspended.contains(&saved)
                 && diagnostics::remove_saved(&mut self.reports, &saved)
             {
-                self.outgoing
-                    .retain(|message| message.field("params").string("uri") != Some(&saved));
+                self.drop_queued_diagnostics(&saved);
                 return Some(publish(&saved, None, Vec::new()));
             }
         }
@@ -842,6 +968,7 @@ impl Server {
                 &self.environment,
                 &self.host,
                 self.prelude_error.as_ref(),
+                &self.preludes,
             );
             self.publish_report(uri, found, stops)
         }
@@ -931,4 +1058,41 @@ fn publish(uri: &str, version: Option<i64>, diagnostics: Vec<Value>) -> Value {
         ("method", string("textDocument/publishDiagnostics")),
         ("params", params),
     ])
+}
+
+#[test]
+fn each_edit_must_fit_the_space_left_by_other_buffers() {
+    let mut server = Server {
+        initialized: true,
+        ..Server::default()
+    };
+    // Leave eight UTF-16 units across the session. Share the large test buffer.
+    let other = Rc::new(Open::saved("a".repeat((4 << 20) - 1)));
+    for i in 0..8 {
+        server.docs.insert(format!("untitled:{i}"), other.clone());
+    }
+    let uri = "untitled:edited";
+    server.open(uri, "🙂🙂🙂🙂", None);
+    assert_eq!(server.docs[uri].text.units(), 8);
+
+    let edit = |end, text: &str| {
+        let at = |character| pos(Position { line: 0, character });
+        let range = object([("start", at(0)), ("end", at(end))]);
+        object([("range", range), ("text", string(text))])
+    };
+    let change = |edits: [Value; 2]| {
+        object([
+            ("textDocument", object([("uri", string(uri))])),
+            ("contentChanges", array(edits)),
+        ])
+    };
+    let method = "textDocument/didChange";
+    server.notify(method, &change([edit(2, ""), edit(0, "ab")]));
+    assert_eq!(server.docs[uri].text.as_str(), "ab🙂🙂🙂");
+    // The second edit would bring the document back to the limit.
+    server.notify(method, &change([edit(0, "x"), edit(1, "")]));
+    assert_eq!(server.refused, [(uri.to_owned(), SIZE)]);
+    server.discard("untitled:0");
+    server.open(uri, "xab🙂🙂🙂", None);
+    assert_eq!(server.docs[uri].text.units(), 9);
 }

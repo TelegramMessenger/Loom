@@ -1,15 +1,16 @@
 # Runtime proof v1
 
+The Swift recorder `loom-runtime-record` is no longer in the repository, so the commands below that call it can't be run.
+
 From the checkout on macOS or Linux, build one tool at a time.
 
 ```sh
-CARGO_TARGET_DIR=../out/rust cargo build --offline --release -j 6 --manifest-path rust/Cargo.toml -p loom-bridge
+CARGO_TARGET_DIR=../out/rust cargo build --offline --release -j 6 --manifest-path rust/Cargo.toml -p loom-bridge --features page-tests
 LOOM_RUST_LIBRARY="$PWD/../out/rust/release" LOOM_PORTABLE=1 LOOM_RUNTIME_PROOF=1 CLANG_MODULE_CACHE_PATH="$PWD/../out/clang" swift build -j 6 -c release --disable-sandbox --scratch-path ../out/swift --cache-path ../out/cache --config-path ../out/config --security-path ../out/security -Xswiftc -num-threads -Xswiftc 1 --product loom-runtime-record
 CARGO_TARGET_DIR=../out/rust cargo build --release -j 6 --manifest-path rust/Cargo.toml -p loom-runtime-proof
-python3 rust/runtime-proof/corpus.py smoke
 ```
 
-The executable is development-only. The corpus driver runs two independent processes. Pass `--candidate /path/to/rust-recorder` to substitute an executable backed by loom-runtime. Each engine takes `record BUNDLE` and writes only the transcript to stdout. Diagnostics go to stderr and failures return nonzero. Compare individual bundles with `loom-runtime-proof REFERENCE CANDIDATE BUNDLE...`.
+The executable is development-only. Each engine takes `record BUNDLE` and writes only the transcript to stdout. Diagnostics go to stderr and failures return nonzero. Compare individual bundles with `loom-runtime-proof REFERENCE CANDIDATE BUNDLE...`.
 
 ## Replay inputs
 
@@ -21,8 +22,6 @@ Record open after immediate deliveries, then every step. Indices are zero-based.
 
 A logical replay plan may contain `{"op":"resize","width":160,"height":360}`.
 Both dimensions are finite points in 1…2048. The operation resizes the existing view without advancing the clock, reopening the document, or changing script. The project host header retains the initial size. The binary command argument is a list of two binary64 values; later projections use the new viewport until the next resize or open. An actual size change uses the Rust host presentation path, so document-bound width and height receive the new size in whole points. Repeating the same size does not publish again. Use `project` for checks involving layout-bound state: the standalone `core` command does not present a page. This is a logical proof, not a device pixel capture.
-
-To check a live adaptive layout, build the Swift recorder and Rust proof-session and run `python3 -B rust/runtime-proof/check_resize.py path/to/loom-runtime-record path/to/proof-session`. The test checks all four channels on every frame: adaptive choice and retained state, nested clipping, and viewport-bound slots. Negative controls change one dimension, supply an invalid value, or change its wire type without changing the observations.
 
 ## Transcript
 
@@ -38,43 +37,26 @@ Each UTF-8 row has four fields separated by ASCII TAB and ends with LF. The fiel
 Run the following from the checkout after the Swift build. The decoder is the existing example in the runtime crate. Its six fields check slot, function, expression, action and node counts and the root index against model.tsv. Full step comparison requires an executable implementing the record protocol.
 
     CARGO_TARGET_DIR=../out/rust cargo build --release -j 6 --manifest-path rust/Cargo.toml -p loom-runtime --example decode --example proof-session
-    python3 -B rust/runtime-proof/corpus.py all --telegram /path/to/prland --rust-decoder ../out/rust/release/examples/decode --rust-session ../out/rust/release/examples/proof-session
-    python3 -B rust/runtime-proof/bench.py
-
-The `local` and `all` selections take the gallery pages from a checkout of [TelegramMessenger/Loom-demo](https://github.com/TelegramMessenger/Loom-demo): set `LOOM_DEMOS_DIR` to it. Its commit is written to `generated/loom-demo-commit`.
-
-Results go to ../out/proof. The corpus includes Telegram modules, English localization, tests and mocks, gallery sources and their modules, runtime fuzz samples and seeded layout benchmark pages. Paths identify source and binary inputs independently. results.jsonl records each page and bundle, preparation or playback error, observed parity, failed assertions and optional Rust decoder result.
 
 The proof host assigns consecutive timer-handle suffixes starting at 1 within each script. Unmocked theme.key yields 1 for light and 2 for dark. Unmocked time.media returns the script clock in seconds. Generated layout benchmark dimensions are capped at the test host's 2,048-point limit. Scene rasters, host windows, native resources and device compositor output are outside this projection.
-
-The benchmark uses five fresh processes per page. bench BUNDLE returns four tab-separated fields per step (index, operation, elapsed nanoseconds, current whole-process resident bytes). Timings exclude transcript formatting. The list workload uses the seeded 3,000-chat benchmark and changes the connection string once. The game bundle uses the g3d-lighting gallery scene with orbiting point lights and shadows. The recorder draws no 3D pictures. Replay the same bundles with bench.py --prepared --recorder PATH.
 
 ## Comparing Rust session state
 
 The advance operation carries the absolute script time in seconds as binary64. This includes frame steps and explicit fixture advances. Rust passes that time to Event::Clock.
 
-`loom-runtime-record core BUNDLE | proof-session BUNDLE` replays resolved fixture inputs in the Rust crate. Swift sends one frame after each script step. Rust decodes the original page.loomb, opens a fresh Session per script and compares every named slot with the expected state. Open uses scenario overrides. Set and handler inputs go through Session::step. The values of one set go in the order of their names, each in a step of its own, and element onChange actions run after the last one, as in Swift; `check_set_turns.py RECORDER PROOF_SESSION` checks it. Idle and observation steps use an empty event batch. Unsupported events and state differences invalidate that script until its next open. results.jsonl records the first affected step and property or operation. The corpus reports state matches separately from full transcript matches and exits nonzero for gaps in either comparison.
+`loom-runtime-record core BUNDLE | proof-session BUNDLE` replays resolved fixture inputs in the Rust crate. Swift sends one frame after each script step. Rust decodes the original page.loomb, opens a fresh Session per script and compares every named slot with the expected state. Open uses scenario overrides. Set and handler inputs go through Session::step. The values of one set go in the order of their names, each in a step of its own, and element onChange actions run after the last one, as in Swift. Idle and observation steps use an empty event batch. Unsupported events and state differences invalidate that script until its next open. results.jsonl records the first affected step and property or operation. The corpus reports state matches separately from full transcript matches and exits nonzero for gaps in either comparison.
 
 Each frame begins with its little-endian UInt32 payload size, followed by three values in order: operation string, arguments and expected state record. One byte selects the value type: 0 null, 1 false, 2 true, 3 signed Int64, 4 binary64, 5 UTF-8 string, 6 list, 7 record, 8 span run list. Numbers are little-endian. Strings, lists and records carry a UInt32 byte, element or pair count respectively. Records contain alternating string keys and values sorted by UTF-8 key bytes. The argument to open or set is a record. A handler receives a list beginning with its name. The Swift reference supplies only the inputs to Rust operations. Expected state is read for comparison after Rust executes the operation.
 
 ## Full Rust comparison
 
-Use the same Release builds and the existing corpus manifest. Run from the checkout.
-
-    python3 -B rust/runtime-proof/replay.py
-    python3 -B rust/runtime-proof/bench.py --prepared --rust ../out/rust/release/examples/proof-session
-
-The replay driver selects only completed Swift recordings. It stages references beneath the manifest's projection directory. Use --prepare-only to refresh them and --prepared to reuse them with a new runtime build. results.jsonl lists the first failing step, channel and property or error, plus matching step counts per channel. The command exits nonzero for any gap. An incomplete script resumes at its next open. A page matches when all scheduled steps agree in all four channels.
-
 The project command takes a bundle and an empty host file. Each script writes a length-prefixed core value to that file containing step count, width, height, dark mode, host calls, right-to-left direction and an optional record of scenario translations. Each call carries name, kind, arguments, answer presence, value and optionally the raw mock response for delayed deliveries. For pure calls, the optional final field marks a scripted sequence, the live media clock or a fixed media reply with the strings `sequence`, `clock` and `fixed`. Stdout alternates a framed core command and a framed UTF-8 transcript for each step. Length prefixes are little-endian UInt32. The driver stores this stream in steps.gz. To replay one page, decompress it into the standard input of proof-session BUNDLE project HOSTS. The driver supplies the English strings table for profile pages and Swift grapheme offsets for non-ASCII initials in seeded chat lists.
 
-Rust receives the resolved inputs and mock responses. It executes Session events, matches subscription and await arguments, runs scheduled replies on the script clock and lays out with the portable cell measurer. Without CoreText the Swift recorder answers text.measure, text.size and text.drawingSize with the same cells. `check_text_sizes.py SWIFT_RECORDER PROOF_SESSION` checks these answers. The layout engine uses two pixels per point. The paint grid uses one. Comparison uses typed slots, element paths with kind, node, frame and scroll geometry, ordered logical paint rows. Element kind names follow Rust's lowercase variant spelling. Coordinates and paint values retain their original binary64 bits. Device pixels and scene rasters are outside the comparison. The fourth one is described under Comparing the calls.
-
-The Rust benchmark uses five fresh processes for the same prepared chat list. It calls Page::open and Page::step with the decoded event inputs, checks the scroll offset and samples process RSS immediately after opening. The driver reads the benchmark commands outside timed sections. Raw results go to rust-samples.json beside Swift's samples.json. Scene3D layout can replay through the runtime. Measuring the 3D frame requires a connected scene driver that produces raster pixels.
+Rust receives the resolved inputs and mock responses. It executes Session events, matches subscription and await arguments, runs scheduled replies on the script clock and lays out with the portable cell measurer. Without CoreText the Swift recorder answers text.measure, text.size and text.drawingSize with the same cells. The layout engine uses two pixels per point. The paint grid uses one. Comparison uses typed slots, element paths with kind, node, frame and scroll geometry, ordered logical paint rows. Element kind names follow Rust's lowercase variant spelling. Coordinates and paint values retain their original binary64 bits. Device pixels and scene rasters are outside the comparison. The fourth one is described under Comparing the calls.
 
 ### Native locale service
 
-The replay driver starts its Release Swift recorder in `locale` mode on the first unresolved locale query. The process serves batches for the lifetime of the projection. An explicit `--locale-host PATH` or `LOOM_PROOF_LOCALE_HOST` selects another installation of the same service. The host inherits the recorder's locale and time zone.
+`LOOM_PROOF_LOCALE_HOST` names the program that answers locale queries. It starts in `locale` mode on the first unresolved query and serves batches for the lifetime of the projection. The program inherits the locale and time zone.
 
 Each request is one JSON line containing an array of queries. A query is an array beginning with the numeric opcode and followed by its arguments. Strings have an s prefix, signed decimal integers an i prefix and hexadecimal IEEE binary64 bit patterns a d prefix. Record keys, booleans and null use their JSON representations. The reply uses the existing length-prefixed CoreValue encoding. It contains one array of scalar Foundation fields per query, in the same order. The service receives only the arguments supplied by Rust.
 
@@ -87,10 +69,6 @@ The full Rust comparison has a fourth channel, calls. After every step it compar
 * the source subscriptions, with name, arguments and count. Their order within a step is not compared.
 
 Pure functions are left out, and so are theme.scale, theme.components and time.cancelAwaits, which the Swift recorder answers itself. A cancelled await is the call await.cancel with the name and the arguments of the call that was cancelled. A call without a reply is in the list as any other call. A difference doesn't end the script, so the other four channels are still compared.
-
-    python3 -B rust/runtime-proof/check_calls.py ../out/swift/release/loom-runtime-record ../out/rust/release/examples/proof-session
-
-The check records one page in Swift and replays it on changed pages that draw the same: another flag, a lost call or event, a call made twice, two calls or a call and an event swapped, and an await that isn't cancelled. Each has to fail in calls while every frame and drawing stays equal.
 
 ## Keys and the focus
 

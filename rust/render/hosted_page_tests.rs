@@ -328,9 +328,7 @@ impl Page {
             assert_eq!(self.observe(&[text("slideRows"), list(&slides)]), [1]);
             self.tick();
         }
-        window::loom_host_page_begin_at(now);
-        window::loom_host_scene_parts(false);
-        window::loom_host_page_part(0, 0);
+        window::loom_host_page_begin_at(now, false, false, 0, true, false);
         if let Some((around, name)) = &mut self.around {
             around.frame(now);
             let name = std::ffi::CString::new(format!("\u{1f}{}:{name}", around.id)).unwrap();
@@ -338,7 +336,7 @@ impl Page {
         }
         let whole = self.whole();
         let [width, height] = whole.size.map(|side| side as f32);
-        assert!(window::loom_host_page_place(whole.id, width, height, whole.scale as f32, 0., 0., 1., 1., false, BACKGROUND, c"".into(), 0., 0., 0, 0, 0, None));
+        assert!(window::loom_host_page_place(whole.id, width, height, whole.scale as f32, 0., 0., 1., 1., false, BACKGROUND, c"".into(), 0., 0., 0, 0, 0).success);
     }
 }
 
@@ -377,7 +375,7 @@ fn film(page: Page, steps: Vec<Step>) -> (Page, Vec<Vec<String>>, Vec<u8>) {
         })
     }
     extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
     extern "C" fn key(_: u32, _: u32, _: u32) {}
     let whole = page.whole();
     let ([width, height], scale) = (whole.size.map(|side| side as f32), whole.scale as f32);

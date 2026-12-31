@@ -5,15 +5,12 @@ import LoomCoreAnimation
 import LoomCoreAnimationCA
 
 class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, LoomImageLayerHost, LoomShaderHost, LoomGlassHost {
-    weak var hostView: LoomHost?, mediaVisibilityView: LoomHost?
-    var mediaOwnerView: LoomHost? { mediaVisibilityView ?? hostView }
+    weak var hostView: LoomHost?
     var theme: LoomTheme { didSet { themeGeneration &+= 1; suppliedWallpaper = nil } }
     var isPiece = false
     private(set) lazy var screenWallpapers = NSHashTable<Element>.weakObjects()
     var materialTint: (value: Value, generation: Int, color: CGColor)?
     private(set) var themeGeneration = 0
-    let boundLayers = LoomThemeBindings<LoomLayer>()
-    var themeBindings: [LoomLayer?] { boundLayers.slots }
     var readsThemeWallpaper = false
     var suppliedWallpaper: (mode: LoomWallpaperMode?, phase: Int)?
     var detaches = 0, renders = 0, placements = 0
@@ -58,7 +55,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     let followHub = LoomFollowHub()
     private(set) lazy var pausedLayers = NSHashTable<CALayer>.weakObjects()
     var createdSincePause: [CALayer] = []
-    var slideCurve: LoomCurve?
     var slideSerial = 0
     var controls: [ObjectIdentifier: Element] = [:]
     var mediaFrames: [ObjectIdentifier: (frame: CGRect, host: CALayer)] = [:]
@@ -72,13 +68,11 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
             if blendingGlassGroupCount > 0 { placeGlassGroups(blendingOnly: true) }
         }
     }
-    var navigating = false
     var quietAppears = false
     var textSystem: TextSystem?
     var pagers = false
 
-    var glassPoolBox = LoomGlassPoolBox()
-    var glassPool: [LoomGlassKey: [LoomGlass]] { get { glassPoolBox.items } set { glassPoolBox.items = newValue } }
+    var glassPool: [LoomGlassKey: [LoomGlass]] = [:]
     private(set) lazy var hostedGlassPool = LoomHostedGlassPool<LoomHostedGlassSlot>()
     var glassFactory: LoomGlassFactory?, glassGroupFactory: LoomGlassGroupFactory?
     private(set) lazy var glassTierPool = LoomGlassTierPool<LoomGlassTier>()
@@ -146,13 +140,12 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
         }
     }
 
-    var mediaDust: NSHashTable<LoomMediaDustLayer>?, particleEmitters: NSHashTable<LoomEmitterLayer>?
+    var particleEmitters: NSHashTable<LoomEmitterLayer>?
     var dustFrozen = false {
         didSet {
             guard dustFrozen != oldValue else { return }
             (hostView as? LoomView)?.rustPage?.surfaceChanged()
             for t in spoilerLayers.allObjects { t.dustFrozen = dustFrozen }
-            for d in mediaDust?.allObjects ?? [] { d.windowFrozen = dustFrozen }
             for emitter in particleEmitters?.allObjects ?? [] { SpoilerDust.freeze(emitter, dustFrozen) }
         }
     }
@@ -264,29 +257,8 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
         }
     }
 
-    func slideAdditively(_ l: CALayer, from: CGPoint, to: CGPoint, curve: LoomCurve) {
-        (l as? LoomLayer)?.mayMove = true
-        let a = curve.animation(keyPath: "position", from: NSValue(point: CGPoint(x: from.x - to.x, y: from.y - to.y)), to: NSValue(point: .zero), additive: true)
-        slideSerial &+= 1
-        l.add(a, forKey: "loom.slide.\(slideSerial)")
-    }
-
     var prefersSharedTextRasters = false
-    weak var images: LoomImageSource? {
-        didSet { if images !== oldValue { imageHandoff.removeAll() } }
-    }
-
-    var imageHandoff = LoomImageHandoff<Any>()
-
-    func handedOffImage(for key: LoomSourceImageKey, source: LoomImageSource) -> Any? {
-        guard !imageHandoff.isEmpty, source === images else { return nil }
-        return imageHandoff.contents(for: key, identity: source.contentIdentity(key.name))
-    }
-
-    func handedOffResize(for key: LoomSourceImageKey, source: LoomImageSource) -> (key: LoomSourceImageKey, contents: Any)? {
-        guard !imageHandoff.isEmpty, source === images else { return nil }
-        return imageHandoff.otherSize(of: key, identity: source.contentIdentity(key.name))
-    }
+    weak var images: LoomImageSource?
 
     private lazy var pendingImages = NSHashTable<ImageLayer>.weakObjects()
     private(set) var hasPendingImagePriorities = false
@@ -415,8 +387,4 @@ extension LoomPageLayers: LoomPausedLayerStore {
         guard let layer = layer as? CALayer else { return }
         pausedLayers.add(layer)
     }
-}
-
-final class LoomGlassPoolBox {
-    var items: [LoomGlassKey: [LoomGlass]] = [:]
 }

@@ -205,6 +205,27 @@ fn software_letters_use_the_prepared_page_without_a_window() {
 }
 
 #[test]
+fn software_pictures_show_what_stands_behind_the_letters() {
+    let shown = |span: &str, scale: f32| {
+        let source = format!(r##"Text(spans: [["text": "Longer text\nHi", "color": "#00000000"{span}]]).font(size: 12)"##);
+        let image = software_text_page(&scroll_document(&source), scale).unwrap();
+        image.bgra().as_chunks::<4>().0.iter().filter(|pixel| pixel[3] > 0).copied().collect::<Vec<_>>()
+    };
+    for scale in [1., 2.] {
+        let count = |pixels: &[[u8; 4]], color: [u8; 4]| pixels.iter().filter(|&&pixel| pixel == color).count();
+        assert!(shown("", scale).is_empty(), "{scale}");
+        let yellow = [0x66, 0xcc, 0xff, 255];
+        let lines = count(&shown(r##", "background": "#ffcc66""##, scale), yellow);
+        let block = count(&shown(r##", "background": "#ffcc66", "block": true"##, scale), yellow);
+        assert!(lines > 0 && block > lines, "{scale} {lines} {block}");
+        let quote = shown(r##", "quote": ["id": "q", "color": "#2266ff", "secondary": "#ffaa11", "tertiary": "#44aa77"]"##, scale);
+        for color in [[0xff, 0x66, 0x22, 255], [0x11, 0xaa, 0xff, 255], [0x77, 0xaa, 0x44, 255]] {
+            assert!(count(&quote, color) > 0, "{scale} {color:?}");
+        }
+    }
+}
+
+#[test]
 fn a_shot_needs_no_pictures_and_views_of_the_app_and_a_comparison_refuses_the_page() {
     use loom_render::{scene_drawing::SceneDrawing, software::paint_on_background};
     let hex = concat!(
@@ -1977,7 +1998,7 @@ fn a_picture_fades_out_inside_a_stretched_stack() {
     use media::named_pictures::{HostPicture, loom_host_page_image_source};
 
     thread_local! { static PICTURE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
-    extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+    extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
         HostPicture { id: PICTURE.get(), width: 16., height: 12., ..Default::default() }
     }
     let hex = concat!(
@@ -2023,7 +2044,7 @@ fn a_picture_that_leaves_stays_under_what_was_above_it() {
     use loom_render::runtime::PageEvent;
     use media::named_pictures::{HostPicture, loom_host_page_media_source};
     thread_local! { static CAT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
-    extern "C" fn cat(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+    extern "C" fn cat(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
         HostPicture { id: CAT.get(), width: 2., height: 2., ..Default::default() }
     }
     let _guard = media::tests::exclusive();
@@ -2424,6 +2445,7 @@ fn with_host_picture<T>(id: u32, picture: [f64; 2], show: impl FnOnce() -> T) ->
         _: f64,
         _: f64,
         _: u32,
+        _: u64,
     ) -> HostPicture {
         let (id, [width, height]) = PICTURE.get();
         HostPicture {
@@ -2932,7 +2954,10 @@ struct HostImages {
 
 thread_local! { static HOST_IMAGES: std::cell::RefCell<HostImages> = Default::default(); }
 
-extern "C" fn host_image(_: safer_ffi::prelude::char_p::Raw, _: safer_ffi::prelude::char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> media::named_pictures::HostPicture {
+extern "C" fn host_image(_: safer_ffi::prelude::char_p::Raw, _: safer_ffi::prelude::char_p::Raw, _: f64, _: f64, scale: f64, _: u32, _: u64) -> media::named_pictures::HostPicture {
+    if scale == 0. {
+        return Default::default();
+    }
     HOST_IMAGES.with_borrow_mut(|host| {
         host.asked += 1;
         if host.shade == 0 && host.shared == 0 {
@@ -3696,7 +3721,7 @@ fn same_pixels_after_reusing_rounded_blurred_rows() {
     use safer_ffi::prelude::char_p;
     use std::cell::Cell;
     thread_local! { static ID: Cell<u32> = const { Cell::new(0) }; }
-    extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+    extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
         HostPicture { id: ID.get(), width: 20., height: 40., ..Default::default() }
     }
     let hex = concat!(
@@ -3984,7 +4009,7 @@ fn a_blurred_picture_keeps_its_round_corners_and_the_background_of_its_view() {
 
     const VECTOR: f64 = 24.;
     thread_local! { static PICTURES: Cell<[u32; 2]> = const { Cell::new([0; 2]) }; }
-    extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, width: f64, _: f64, _: f64, _: u32) -> HostPicture {
+    extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, width: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
         let is_vector = width == VECTOR;
         HostPicture { id: PICTURES.get()[usize::from(is_vector)], width: 20., height: 20., ticket: u64::from(is_vector), ..Default::default() }
     }
@@ -4564,7 +4589,7 @@ fn leaving_pictures(scale: f32) {
     use std::cell::Cell;
 
     thread_local! { static HANDLE: Cell<u32> = const { Cell::new(0) }; }
-    extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+    extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32, _: u64) -> HostPicture {
         HostPicture { id: HANDLE.get(), width, height, ..Default::default() }
     }
 
@@ -5426,7 +5451,7 @@ fn the_emoji_and_pictures_of_a_text_are_drawn_where_swift_draws_them() {
     use safer_ffi::prelude::char_p;
 
     thread_local! { static PICTURE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
-    extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+    extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
         HostPicture { id: PICTURE.get(), width: 16., height: 12., ..Default::default() }
     }
 
@@ -6005,6 +6030,42 @@ fn a_search_field_tells_its_letters_at_rest_while_it_still_slides() {
 }
 
 #[test]
+fn a_field_tells_each_word_of_a_text_without_spaces() {
+    use super::super::desktop_field::laid_speech;
+    use loom_render::{
+        page_text::{field::TextEdit, field_display::FieldUpdate},
+        runtime::{PageEvent, PageInput, SlotId, StateInput, TimedInput},
+    };
+    let hex = "4c4f4f4d0400030001740446696e64000101050000000001240003210005022502000a00039003000000000700";
+    let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+    let _guard = media::tests::exclusive();
+    let mut capture = Capture::open(200., 40., 1.).unwrap();
+    let mut measure = DesktopMeasurer::new(1.);
+    let mut surface = PageSurface { viewport: Size { width: 200., height: 40. }, accessibility: true, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
+    let identity = page.snapshot().unwrap().session.instances()[0].identity;
+    let mut native = NativePage::default();
+    for (text, words) in [("say 我们明天去北京", &[0, 4, 6, 8, 9][..]), ("新しい写真", &[0, 3]), ("ภาษาไทยง่าย", &[0, 4, 7]), ("two words", &[0, 4])] {
+        surface.now += 1.;
+        let edit = TextEdit::new(text, 0, false);
+        let update = PageInput::Field(FieldUpdate { identity, edit: &edit, key_window: true });
+        let inputs = [PageInput::Focus(Some(0)), update].map(|event| TimedInput { time: surface.now, event });
+        let (snapshot, _) = page.step_inputs(&[PageEvent::Set(SlotId(0), StateInput::Text(text))], &inputs, surface, &mut measure, |_, _, _| unreachable!()).unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let field = snapshot.spoken_field(0).unwrap().unwrap();
+        let ways = [
+            native.field_speech(&snapshot, 0).unwrap(),
+            NativePage::default().field_speech(&snapshot, 0).unwrap(),
+            laid_speech(snapshot.layout, identity, &field),
+        ];
+        for told in ways.map(Option::unwrap) {
+            assert_eq!(told.runs.runs().flat_map(|run| run.words.to_vec()).collect::<Vec<_>>(), words, "{text}");
+        }
+    }
+}
+
+#[test]
 fn the_menu_of_a_field_is_drawn_where_its_rows_are() {
     use loom_render::{Frame, edit_menu::EditCommand, page_text::field::TextEdit, runtime::Point};
     let hex = concat!(
@@ -6520,6 +6581,92 @@ fn words_written_without_spaces_are_cut_as_in_swift() {
     ] {
         assert_eq!(words(text), cuts, "{text}");
     }
+}
+
+#[test]
+fn the_editor_takes_the_words_of_the_mac_in_texts_without_spaces() {
+    use super::super::desktop_field::words;
+    use loom_render::text::editor::{Editor, Layout, Selection, Settings, Words};
+    let words = Words::Dictionary(words);
+    let open = |text: &str| {
+        let units: Vec<_> = text.encode_utf16().collect();
+        let mut editor = Editor::new(Layout::new(Settings {
+            width: 200.,
+            ..Settings::default()
+        }));
+        editor
+            .layout
+            .replace(0..0, &units, [(units.len(), Default::default())]);
+        editor
+    };
+    let step = |editor: &mut Editor, at, name: &str| {
+        editor
+            .moved(
+                &Selection {
+                    anchor: at,
+                    head: at,
+                    ..Selection::default()
+                },
+                name,
+                0.,
+                &words,
+            )
+            .unwrap()
+    };
+    let mut asked = 0;
+    for line in include_str!("../runtime/tests/fixtures/editor-words.txt").lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        let text = fields[0].replace("\\n", "\n");
+        let numbers = |field: &str| {
+            field
+                .split([' ', ':'])
+                .map(|n| n.parse::<usize>().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let mut editor = open(&text);
+        editor.editing.mac = true;
+        let mut walk = |mut at, name, count| {
+            (0..count)
+                .map(|_| {
+                    at = step(&mut editor, at, name).head;
+                    at
+                })
+                .collect::<Vec<_>>()
+        };
+        let [ahead, behind] = [1, 2].map(|at| numbers(fields[at]));
+        assert_eq!(walk(0, "moveWordForward:", ahead.len()), ahead, "{text}");
+        assert_eq!(
+            walk(
+                text.encode_utf16().count(),
+                "moveWordBackward:",
+                behind.len()
+            ),
+            behind,
+            "{text}"
+        );
+        for word in numbers(fields[3]).chunks(3) {
+            let found = step(&mut editor, word[0], "selectWord:");
+            assert_eq!([found.anchor, found.head], word[1..], "{text} {}", word[0]);
+            asked += 1;
+        }
+    }
+    assert_eq!(asked, 200);
+    let mut editor = open("我们公园\n\n \n。\n散步公园");
+    assert_eq!(step(&mut editor, 10, "moveWordBackward:").head, 2);
+    assert_eq!(step(&mut editor, 4, "moveWordForward:").head, 12);
+    let mut erased = |at, name| {
+        editor.erased(
+            &Selection {
+                anchor: at,
+                head: at,
+                ..Selection::default()
+            },
+            name,
+            &words,
+        )
+    };
+    assert_eq!(erased(14, "deleteWordBackward:"), Some(12..14));
+    assert_eq!(erased(0, "deleteWordForward:"), Some(0..2));
 }
 
 #[test]
@@ -7298,7 +7445,7 @@ fn played_frames(players: &mut resources::MediaPlayers, pictures: &[(u64, &str, 
         loops += 1;
         true
     });
-    (players.moves(), players.waits(true), loops)
+    (players.moves() || players.next_frame().is_some(), players.waits(true), loops)
 }
 
 fn load_frames(players: &mut resources::MediaPlayers, element: u64, name: &str, key: &[u8], frames: u32, sent: usize) {
@@ -7551,7 +7698,7 @@ fn ten_equal_frames_emoji_of_a_text_ask_once_and_stand_where_still_ones_do() {
     use safer_ffi::prelude::char_p;
 
     thread_local! { static PICTURE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
-    extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+    extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
         HostPicture { id: PICTURE.get(), width: 16., height: 16., ..Default::default() }
     }
 
@@ -8175,7 +8322,7 @@ fn one_fling_crosses_prepared_rows_in_a_chat_and_the_chat_list() {
     }
 }
 
-fn step_hosted_ring(source: &str, side: f32, background: u32, start: f64, paced: Option<f64>, part: bool, advance: bool) -> Option<image::RgbaImage> {
+fn step_hosted_ring(source: &str, side: f32, background: u32, start: f64, part: bool) -> image::RgbaImage {
     use crate::desktop::{stage, window::staged_at};
     use desktop_page::{DesktopPage, Placing};
     let _guard = media::tests::exclusive();
@@ -8201,23 +8348,23 @@ fn step_hosted_ring(source: &str, side: f32, background: u32, start: f64, paced:
         stage::begin(bounds, 1.);
         assert!(DesktopPage::default().put(presenter.scene.as_ref().unwrap(), bounds, place).unwrap());
         let ring = stage::end();
-        if now == start || advance && now == start + 0.3 {
+        if now == start || now == start + 0.3 {
             let scene = snapshot.display.drawing().unwrap();
             let plays = ring.visible_parts().next().is_some();
-            assert_eq!((scene.wake, scene.next_wake(), plays), (paced, paced.or(part.then_some(1. / 60.)), part), "{source}");
-            let (frame, due) = page.schedule_without(true);
-            assert_eq!(frame, paced.is_some(), "{source}");
-            if let Some(wait) = paced {
-                assert!(now < due && due <= now + wait, "{source}: {due}");
-            } else {
+            assert_eq!((scene.wake, scene.next_wake(), plays), (None, Some(1. / 60.), part), "{source}");
+            assert_eq!(presenter.turns, part, "{source}");
+            let (frame, due) = page.schedule_without(presenter.turns);
+            assert_eq!(frame, !part, "{source}");
+            if part {
                 assert_eq!(due, f64::INFINITY, "{source}");
+            } else {
+                assert!(now < due && due <= now + 1. / 60., "{source}: {due}");
             }
         }
         ring
     };
     draw(&mut capture, 0.);
     let ring = draw(&mut capture, start);
-    if !advance { return None; }
     let before = capture.present(ring.clone()).unwrap();
     let moved = if part {
         let stepped = ring.step(ring.time + 0.3).unwrap();
@@ -8230,28 +8377,28 @@ fn step_hosted_ring(source: &str, side: f32, background: u32, start: f64, paced:
     assert_ne!(picture, before);
     let fresh = draw(&mut capture, start + 0.3);
     assert_eq!(picture, capture.present(fresh).unwrap());
-    Some(picture)
+    picture
 }
 
 #[test]
 fn the_host_turns_the_radial_ring_without_the_screen() {
     for marks in ["", ", clockwise: false"] {
         let source = format!(r#"ZStack {{ RadialProgress("impossible", progress: 0.3{marks}) }}.frame(width: 60, height: 60)"#);
-        step_hosted_ring(&source, 60., 0, 1.5, None, true, true).unwrap();
+        step_hosted_ring(&source, 60., 0, 1.5, true);
     }
 }
 
 #[test]
-fn the_host_turns_the_cutout_ring_without_the_screen() {
+fn the_cutout_ring_still_turns_when_effects_are_disabled() {
     let source = r##"ZStack { RadialProgress("impossible", progress: 0.3, cutout: true).background("#3390ec") }.frame(width: 60, height: 60)"##;
-    step_hosted_ring(source, 60., 0, 1.5, None, true, true).unwrap();
+    step_hosted_ring(source, 60., 0, 1.5, false);
 }
 
 #[test]
 fn the_host_turns_the_ring_without_the_screen() {
     let source = r##"state progress = nil
 ZStack(alignment: .topLeading) { InfiniteProgress(nil, lineWidth: 8).color("#ff0000").frame(width: 100, height: 100) }.frame(width: 100, height: 100)"##;
-    let picture = step_hosted_ring(source, 100., 0xffffffff, 0.6, None, true, true).unwrap();
+    let picture = step_hosted_ring(source, 100., 0xffffffff, 0.6, true);
     let red: Vec<_> = (0..720).map(|step| {
         let angle = (f64::from(step) / 2. - 90.).to_radians();
         let x = (50. + angle.cos() * 46.) as u32;

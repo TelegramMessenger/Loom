@@ -112,7 +112,7 @@ pub(super) fn translate_glass(effect: &gpui::BackdropEffect, by: Point<gpui::Sca
             EffectStep::Compute { entry: "lg_capture", bindings, .. } if matches!(bindings[0], EffectBinding::Frame) => shift(&mut bindings[2], CAPTURE_ORIGIN, -1.),
             EffectStep::Draw { target, area, fragment, bindings, .. } => {
                 let frame = *target == EffectTarget::Frame;
-                if matches!(*fragment, "keep_frag" | "mix_frag") {
+                if matches!(*fragment, "keep_frag" | "mix_frag" | "tinted_rim_frag") {
                     if fractional {
                         return None;
                     }
@@ -120,7 +120,10 @@ pub(super) fn translate_glass(effect: &gpui::BackdropEffect, by: Point<gpui::Sca
                     if let (true, Some(bounds)) = (frame, area) {
                         *bounds = *bounds + whole;
                     }
-                    if let EffectBinding::Uniform(values) = &mut bindings[2] {
+                    if *fragment == "tinted_rim_frag" {
+                        shift(&mut bindings[2], CANVAS_ORIGIN, -1.);
+                    }
+                    if let EffectBinding::Uniform(values) = bindings.last_mut()? {
                         let pair = &mut Rc::make_mut(values)[0..2];
                         pair[0] += whole.x.as_f32();
                         pair[1] += whole.y.as_f32();
@@ -168,11 +171,11 @@ pub(super) fn mix_glass(glass: &mut crate::desktop::glass::Glass, alpha: f32) ->
     use gpui::{BackdropEffect, EffectBinding, EffectStep};
 
     let effect = &glass.effect;
-    if effect.steps.iter().any(|s| matches!(s, EffectStep::Draw { fragment: "mix_frag", .. })) {
+    if effect.steps.iter().any(|s| matches!(s, EffectStep::Draw { fragment: "mix_frag" | "tinted_rim_frag", .. })) {
         let mut steps = effect.steps.clone();
         for step in &mut steps {
-            if let EffectStep::Draw { fragment: "mix_frag", bindings, .. } = step
-                && let Some(EffectBinding::Uniform(values)) = bindings.get_mut(2)
+            if let EffectStep::Draw { fragment: "mix_frag" | "tinted_rim_frag", bindings, .. } = step
+                && let Some(EffectBinding::Uniform(values)) = bindings.last_mut()
             {
                 let alpha_value = &mut Rc::make_mut(values)[2];
                 *alpha_value = (*alpha_value * alpha).clamp(0., 1.);
@@ -258,7 +261,7 @@ pub(super) fn moved(shape: &Shape, by: Point<Pixels>, stops: impl FnOnce(u32, u1
             Shape::Text(*id, *line, x + f32::from(by.x), baseline + f32::from(by.y), *scale, *zooms, *opacity, *ink)
         }
         Shape::Image(draw) => Shape::Image(Draw { bounds: draw.bounds + by, image: draw.image + by, radii: draw.radii, opacity: draw.opacity, data: Arc::clone(&draw.data) }),
-        Shape::Pattern(pattern) => Shape::Pattern(Box::new(Pattern { bounds: pattern.bounds + by, tile: pattern.tile + by, ..(**pattern).clone() })),
+        Shape::Pattern(pattern) => Shape::Pattern(Box::new(Pattern { bounds: pattern.bounds + by, tile: pattern.tile + by, ground: None, ..(**pattern).clone() })),
         Shape::Group(group, bounds) => Shape::Group(*group, *bounds + by),
         Shape::Backdrop(drop) => {
             let mut drop = drop.clone();

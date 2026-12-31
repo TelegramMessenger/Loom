@@ -13,11 +13,11 @@ const MIN_SHRUNK_CHARACTERS: usize = 256;
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq)]
 pub struct LoomAccessRun {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    flags: u32,
+    pub(in super::super) x: f32,
+    pub(in super::super) y: f32,
+    pub(in super::super) w: f32,
+    pub(in super::super) h: f32,
+    pub(in super::super) flags: u32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -419,7 +419,7 @@ mod tests {
             });
         }
         extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
         extern "C" fn key(_: u32, _: u32, _: u32) {}
 
         let _guard = media::tests::exclusive();

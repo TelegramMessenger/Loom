@@ -117,6 +117,26 @@ fn completion_uses_only_the_current_line_after_each_lsp_line_ending() {
 }
 
 #[test]
+fn a_half_typed_type_keeps_the_next_declaration() {
+    let mut client = Client::new(Host::default());
+    for draft in ["state draft: ", "state draft: [", "let draft: ", "func draft() -> "] {
+        for newline in ["\n", "\r\n"] {
+            let source = format!("{draft}{newline}state count = 0{newline}Button(\"+\") {{ $cou‸ }}");
+            assert_eq!(client.inserted(&source), "count", "{source:?}");
+        }
+    }
+    let source = "type Draft {\n    title: \n    count: int\n}\nstate draft: Draft = { title: \"\", count: 0 }\nText(str(draft.cou‸))";
+    assert_eq!(client.inserted(source), "count");
+}
+
+#[test]
+fn a_type_may_start_on_the_next_line() {
+    let mut client = Client::new(Host::default());
+    let source = "type Draft { count: int }\nstate draft:\n    Draft = { count: 0 }\nText(str(draft.cou‸))";
+    assert_eq!(client.inserted(source), "count");
+}
+
+#[test]
 fn completion_follows_the_place_in_the_document() {
     let mut client = Client::new(Host::default());
     for (source, expected) in [
@@ -243,6 +263,20 @@ fn a_loop_offers_its_own_modifiers() {
         ("for i in 0..<3 {\n    HStack { Text(str(i)) }.paddingL‸\n}", "paddingLeading()"),
     ] {
         assert_eq!(client.inserted(source), expected, "{source}")
+    }
+}
+
+#[test]
+fn hover_describes_a_parameter_of_a_one_line_function_where_it_is_declared() {
+    let mut client = Client::new(Host::default());
+    let functions = "func angle(a) = a\nfunc turn(";
+    for (list, expected) in [
+        ("len‸gth, y) = length + y", "let length *state · This Document*"),
+        ("an‸gle, y) = angle + y", "let angle *state · This Document*"),
+        ("x, y‸) = x + y", "let y *state · This Document*"),
+        ("len‸gth, y) { return length + y }", "let length *state · This Document*"),
+    ] {
+        assert_eq!(client.hover(&format!("{functions}{list}\nText(\"a\")")), expected, "{list}");
     }
 }
 
@@ -627,6 +661,26 @@ fn a_resolved_completion_has_its_documentation() {
     let text = resolved.field("documentation").string("value").unwrap();
     assert!(text.contains("- `font?: any`"), "{text}");
     assert!(text.contains("Returns `[number]`"), "{text}");
+}
+
+#[test]
+fn a_completed_try_or_catch_keeps_its_block() {
+    let mut client = Client::new(Host::default());
+    for (source, expected) in [
+        ("Button(\"a\") { tr‸ }", "try {  } catch {  }"),
+        ("Button(\"a\") { tr‸ { print(1) } catch err { print(err) } }", "try"),
+        ("Button(\"a\") { try { print(1) } cat‸ err { print(err) } }", "catch"),
+        ("Button(\"a\") { try { print(1) } cat‸ { print(2) } }", "catch"),
+        ("Button(\"a\") { try { print(1) } cat‸ }", "catch {  }"),
+        ("Button(\"a\") { try { print(1) } cat‸\nwithAnimation { print(2) } }", "catch {  }"),
+    ] {
+        let answer = client.at_mark("completion", source);
+        let label = expected.split(' ').next();
+        let items = answer.field("items").as_list().unwrap();
+        let item = items.iter().find(|item| item.string("label") == label);
+        let found = item.and_then(|item| item.field("textEdit").string("newText"));
+        assert_eq!(found, Some(expected), "{source}");
+    }
 }
 
 #[test]
@@ -2101,6 +2155,24 @@ fn hover_resolves_theme_color_and_font_tokens_without_hijacking_modifiers() {
 }
 
 #[test]
+fn a_nested_field_an_item_and_a_result_offer_functions_of_values() {
+    let mut client = Client::new(Host::default());
+    for receiver in ["item.author.name", "items[0]", "items[0].name", "item?.author.name", "title(item)"] {
+        let page = format!(
+            "state items = []\nstate item = nil\nfunc title(item) = item.name\nText({receiver}.‸).font(size: 14)"
+        );
+        let labels = client.labels(&page);
+        assert!(labels.iter().any(|label| label == "upper"), "{receiver}: {labels:?}");
+        assert!(!labels.iter().any(|label| label == "padding"), "{receiver}");
+    }
+    for view in ["Text(item.author.name)", "VStack { Text(title(item)) }", "Text(\"a\").bold()"] {
+        let labels = client.labels(&format!("state item = nil\nfunc title(item) = item.name\n{view}.‸"));
+        assert!(labels.iter().any(|label| label == "padding"), "{view}");
+        assert!(!labels.iter().any(|label| label == "upper"), "{view}");
+    }
+}
+
+#[test]
 fn hover_resolves_parameter_labels_after_comments_and_interpolations() {
     let mut client = Client::new(Host::default());
     for (source, expected) in [
@@ -2230,6 +2302,47 @@ fn test_files_complete_commands_and_expressions() {
 }
 
 #[test]
+fn test_command_completion_counts_steps_instead_of_comments() {
+    let mut client = Client::new(Host::default());
+    for comment in ["// night mode", "/* settings */", "/* old steps\n}\n*/"] {
+        let source = format!("test \"a\" {{\n    {comment}\n    sc‸\n}}");
+        assert_eq!(client.inserted(&source), "scenario() scroll()", "{source}");
+    }
+    let later = "test \"a\" {\n    tap(\"b\") // {\n    sc‸\n}";
+    assert_eq!(client.inserted(later), "scroll()");
+    let editing = "test \"a\" {\n    /* old\n    }\n    */\n    sc‸\n    tap(\"";
+    assert_eq!(client.inserted(editing), "scenario() scroll()");
+}
+
+#[test]
+fn test_command_help_ignores_punctuation_in_comments() {
+    let mut client = Client::new(Host::default());
+    let at =
+        |text: &str| format!("test \"a\" {{\n    /* old steps\n    }}\n    */\n    {text}\n}}");
+    assert_eq!(client.help(&at("tap(‸)")), "tap(\"id\", x: 30, y: 10) #0");
+    assert_eq!(
+        client.hover(&at("sw‸ipe /* option */ (\"b\", \"c\")")),
+        "swipe(\"row-id\", \"option-id\") *action · Test Command*"
+    );
+    assert_eq!(
+        client.hover(&at("handle(\"b\", /* inputs */ ar‸gs /* values */ : [])")),
+        "handle(\"name\", args: […]) *action · Test Command*"
+    );
+    assert_eq!(
+        client.help(&at("scroll(/* 1, 2 */ to: 1, id: ‸)")),
+        "scroll(to: 180, id: \"list\") #1"
+    );
+    assert_eq!(
+        client.help(&at("scroll(/* to: */ 1, id: ‸)")),
+        "scroll(180, id: \"list\") #1"
+    );
+    assert_eq!(
+        client.help(&at("scroll(‸to: 1)")),
+        "scroll(180, id: \"list\") #0"
+    );
+}
+
+#[test]
 fn test_files_explain_commands_and_expressions() {
     let mut client = Client::new(Host::default());
     let at = |text: &str| format!("test \"a\" {{\n    {text}\n}}");
@@ -2280,6 +2393,30 @@ fn the_runner_accepts_every_explained_command() {
             } else {
                 assert_eq!(validate(name, count, &keys, false), Ok(()), "{form}");
             }
+        }
+    }
+}
+
+#[test]
+fn names_below_an_open_bracket_stay_known() {
+    let mut client = Client::new(Host::default());
+    for open in [
+        "component Card(title) {\n    VStack {\n        Text(title)\n}",
+        "component Card(title {\n    Text(title)\n}",
+        "type Point {\n    x: number",
+        "enum Side {\n    left",
+        "state list = [1, 2",
+        "func area(width, height) = [width, hei",
+    ] {
+        for (below, expected) in [
+            ("component Row(kind) { Text(kind) }\n\nRo‸w(1)", "Row(kind)"),
+            ("func twice(n) = n * 2\n\nText(str(twi‸ce(1)))", "twice(n)"),
+            ("state total = 1\n\nText(str(tot‸al))", "total"),
+        ] {
+            let source = format!("{open}\n\n{below}");
+            let found = client.hover(&source);
+            assert!(found.contains(expected), "{source}: {found}");
+            assert!(found.contains("This Document"), "{source}: {found}");
         }
     }
 }

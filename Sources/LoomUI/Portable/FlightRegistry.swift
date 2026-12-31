@@ -1,4 +1,3 @@
-import CLoomBridge
 import Foundation; import LoomApp; import LoomCore
 
 public final class LoomFlightRecord {
@@ -6,20 +5,17 @@ public final class LoomFlightRecord {
 
     package let deadline: Double
     public let serial: Int, launch: LoomFlightLaunch
-    public package(set) var picture: AnyObject?
-    package var capture: (() -> AnyObject?)?
     package private(set) weak var window: AnyObject?
     private var pageTargets: [UInt64: [Value]] = [:]
     package var parked: LoomHostLayer?
     public private(set) weak var concealedElement: Element?
 
-    init(serial: Int, launch: LoomFlightLaunch, at time: Double, picture: AnyObject?, window: AnyObject, concealedElement: Element? = nil) {
+    init(serial: Int, launch: LoomFlightLaunch, at time: Double, window: AnyObject, concealedElement: Element? = nil) {
         deadline = time + launch.wait
-        (self.serial, self.launch, self.picture) = (serial, launch, picture)
+        (self.serial, self.launch) = (serial, launch)
         (self.window, self.concealedElement) = (window, concealedElement)
     }
 
-    package var hasSnapshot: Bool { loom_flight_snapshot(launch.snapshot != nil, picture != nil) }
     package var ghost: String { Self.ghostPrefix + String(serial) }
 
     package func rememberTargets(in page: LoomRustSession) {
@@ -34,7 +30,7 @@ public final class LoomFlightRecord {
         package var isExpired: Bool { if case .expired = self { return true }; return false }
     }
 
-    package func deliver(to page: LoomRustSession, since: Double, mediaOffset: Double = 0, visible: CGRect, rect: (CGRect) -> CGRect, point: (CGPoint) -> CGPoint) -> Delivery? {
+    package func deliver(to page: LoomRustSession, since: Double, visible: CGRect, rect: (CGRect) -> CGRect, point: (CGPoint) -> CGPoint) -> Delivery? {
         guard let handle = page.handle else { return nil }
         func box(_ r: CGRect) -> Value { .list([.double(r.minX), .double(r.minY), .double(r.width), .double(r.height)]) }
         let points: [Value] = launch.anchors.map { key, p in
@@ -42,9 +38,9 @@ public final class LoomFlightRecord {
             return .list([.string(key), .double(local.x), .double(local.y)])
         }
         var result: Delivery?
-        _ = page.accept([.string("flight"), .string(launch.id), .double(mediaOffset + since), box(rect(launch.frame)),
-            box(rect(launch.snapshotFrame ?? launch.frame)), .double(launch.cornerRadius), hasSnapshot ? .string(ghost) : .null,
-            .list(points), box(visible), .list(pageTargets[handle.id] ?? []), .double(mediaOffset + deadline)], reply: { reply in
+        _ = page.accept([.string("flight"), .string(launch.id), .double(since), box(rect(launch.frame)),
+            box(rect(launch.snapshotFrame ?? launch.frame)), .double(launch.cornerRadius), launch.snapshot != nil ? .string(ghost) : .null,
+            .list(points), box(visible), .list(pageTargets[handle.id] ?? []), .double(deadline)], reply: { reply in
             switch reply.byte() {
             case 0: result = .pending
             case 1: result = .excluded
@@ -61,9 +57,9 @@ public final class LoomFlightRecord {
         return result
     }
 
-    package func standInEnd(since: Double, hold: Double) -> Double { loom_flight_end(since, hold, launch.timeout) }
+    package func standInEnd(since: Double, hold: Double) -> Double { since + hold + launch.timeout }
 
-    public func isFlight(_ id: String, in window: AnyObject?) -> Bool { loom_flight_same(launch.id == id, self.window === window) }
+    public func isFlight(_ id: String, in window: AnyObject?) -> Bool { launch.id == id && self.window === window }
 }
 
 extension LoomRustReader {
@@ -106,11 +102,6 @@ public struct LoomFlightWeakElement {
         }
         return known
     }
-
-    public static func merged(_ lists: [[LoomFlightWeakElement]]) -> [LoomFlightWeakElement] {
-        var seen: Set<ObjectIdentifier> = []
-        return lists.joined().filter { $0.element.map { seen.insert(ObjectIdentifier($0)).inserted } == true }
-    }
 }
 
 public protocol LoomFlightLandingEntry: AnyObject { var record: LoomFlightRecord { get } }
@@ -138,7 +129,6 @@ public struct LoomFlightRegistry<Landing: LoomFlightLandingEntry> {
     public func holdsConcealed(_ layer: LoomHostLayer) -> Bool { pending.contains { $0.launch.conceals === layer } || landings.contains { $0.record.launch.conceals === layer } }
     public func holdsConcealed(_ element: Element) -> Bool { pending.contains { $0.concealedElement === element } || landings.contains { $0.record.concealedElement === element } }
     public func revealed(by record: LoomFlightRecord) -> LoomHostLayer? { record.launch.conceals.flatMap { holdsConcealed($0) ? nil : $0 } }
-    public func revealedElement(by record: LoomFlightRecord) -> Element? { record.concealedElement.flatMap { holdsConcealed($0) ? nil : $0 } }
 
     package mutating func removeAll() -> [LoomFlightRecord] {
         defer { (pending, landings) = ([], []) }
@@ -146,9 +136,9 @@ public struct LoomFlightRegistry<Landing: LoomFlightLandingEntry> {
     }
 
     @discardableResult
-    public mutating func launch(_ launch: LoomFlightLaunch, picture: AnyObject? = nil, in window: AnyObject, known: [LoomFlightWeakElement], concealedElement: Element? = nil, at time: Double = LoomTraceClock.uptime()) -> LoomFlightRecord {
+    public mutating func launch(_ launch: LoomFlightLaunch, in window: AnyObject, known: [LoomFlightWeakElement], concealedElement: Element? = nil, at time: Double = LoomTraceClock.uptime()) -> LoomFlightRecord {
         serial &+= 1
-        let record = LoomFlightRecord(serial: serial, launch: launch, at: time, picture: picture, window: window, concealedElement: concealedElement)
+        let record = LoomFlightRecord(serial: serial, launch: launch, at: time, window: window, concealedElement: concealedElement)
         pending.append(record)
         return record
     }

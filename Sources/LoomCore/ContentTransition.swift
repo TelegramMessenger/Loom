@@ -80,6 +80,8 @@ public struct LoomContentSwap<Content> {
     public func isRunning(at time: Double) -> Bool { time < start + transition.duration }
 
     public func progress(at time: Double) -> Double { transition.progress(at: time - start) }
+
+    public var rate: Double { transition.easesOut || transition.duration <= 0 ? 0 : 1 / transition.duration }
 }
 
 public struct LoomSourceImageChange {
@@ -90,17 +92,5 @@ public struct LoomSourceImageChange {
         let fade = crossfade.map { sameName ? waitingFade : sameContent && waitingFade == 0 ? 0 : $0 } ?? 0
         self.fade = fade != 0 && hasPicture() ? fade : 0
         clearsWhilePending = !sameContent && self.fade == 0
-    }
-
-    public var transition: LoomContentTransition? { fade > 0 ? LoomContentTransition(.fade, fade, easesOut: false) : nil }
-}
-
-public extension Document {
-    var containerTransitionNodes: [Bool] {
-        guard uses(.contentTransition) else { return [] }
-        return memoized("containerTransitionNodes") {
-            let found = nodeFacts.flags.map { $0 & UInt32(LOOM_NODE_SWAPS_CONTENT) != 0 }
-            return found.contains(true) ? found : []
-        }
     }
 }

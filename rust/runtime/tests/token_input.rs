@@ -312,6 +312,21 @@ fn arrows_follow_the_direction_of_the_field_and_of_the_text() {
 }
 
 #[test]
+fn the_arrow_toward_the_tokens_reaches_them_from_the_start_of_matching_text() {
+    for (rtl, text, back, forward) in [(false, "ab", "left", "right"), (true, "אב", "right", "left")] {
+        let mut window = Window::directed(rtl);
+        window.focus(0);
+        window.write(text, 1);
+        assert!(!window.key(back));
+        window.write(text, 0);
+        assert!(window.key(back), "{text} {back}");
+        assert_eq!(window.chosen, Some((3, 1)));
+        assert!(window.key(forward));
+        assert_eq!(window.chosen, None);
+    }
+}
+
+#[test]
 fn keys_of_one_frame_remove_each_token_once() {
     let mut window = Window::open();
     window.focus(0);
@@ -360,13 +375,16 @@ fn a_disabled_or_busy_field_keeps_its_tokens() {
     window.key("backspace");
     window.key("backspace");
     assert_eq!((window.log().as_str(), window.chosen), ("", None));
+    window.people(&[]);
+    window.key("backspace");
+    assert_eq!(window.log(), "");
 }
 
 #[test]
 fn a_field_that_declines_the_focus_still_loses_tokens_through_their_crosses() {
     let mut window = Window::open();
     assert!(window.click(BODIES[1], QUIET));
-    assert!(!window.focused());
+    assert_eq!((window.chosen, window.focused()), (None, false));
     assert!(window.click(CLEARS[1], QUIET));
     assert_eq!((window.log().as_str(), window.focused()), ("quiet 2", false));
 }

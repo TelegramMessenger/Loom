@@ -1,24 +1,5 @@
 use crate::scroll::ControlRect;
-use loom_motion::pages::{PageMetrics, StageGeometry, SwipePhase, SwipeTracker};
-#[repr(C)]
-pub struct Stage {
-    width: f64,
-    exit_x: f64,
-    leading: f64,
-    trailing: f64,
-    depth: f64,
-}
-impl From<Stage> for StageGeometry {
-    fn from(s: Stage) -> Self {
-        Self {
-            width: s.width,
-            exit_x: s.exit_x,
-            leading: s.leading,
-            trailing: s.trailing,
-            depth: s.depth,
-        }
-    }
-}
+use loom_motion::pages::{PageMetrics, SwipePhase, SwipeTracker};
 #[repr(C)]
 pub struct Route {
     keep: f64,
@@ -39,10 +20,10 @@ impl From<Route> for PageMetrics {
 fn optional(n: f64) -> Option<f64> {
     (!n.is_nan()).then_some(n)
 }
-pub use loom_runtime::layout::request::center;
 
 use loom_motion::pages::{Direction, Scroll};
 
+#[cfg(test)]
 #[repr(C)]
 #[derive(Default)]
 pub struct Stack {
@@ -52,6 +33,7 @@ pub struct Stack {
     remove: bool,
 }
 
+#[cfg(test)]
 pub fn change(
     attached: bool,
     motion: bool,
@@ -98,9 +80,9 @@ pub fn target(
 #[repr(C)]
 #[derive(Default)]
 pub struct KeyRoute {
-    consumes: bool,
-    forwards: bool,
-    pops: bool,
+    pub(crate) consumes: bool,
+    pub(crate) forwards: bool,
+    pub(crate) pops: bool,
 }
 
 pub fn key_route(locked: bool, covered: bool, depth: isize) -> KeyRoute {
@@ -114,33 +96,34 @@ pub fn key_route(locked: bool, covered: bool, depth: isize) -> KeyRoute {
 #[repr(C)]
 #[derive(Default)]
 pub struct PageFrame {
-    rect: ControlRect,
-    offset: f64,
+    pub(crate) rect: ControlRect,
+    pub(crate) offset: f64,
     keep: f64,
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Layout {
-    width: f64,
-    height: f64,
-    host: f64,
-    inset: f64,
-    overflow: f64,
-    left: f64,
-    top: f64,
-    right: f64,
-    bottom: f64,
-    requested: f64,
-    reserve: f64,
-    bar: f64,
-    behind: bool,
-    absorbs: bool,
-    full: bool,
-    resize: bool,
-    show: bool,
-    swipe: bool,
-    update: bool,
-    tied: bool,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+    pub(crate) host: f64,
+    pub(crate) inset: f64,
+    pub(crate) overflow: f64,
+    pub(crate) left: f64,
+    pub(crate) top: f64,
+    pub(crate) right: f64,
+    pub(crate) bottom: f64,
+    pub(crate) requested: f64,
+    pub(crate) reserve: f64,
+    pub(crate) bar: f64,
+    pub(crate) behind: bool,
+    pub(crate) absorbs: bool,
+    pub(crate) full: bool,
+    pub(crate) resize: bool,
+    pub(crate) show: bool,
+    pub(crate) swipe: bool,
+    pub(crate) update: bool,
+    pub(crate) tied: bool,
 }
 
 impl Layout {
@@ -199,10 +182,10 @@ impl Layout {
 #[repr(C)]
 #[derive(Default)]
 pub struct Columns {
-    leading: f64,
-    trailing: f64,
-    header_x: f64,
-    width: f64,
+    pub(crate) leading: f64,
+    pub(crate) trailing: f64,
+    pub(crate) header_x: f64,
+    pub(crate) width: f64,
 }
 
 pub fn columns(
@@ -236,15 +219,6 @@ pub fn columns(
         trailing: right,
         header_x: leading + if rtl { 0. } else { keep },
         width: (width - keep - leading - trailing).max(0.),
-    }
-}
-
-pub fn initial(bounds: ControlRect, left: f64, top: f64) -> ControlRect {
-    ControlRect {
-        x: bounds.x + left,
-        y: bounds.y + top,
-        width: (bounds.width - 2. * left).max(0.),
-        height: (bounds.height - 2. * top).max(0.),
     }
 }
 
@@ -323,22 +297,8 @@ pub fn advance(
 
 #[cfg(test)]
 mod motion_tests;
-#[cfg(test)]
-pub(super) mod replay;
 
 use loom_motion::pages;
-pub fn frame_step(current: ControlRect, target: ControlRect, animated: bool, layer: bool) -> u8 {
-    match pages::frame_step(current.menu_rect(), target.menu_rect(), animated, layer) {
-        pages::Step::Keep => 0,
-        pages::Step::Place => 1,
-        pages::Step::Animate => 2,
-    }
-}
-
-pub fn frame_change(y: f64, shown: ControlRect, placed_y: f64, placed: ControlRect) -> u8 {
-    let (slide, grow) = pages::frame_change(y, shown.menu_rect(), placed_y, placed.menu_rect());
-    u8::from(slide.is_some()) | (u8::from(grow.is_some()) << 1)
-}
 
 #[repr(C)]
 #[derive(Default)]
@@ -362,7 +322,7 @@ pub fn header(reserved: f64, bottom: f64, height: f64, real: f64, returns: bool)
     }
 }
 
-fn read_phase(phase: u8) -> SwipePhase {
+pub(crate) fn read_phase(phase: u8) -> SwipePhase {
     match phase {
         1 => SwipePhase::Began,
         2 => SwipePhase::Changed,
@@ -371,19 +331,13 @@ fn read_phase(phase: u8) -> SwipePhase {
     }
 }
 
-fn write_phase(phase: SwipePhase) -> u8 {
+pub(crate) fn write_phase(phase: SwipePhase) -> u8 {
     match phase {
         SwipePhase::Began => 1,
         SwipePhase::Changed => 2,
         SwipePhase::Committed => 3,
         SwipePhase::Cancelled => 4,
     }
-}
-
-pub fn settle(swipe: SwipeUpdate, distance: f64) -> f64 {
-    let mut tracker = swipe.tracker();
-    tracker.settle(distance);
-    tracker.distance
 }
 
 #[cfg(test)]
@@ -414,7 +368,6 @@ mod swipe_update_tests {
         assert!(!forward.back);
         let forward = event(event(forward, Phase::CHANGED, -4., 0.01), Phase::CHANGED, -30., 0.02);
         assert_eq!(forward.distance, 30.);
-        assert_eq!(settle(forward, 12.), 12.);
     }
 
     #[test]
@@ -440,7 +393,6 @@ mod swipe_update_tests {
         assert_eq!((aborted.phase, aborted.distance, aborted.time), (4, 140., 0.02));
         let after = event(aborted, Phase::CHANGED, 60., 0.04);
         assert_eq!((after.phase, after.distance, after.time), (4, 140., 0.02));
-        assert_eq!(settle(after, 10.), 140.);
     }
 }
 
@@ -505,27 +457,10 @@ fn swipe_queries_observe_the_stage_after_callbacks() {
     assert_eq!(steps(4, &[]), [4, 12]);
 }
 
-pub fn pending(minimal: bool, same: bool, matching: bool, waiting: bool, answer: u8) -> u8 {
-    if !matching || minimal && !same {
-        return 0;
-    }
-    if !minimal {
-        return 1;
-    }
-    match answer {
-        0 => 2,
-        1 if !waiting => 3,
-        4 => 4,
-        _ => 5,
-    }
-}
-
 #[test]
-fn pending_reveals_do_not_retry_missing_rows_or_confuse_replacements() {
-    assert_eq!(pending(false, false, true, false, 0), 1);
-    assert_eq!(pending(true, false, true, false, 0), 0);
-    assert_eq!(pending(true, true, true, false, 0), 2);
-    assert_eq!(pending(true, true, true, false, 1), 3);
-    assert_eq!(pending(true, true, true, true, 1), 5);
-    assert_eq!(pending(true, true, true, true, 4), 4);
+fn a_locked_route_consumes_and_an_index_below_the_depth_is_a_screen() {
+    let locked = key_route(true, true, 2);
+    assert!(locked.consumes);
+    assert!(!locked.forwards);
+    assert_eq!(target(false, false, 1, true, 3, false, false), 1);
 }

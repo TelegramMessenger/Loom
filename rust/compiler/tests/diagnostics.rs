@@ -389,6 +389,47 @@ VStack {
 }
 
 #[test]
+fn unknown_colours_of_effects_are_warnings() {
+    let found = theme_lints(
+        r##"state on = false
+VStack {
+    Rect().shadow(radius: 4, color: .secondry)
+    Rect().gradient(colors: [.accent, .bacground])
+    Rect().glass(tint: on ? .card : .cardd)
+    Rect().backdrop(blur: 4, tint: "#12")
+}"##,
+    );
+    assert_eq!(found.iter().map(|w| w.line).collect::<Vec<_>>(), [3, 4, 5, 6]);
+    assert!(found.iter().all(|w| !w.strict));
+    assert_eq!(
+        found.iter().map(|w| w.message.as_str()).collect::<Vec<_>>(),
+        [
+            "unknown colour token .secondry (did you mean .secondary?)",
+            "unknown colour token .bacground (did you mean .background?)",
+            "unknown colour token .cardd (did you mean .card?)",
+            "malformed colour \"#12\": write a theme token such as .accent, or #rgb, #rrggbb or #rrggbbaa",
+        ]
+    );
+}
+
+#[test]
+fn known_and_dynamic_colours_of_effects_are_not_reported() {
+    assert!(
+        theme_lints(
+            r##"meta tokens = ["glow": "accent@0.5"]
+state on = false
+state ink = "accent"
+VStack {
+    Rect().shadow(radius: 4, color: .glow).gradient(colors: on ? [.accent, "#fff"] : [color(.card, opacity: 0.5), .clear])
+    Rect().glass(tint: ink).backdrop(blur: 4, tint: "accent.darker")
+    Rect().shadow(color: color(light: .card, dark: "#000000")).gradient(colors: [ink, "\(ink)"])
+}"##
+        )
+        .is_empty()
+    );
+}
+
+#[test]
 fn declared_token_layers_extend_the_theme() {
     assert!(
         theme_lints(
@@ -1014,4 +1055,75 @@ fn valid_and_dynamic_patterns_do_not_warn() {
         let found = regex_warnings(&format!("Text(str(regexFindAll(text, {pattern})))"));
         assert!(found.is_empty(), "{pattern}: {found:?}");
     }
+}
+
+#[test]
+fn a_value_named_like_an_import_takes_methods() {
+    for page in [
+        "func a(text) = text.split(\",\")\nText(a(\"x,y\").count)",
+        "func a(text) = text.trim()\nstate s = \" x \"\nText(a(s))",
+        "component Row(text) { Text(text.upper()) }\nstate s = \"x\"\nRow(s)",
+        "state xs = [\"a\"]\nText(xs.map(text => text.upper()).count)",
+        "func a(s) {\n let text = s\n return text.upper()\n}\nText(a(\"x\"))",
+        "state text = \"x\"\nText(text.upper())",
+        "state text = [name: \" x \"]\nText(text.name.trim())",
+        "func a(text) = text.name.trim()\nstate r = [name: \"x\"]\nText(a(r))",
+        "component Inner(v) { VStack { Text(v) Text(v) Text(v) Text(v) } }\ncomponent Row(text) { Inner(text.upper()) }\nRow(\"a\")\nRow(\"b\")",
+        "component Inner(v) { VStack { Text(v) Text(v) Text(v) Text(v) } }\ncomponent Row(text) { Inner(text.name.trim()) }\nstate a = [name: \"x\"]\nstate b = [name: \"y\"]\nRow(a)\nRow(b)",
+    ] {
+        let dumped = |source: &str| match compiled(source) {
+            Ok(c) => loom_compiler::dump::dump(&c.document),
+            Err(e) => panic!("{source}: {} at {}:{}", e.message, e.line, e.column),
+        };
+        assert_eq!(dumped(&format!("import text\n{page}")), dumped(page), "{page}");
+    }
+}
+
+#[test]
+fn a_misspelled_keyword_is_named_at_its_own_place() {
+    let cases = [
+        ("staate n = 0\nText(\"a\")", "staate", "state", (1, 1)),
+        ("State n: int = 0\nText(\"a\")", "State", "state", (1, 1)),
+        ("  lte n = 0\nText(\"a\")", "lte", "let", (1, 3)),
+        ("fucn f(a: int) -> int { return a }\nText(\"a\")", "fucn", "func", (1, 1)),
+        ("function f() -> int { return 1 }\nText(\"a\")", "function", "func", (1, 1)),
+        ("componnent Row(t: string) {\n    Text(t)\n}\nText(\"a\")", "componnent", "component", (1, 1)),
+        ("asyn func go() {\n}\nText(\"a\")", "asyn", "async", (1, 1)),
+        ("struct Row { name: string }\nText(\"a\")", "struct", "type", (1, 1)),
+        ("improt \"lib.loom\"\nText(\"a\")", "improt", "import", (1, 1)),
+        ("onn appear {\n}\nText(\"a\")", "onn", "on", (1, 1)),
+        ("state n = 0\nVStack {\n    iff n == 0 {\n        Text(\"a\")\n    }\n}", "iff", "if", (3, 5)),
+        ("VStack {\n    fro x in [1] {\n        Text(\"a\")\n    }\n}", "fro", "for", (2, 5)),
+        ("state n = 0\nVStack {\n    if n == 0 {\n        Text(\"a\")\n    } esle {\n        Text(\"b\")\n    }\n}", "esle", "else", (5, 7)),
+        ("state n = 0\nButton(\"b\") {\n    lett x = 1\n    n = x\n}", "lett", "let", (3, 5)),
+        ("state n = 0\nButton(\"b\") {\n    fro x in [1] {\n        n = x\n    }\n}", "fro", "for", (3, 5)),
+        ("state n = 0\nfunc f() -> int {\n    retrun n\n}\nText(\"a\")", "retrun", "return", (3, 5)),
+    ];
+    for (source, word, keyword, at) in cases {
+        let error = compiled(source).err().expect(source);
+        assert_eq!(error.message, format!("unknown keyword {word} (did you mean {keyword}?)"), "{source}");
+        assert_eq!((error.line, error.column), at, "{source}");
+        let fixed = source.replacen(word, keyword, 1);
+        if keyword != "import" && keyword != "type" {
+            assert!(compiled(&fixed).is_ok(), "{fixed}: {:?}", compiled(&fixed).err());
+        }
+    }
+}
+
+#[test]
+fn a_word_near_a_keyword_stays_a_name_where_the_page_allows_it() {
+    let component = |name: &str, call: &str| format!("component {name}() {{\n    content\n}}\n{call}");
+    for source in [
+        component("Else", "VStack {\n    Else {\n        Text(\"a\")\n    }\n}"),
+        component("els", "VStack {\n    els {\n        Text(\"a\")\n    }\n}"),
+        component("For", "VStack { For Text(\"a\") }"),
+        component("Title", "Title Text(\"a\")"),
+        component("State", "State Text(\"a\")"),
+        component("On", "On Text(\"a\")"),
+    ] {
+        assert!(compiled(&source).is_ok(), "{source}: {:?}", compiled(&source).err());
+    }
+    let source = "func f(form: int) -> int { form form }\nText(\"\\(f(1))\")";
+    let error = compiled(source).err().expect(source);
+    assert_eq!(error.message, "expected an assignment");
 }

@@ -16,8 +16,6 @@ open class LoomActionlessGradient: CAGradientLayer {
     open override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-public final class LoomWallpaperPart: LoomActionlessCALayer {}
-
 public final class LoomWallpaperLinear: LoomActionlessGradient {}
 
 public final class LoomWallpaperLayer: LoomActionlessCALayer {
@@ -52,8 +50,6 @@ public enum LoomBlur {
     public static let animationKey = "loom.blur"
     public static let keyframeKey = "loom.kf.blur"
 
-    public static func filter(_ radius: CGFloat) -> NSObject { LoomBlurFilter.make(radius) }
-
     public static func radius(_ layer: CALayer) -> CGFloat {
         guard layer.filters?.isEmpty == false, let n = layer.value(forKeyPath: keyPath) as? NSNumber else { return 0 }
         return CGFloat(n.doubleValue)
@@ -62,11 +58,6 @@ public enum LoomBlur {
     public static func shownRadius(_ layer: CALayer) -> CGFloat {
         guard layer.animation(forKey: animationKey) != nil || layer.animation(forKey: keyframeKey) != nil, let p = layer.presentation() else { return radius(layer) }
         return radius(p)
-    }
-
-    public static func basic(from: CGFloat, to: CGFloat, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath, from: NSNumber(value: Double(from)), to: NSNumber(value: Double(to)), seconds: duration, curve: timing)
-        return a
     }
 }
 
@@ -213,27 +204,6 @@ public enum LoomVectorLayerTools {
     }
 }
 
-public struct LoomSnapshotLayer {
-    public let frame: CGRect
-    private let layer: CALayer
-
-    public init(_ layer: CALayer, frame: CGRect, presented: Bool = false) {
-        self.frame = frame
-        self.layer = presented ? layer.presentation() ?? layer : layer
-    }
-
-    public func draw(in ctx: CGContext, height: Int, union: CGRect, scale: CGFloat) {
-        ctx.saveGState()
-        ctx.translateBy(x: 0, y: CGFloat(height))
-        ctx.scaleBy(x: scale, y: -scale)
-        ctx.translateBy(x: frame.minX - union.minX, y: frame.minY - union.minY)
-        ctx.scaleBy(x: frame.width / max(1, layer.bounds.width), y: frame.height / max(1, layer.bounds.height))
-        ctx.translateBy(x: -layer.bounds.minX, y: -layer.bounds.minY)
-        layer.render(in: ctx)
-        ctx.restoreGState()
-    }
-}
-
 public final class LoomCaptureHintPill {
     public static var visibleDuration: TimeInterval = LoomCaptureHintPlan.visibleDuration
     public let layer = CALayer()
@@ -302,13 +272,6 @@ public final class LoomCaptureHintPill {
         label.contentsScale = scale
         rendered = (text, scale, ink)
     }
-}
-
-public class LoomEmitterLayer: CAEmitterLayer {
-    package var signature: Value = .null
-    package var playing = true, spill: CGFloat = 0
-    package var burstSeconds: Double?
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
 private let loomDisabledLayerActions: NSDictionary = {

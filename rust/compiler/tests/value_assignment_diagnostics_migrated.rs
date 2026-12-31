@@ -269,3 +269,57 @@ component Bound(count) {
     assert!(unbound_error.contains("count was not given a $binding"), "{unbound_error}");
 }
 
+
+#[test]
+fn a_method_of_an_imported_constant_is_called() {
+    let module = "export let names = [\"Ann\", \"Bob\"]\nexport let title = \"Team\"\nexport let owner = [\"name\": \"Ann\"]\nexport func shout(text) = text.upper()";
+    let resolver = |path: &str, _: Option<&str>| Ok(ModuleSource { id: path.into(), text: module.into() });
+    let result = |value: &str| {
+        compile(&format!("import theme from \"./theme.loom\"\nText(str({value}))"), &Options {
+            trust: Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: Some(&resolver),
+            source_id: None,
+            lints: false,
+            pixels: false,
+        })
+        .err()
+        .map_or_else(|| "compiled".into(), |e| e.to_string())
+    };
+    for value in [
+        "theme.names.count()",
+        "theme.names.join(\", \")",
+        "theme.title.upper()",
+        "theme.owner.name.upper().trim()",
+        "theme.shout(theme.title)",
+    ] {
+        assert_eq!(result(value), "compiled", "{value}");
+    }
+    let unknown = result("theme.names.missing()");
+    assert!(unknown.contains("theme.names.missing is not a function theme exports"), "{unknown}");
+    let two = result("theme.count()");
+    assert!(two.contains("theme.count is not a function theme exports"), "{two}");
+}
+
+#[test]
+fn a_too_deep_target_in_a_function_names_the_grammar() {
+    let error = |statement: &str| {
+        let source = format!("state s = [\"a\": [\"b\": 1]]\nfunc bump() {{ {statement} }}\nText(\"x\")");
+        compile(&source, &Options {
+            trust: Trust::App,
+            prelude: None,
+            libraries: &Libraries::standard(),
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        })
+        .err()
+        .map_or_else(|| "compiled".into(), |e| e.to_string())
+    };
+    for statement in ["s.a.b = 2", "s.a.b += 2", "s.a.b -= 2", "s.a.b *= 2"] {
+        let message = error(statement);
+        assert!(message.contains("an assignment target is name"), "{statement}: {message}");
+    }
+}

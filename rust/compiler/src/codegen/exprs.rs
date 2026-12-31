@@ -3,9 +3,11 @@ use std::rc::Rc;
 
 use crate::{BinaryOp, Builtin, EachOp, Expr, Instr, PropValue, Value};
 
+use super::value_lint::advice;
 use super::{CODE_LIMIT, Codegen, LITERAL_CHUNK, MAX_LOCALS, Result, Scope, error, refuse};
 use crate::features::{self, Kind, Status};
 use crate::libraries::FunctionKind;
+use crate::ops::method_owner;
 use crate::syntax::{Expr as Ast, Location, LoomType, TypeShape};
 
 const INLINE_NODE_LIMIT: usize = 48;
@@ -236,7 +238,72 @@ impl Codegen<'_> {
         {
             self.require_type(a, &right, scope, Some(case.loc), 0)?;
         }
+        for (record, value, ty) in [(b, a, &left), (a, b, &right)] {
+            if scope.has_certain_type(value)
+                && let Ast::Record(fields) = record
+                && let Some((key, Ast::Literal(Value::String(case)))) = fields.first()
+                && key == "case"
+                && let LoomType::Named(name) = ty
+                && self.file.types.get(name).is_some_and(|t| t.payloads.contains_key(&**case))
+            {
+                let at = location_of(value).or_else(|| location_of(record));
+                return Err(error(format!("a case with a payload needs its type: {ty}.{case}(…)"), at));
+            }
+        }
         Ok(())
+    }
+
+    fn lint_comparison(&mut self, a: &Ast, b: &Ast, scope: &Scope) {
+        if !self.lints {
+            return;
+        }
+        for (value, other) in [(a, b), (b, a)] {
+            let Ast::Literal(literal) = other else { continue };
+            if !matches!(value, Ast::Ident(..) | Ast::Field(..) | Ast::Index(..))
+                || !self.has_declared_type(value, scope)
+            {
+                continue;
+            }
+            let (found, written) = match literal {
+                Value::String(text) => ("a string", text.to_string()),
+                Value::Int(n) => ("a number", format!("\"{n}\"")),
+                Value::Double(n) => ("a number", format!("\"{n}\"")),
+                Value::Bool(n) => ("a bool", format!("\"{n}\"")),
+                _ => continue,
+            };
+            let ty = self.type_of(value, scope, 0).unwrapped().clone();
+            let message = match (self.declaration(&ty), &ty, literal) {
+                (Some(TypeShape::Enumeration(cases)), _, Value::String(case)) if !cases.contains(&**case) => {
+                    let names: Vec<_> = cases.iter().map(String::as_str).collect();
+                    format!("\"{case}\" is not a case of {ty}{}", advice(case, &names))
+                }
+                (Some(TypeShape::Enumeration(_)), _, Value::Int(_) | Value::Double(_) | Value::Bool(_)) => {
+                    format!("this compares a declared {ty} with {found}")
+                }
+                (None, LoomType::Named(name), _) => {
+                    let same = match name.as_str() {
+                        "string" => matches!(literal, Value::String(_)),
+                        "int" | "double" | "number" => matches!(literal, Value::Int(_) | Value::Double(_)),
+                        "bool" => matches!(literal, Value::Bool(_)),
+                        _ => continue,
+                    };
+                    if same {
+                        continue;
+                    }
+                    let correction = Some(written).filter(|text| match name.as_str() {
+                        "string" => true,
+                        "bool" => matches!(text.as_str(), "true" | "false"),
+                        _ => text.parse::<f64>().is_ok_and(f64::is_finite),
+                    });
+                    let correction = correction.map_or_else(String::new, |text| format!(" (did you mean {text}?)"));
+                    format!("this compares a declared {name} with {found}{correction}")
+                }
+                _ => continue,
+            };
+            if let Some(at) = location_of(value) {
+                self.report_input(message, at, scope, false);
+            }
+        }
     }
 
     pub(super) fn emit(&mut self, e: &Ast, scope: &Scope, code: &mut Vec<Instr>) -> Result<()> {
@@ -336,6 +403,7 @@ impl Codegen<'_> {
                 }
                 if self.checks_types() && matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
                     self.check_enum_comparison(a, b, scope)?;
+                    self.lint_comparison(a, b, scope);
                 }
                 if self.emit_pixel_binary(*op, a, b, scope, code)? {
                     return self.check_length(code);
@@ -584,11 +652,21 @@ impl Codegen<'_> {
             return Ok(());
         }
         if let Some((owner, function)) = name.split_once('.') {
-            if !self.imports_library(owner, scope.module())
-                && (scope.lookup_local(owner).is_some()
-                    || scope.lookup_param(owner).is_some()
-                    || (scope.module() == 0 && self.slots.contains_key(owner)))
+            let value = scope.lookup_local(owner).is_some()
+                || scope.lookup_param(owner).is_some()
+                || (scope.module() == 0 && self.slots.contains_key(owner));
+            if value
+                && method_owner(name).is_some()
+                && self.libraries.function(name).is_none()
+                && let Some((path, method)) = name.rsplit_once('.')
             {
+                let receiver = path.split('.').skip(1).fold(Ast::Ident(owner.to_owned(), l), |base, field| {
+                    Ast::Field(Box::new(base), field.to_owned(), None)
+                });
+                let args: Vec<Ast> = std::iter::once(receiver).chain(args.iter().cloned()).collect();
+                return self.emit_call(method, &args, scope, code, l);
+            }
+            if value && !self.imports_library(owner, scope.module()) {
                 let suggestion = if self.user_functions.contains_key(&self.symbol(function, scope.module())) {
                     format!("; write {function}({owner})")
                 } else {
@@ -607,10 +685,11 @@ impl Codegen<'_> {
         if scope.module() == 0
             && let Some(af) = self.resolved_action_functions.get(name)
         {
-            let message = if af.is_async {
-                format!("{name} is async; call it with `await` inside an action")
-            } else {
-                format!("{name} is an action function; call it inside an action")
+            let message = match (self.in_action, af.is_async) {
+                (true, true) => format!("{name} is async; call it with `await`"),
+                (true, false) => format!("{name} is an action function; call it with `await`"),
+                (false, true) => format!("{name} is async; call it with `await` inside an action"),
+                (false, false) => format!("{name} is an action function; call it inside an action"),
             };
             return Err(error(message, Some(l)));
         }
@@ -1023,12 +1102,16 @@ impl Codegen<'_> {
                 let symbol = self.symbol(name, module);
                 let user = self.user_functions.contains_key(&symbol)
                     && !self.file.function_types.get(&symbol).is_some_and(|t| t.is_higher_order());
+                let called = match name.rsplit_once('.') {
+                    Some((_, method)) if method_owner(name).is_some() && self.libraries.function(name).is_none() => method,
+                    _ => name,
+                };
                 let builtin = !user
-                    && !name.contains('.')
-                    && Builtin::named(name).is_some()
-                    && EachOp::named(name).is_none()
-                    && name != "cubicBezier"
-                    && name != "match";
+                    && !called.contains('.')
+                    && Builtin::named(called).is_some()
+                    && EachOp::named(called).is_none()
+                    && called != "cubicBezier"
+                    && called != "match";
                 (user || builtin) && args.iter().all(|a| self.inline_shape(a, module, nodes))
             }
             Ast::Lambda(..) | Ast::Await { .. } | Ast::Binding(..) => false,
@@ -1063,7 +1146,12 @@ impl Codegen<'_> {
                 Self::param_uses(name, a, uses);
                 Self::param_uses(name, b, uses);
             }
-            Ast::Call(_, args, _) => args.iter().for_each(|a| Self::param_uses(name, a, uses)),
+            Ast::Call(call, args, _) => {
+                if method_owner(call) == Some(name) {
+                    uses.whole += 1;
+                }
+                args.iter().for_each(|a| Self::param_uses(name, a, uses));
+            }
         }
     }
 
@@ -1369,7 +1457,77 @@ impl Codegen<'_> {
         let result = self.emit(body, &s, code);
         self.inlining.remove(symbol);
         self.inline_depth -= 1;
-        result.map(|_| true)
+        result?;
+        args.iter().try_for_each(|a| self.check_names(a, scope))?;
+        Ok(true)
+    }
+
+    pub(super) fn check_names(&self, e: &Ast, scope: &Scope) -> Result<()> {
+        if self.completing {
+            return Ok(());
+        }
+        let all = |parts: &[Ast]| parts.iter().try_for_each(|part| self.check_names(part, scope));
+        match e {
+            Ast::Literal(_) | Ast::EnumCase(_) | Ast::Binding(..) => Ok(()),
+            Ast::Ident(name, l) => {
+                if scope.declares(name) || self.declares_name(name, scope.module()) {
+                    return Ok(());
+                }
+                Err(error(format!("unknown name {name}"), Some(*l)))
+            }
+            Ast::Field(base, name, _) => match &**base {
+                Ast::Ident(prefix, _) if self.declares_name(&format!("{prefix}.{name}"), scope.module()) => Ok(()),
+                _ => self.check_names(base, scope),
+            },
+            Ast::Lambda(parameters, body, _) => {
+                let inner = scope.child();
+                parameters.iter().for_each(|name| inner.set_local(name, 0));
+                self.check_names(body, &inner)
+            }
+            Ast::Call(name, args, _) if name == "jsonDecode" => all(&args[..args.len().min(1)]),
+            Ast::List(parts) | Ast::Interpolation(parts) | Ast::Call(_, parts, _) => all(parts),
+            Ast::Record(fields) => fields.iter().try_for_each(|(_, value)| self.check_names(value, scope)),
+            Ast::Await { args, timeout, .. } => {
+                all(args)?;
+                timeout.as_ref().map_or(Ok(()), |value| self.check_names(value, scope))
+            }
+            Ast::Unary(_, value) => self.check_names(value, scope),
+            Ast::Binary(_, a, b) | Ast::Index(a, b) => {
+                self.check_names(a, scope)?;
+                self.check_names(b, scope)
+            }
+            Ast::Ternary(a, b, c) => {
+                self.check_names(a, scope)?;
+                self.check_names(b, scope)?;
+                self.check_names(c, scope)
+            }
+        }
+    }
+
+    fn declares_name(&self, name: &str, module: i32) -> bool {
+        let file = &self.file;
+        if module == 0
+            && (self.slots.contains_key(name)
+                || self.pixel_lets.contains_key(name)
+                || file.constant_names.contains(name)
+                || file.action_functions.contains_key(name)
+                || file.action_readings.contains_key(name))
+        {
+            return true;
+        }
+        let symbol = self.symbol(name, module);
+        let ty = self.modules.as_ref().map_or_else(|| name.to_owned(), |m| m.type_symbol(name, module));
+        matches!(name, "lifted" | "focusedField")
+            || self.modules.as_ref().is_some_and(|m| m.constant(&symbol).is_some() || m.origins.contains_key(&symbol))
+            || self.pure_declaration(&symbol).is_some()
+            || file.components.contains_key(&symbol)
+            || file.types.contains_key(&ty)
+            || self.is_module_alias(name, module)
+            || self.imports_library(name, module)
+            || file.shaders.iter().any(|shader| shader.name == name)
+            || file.voxels.iter().chain(&file.game_assets).any(|asset| asset.name == name)
+            || Builtin::named(name).is_some()
+            || EachOp::named(name).is_some()
     }
 
     pub(super) fn emit_module_constant(&mut self, name: &str, scope: &Scope, code: &mut Vec<Instr>) -> Result<bool> {

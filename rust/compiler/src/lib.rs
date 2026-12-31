@@ -55,7 +55,7 @@ pub mod syntax;
 mod text;
 
 pub use codegen::{
-    Compiled, ComponentCall, DebugSymbols, DocumentFunction, ExpressionSymbol, ModuleSource, Prelude, Resolver, SourceSite, builtin_module,
+    Compiled, ComponentCall, DebugSymbols, DocumentFunction, ExpressionSymbol, ModuleSource, Prelude, Resolver, SourceSite, builtin_module, loads_only_modules,
 };
 pub use error::{CompileError, Edit, Fix, TypeCompletion, excerpt};
 pub use lexer::{Lexer, SyntaxScan, Token, TokenKind};
@@ -145,7 +145,16 @@ pub type Resources<'a> = &'a dyn Fn(&str) -> Option<String>;
 pub type BinaryAssets<'a> = &'a dyn Fn(&str, Option<&str>) -> Result<Vec<u8>, String>;
 
 pub fn check(source: &str, options: &Options, on_parsed: &mut dyn FnMut()) -> Result<Compiled, CompileError> {
-    codegen::compile(source, options, true, None, None, None, codegen::Capture::Check(on_parsed))
+    check_with_theme(source, options, None, on_parsed)
+}
+
+pub fn check_with_theme(
+    source: &str,
+    options: &Options,
+    theme: Option<&ThemeVocabulary>,
+    on_parsed: &mut dyn FnMut(),
+) -> Result<Compiled, CompileError> {
+    codegen::compile(source, options, true, theme, None, None, codegen::Capture::Check(on_parsed))
 }
 
 pub fn check_with_assets(

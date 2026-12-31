@@ -158,6 +158,9 @@ impl Repeated {
             Expr::Index(a, b) => Part::Index(item(a), item(b)),
             Expr::Call(n, args, l) => {
                 let mut parts = vec![self.name(n, *l, scope, lambda, budget)];
+                if let Some(owner) = crate::ops::method_owner(n) {
+                    parts.push(self.name(owner, *l, scope, lambda, budget));
+                }
                 parts.extend(args.iter().map(|e| self.number(e, scope, lambda, budget)));
                 Part::Call(n.clone(), scope.module(), parts)
             }
@@ -226,6 +229,12 @@ impl Codegen<'_> {
     }
 
     pub(super) fn component_views(&mut self, comp: &Component, scope: &Scope) -> Result<Vec<i32>> {
+        let views = self.component_body(comp, scope)?;
+        scope.0.params.borrow().values().try_for_each(|(value, origin)| self.check_names(value, origin))?;
+        Ok(views)
+    }
+
+    fn component_body(&mut self, comp: &Component, scope: &Scope) -> Result<Vec<i32>> {
         if self.notes.is_some() {
             return self.views(&comp.body, scope);
         }

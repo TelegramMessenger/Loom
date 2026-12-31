@@ -1,10 +1,12 @@
 use super::{super::derived_from_file, HostPicture, still};
+use loom_bridge::{PictureRect, VectorPlacement};
 use loom_render::{
     Frame,
-    list::{Surface, Trust},
-    text::{NamedPicture, PictureSource},
-    software::vector_pixels,
-    vector::{VectorLimits, VectorPicture},
+    geometry::Affine,
+    placement::Placement,
+    runtime::Size,
+    text::{NamedPicture, PictureLook, PictureSource, PlateCorner},
+    vector::{VectorLimits, VectorPicture, fit},
 };
 use std::{cell::RefCell, collections::HashMap, path::PathBuf};
 
@@ -13,8 +15,10 @@ const LARGEST_AREA: f64 = 8_388_608.;
 const ABSENT: u8 = 1;
 const FAILED: u8 = 2;
 
+type Asked = (Placement, [f64; 2], f64, u32);
+
 struct Painted {
-    asked: ([f64; 2], f64, u32),
+    asked: Asked,
     image: still::DerivedImage,
     natural: [f64; 2],
 }
@@ -40,7 +44,6 @@ thread_local! {
     static OWN: RefCell<Option<Own>> = const { RefCell::new(None) };
 }
 
-#[cfg_attr(not(feature = "desktop-tools"), allow(dead_code))]
 pub fn set_own(source: Option<PictureSource>) {
     let own = source.map(|source| Own { source, files: RefCell::default(), vectors: RefCell::default() });
     drop(OWN.replace(own));
@@ -50,15 +53,16 @@ pub(super) fn is_set() -> bool {
     OWN.with_borrow(Option::is_some)
 }
 
-pub(super) fn answer(name: &str, size: [f64; 2], scale: f64, current: u32) -> Option<HostPicture> {
+pub(super) fn answer(name: &str, mode: &str, size: [f64; 2], scale: f64, current: u32) -> Option<HostPicture> {
     OWN.with_borrow(|own| {
         let own = own.as_ref()?;
         let missing = |miss| HostPicture { miss, ..HostPicture::default() };
+        let sliced = Placement::parse(mode).filter(|mode| matches!(mode, Placement::Slice(_)) && size.iter().all(|side| *side > 0.));
         Some(match (own.source)(name) {
             None => missing(ABSENT),
             Some(NamedPicture::Waiting) => HostPicture::default(),
             Some(NamedPicture::File { path, scale }) => own.file(path, scale).unwrap_or(missing(FAILED)),
-            Some(NamedPicture::Vector(source)) => own.vector(name, &source, (size, scale, current)).unwrap_or(missing(FAILED)),
+            Some(NamedPicture::Vector(source, look)) => own.vector(name, &source, look, (sliced.unwrap_or_default(), size, scale, current)).unwrap_or(missing(FAILED)),
         })
     })
 }
@@ -71,10 +75,10 @@ impl Own {
         Some(HostPicture { id: image.id, width: width / scale, height: height / scale, ..HostPicture::default() })
     }
 
-    fn vector(&self, name: &str, source: &[u8], asked: ([f64; 2], f64, u32)) -> Option<HostPicture> {
+    fn vector(&self, name: &str, source: &[u8], look: PictureLook, asked: Asked) -> Option<HostPicture> {
         let mut vectors = self.vectors.borrow_mut();
         if vectors.get(name).is_none_or(|painted| painted.asked != asked) {
-            let next = paint(source, asked)?;
+            let next = paint(source, look, asked)?;
             if let Some(old) = vectors.insert(name.to_owned(), next) {
                 still::loom_image_close_derived(old.image);
             }
@@ -82,14 +86,24 @@ impl Own {
         let painted = vectors.get(name)?;
         let made = still::copied(painted.image.id)?;
         let [width, height] = painted.natural;
-        Some(HostPicture { id: made.id, ticket: made.ticket, width, height, template: true, ..HostPicture::default() })
+        let has_tint = look.tint.is_some() || look.plate.is_some();
+        let fallback_tint = look.tint.filter(|_| look.plate.is_none()).unwrap_or(0);
+        Some(HostPicture { id: made.id, ticket: made.ticket, width, height, template: look.is_template, has_tint, fallback_tint, ..HostPicture::default() })
     }
 }
 
-fn paint(source: &[u8], asked: ([f64; 2], f64, u32)) -> Option<Painted> {
-    let (size, scale, current) = asked;
+fn paint(source: &[u8], look: PictureLook, asked: Asked) -> Option<Painted> {
+    let (mode, size, scale, current) = asked;
     let picture = VectorPicture::decode(source, &VectorLimits::APP).ok()?;
-    let natural = [picture.width, picture.height].map(f64::from);
+    let own = [picture.width, picture.height].map(f64::from);
+    let natural = look.plate.map_or(own.map(|side| side * look.zoom.unwrap_or(1.)), |plate| [plate.side; 2]);
+    let tint = look.plate.and(look.tint).map_or(u64::MAX, u64::from);
+    if let Placement::Slice(_) = mode {
+        let whole = Frame { width: natural[0] * scale, height: natural[1] * scale, ..Frame::default() };
+        let (pixels, width) = slices(placement(&picture, look, whole), source, natural, tint, asked)?;
+        let image = still::loom_image_derive(pixels.as_slice().into(), width);
+        return (image.id != 0).then_some(Painted { asked, image, natural: size });
+    }
     let [w, h] = natural;
     let grows = if size == [0.; 2] { 1. } else { (size[0] / w).max(size[1] / h) };
     let factor = (grows * scale).min(LARGEST_SIDE / w.max(h)).min((LARGEST_AREA / (w * h)).sqrt());
@@ -97,10 +111,71 @@ fn paint(source: &[u8], asked: ([f64; 2], f64, u32)) -> Option<Painted> {
         return None;
     }
     let [width, height] = natural.map(|side| (side * factor).round().max(1.));
-    let surface = Surface { width: width as f32, height: height as f32, scale: 1., effects: true };
-    let color = current.to_be_bytes().map(|channel| f64::from(channel) / 255.);
-    let frame = Frame { width, height, ..Frame::default() };
-    let pixels = vector_pixels(surface, &picture, frame, color, None, Trust::App).ok()?;
+    let whole = Frame { width, height, ..Frame::default() };
+    let pixels = placement(&picture, look, whole)
+        .vector(width as usize, height as usize, current, tint, source)?;
     let image = still::loom_image_derive(pixels.as_slice().into(), width as u32);
     (image.id != 0).then_some(Painted { asked, image, natural })
+}
+
+fn slices(whole: VectorPlacement, source: &[u8], [w, h]: [f64; 2], tint: u64, (mode, size, scale, current): Asked) -> Option<(Vec<u8>, u32)> {
+    let sides = size.map(|side| (side * scale).round().max(1.));
+    if sides.iter().any(|side| !(side <= &LARGEST_SIDE)) || sides[0] * sides[1] > LARGEST_AREA {
+        return None;
+    }
+    let [width, height] = sides.map(|side| side as usize);
+    let mut pixels = vec![0; width * height * 4];
+    let mut is_drawn = true;
+    let frame = Frame { width: size[0], height: size[1], ..Frame::default() };
+    let parts = mode.parts(Size { width: w, height: h }, frame, Affine::IDENTITY, scale, None, |target, image| {
+        let across = [target.x, target.x + target.width].map(|x| ((x * scale).round() as usize).min(width));
+        let down = [target.y, target.y + target.height].map(|y| ((y * scale).round() as usize).min(height));
+        let [columns, rows] = [across, down].map(|[from, to]| to - from);
+        if columns == 0 || rows == 0 {
+            return;
+        }
+        let (kx, ky) = (image.width / w, image.height / h);
+        let (x, y) = (image.x * scale - across[0] as f64, image.y * scale - down[0] as f64);
+        let PictureRect { x: left, y: top, width: wide, height: high } = whole.plate;
+        let part = VectorPlacement {
+            sx: whole.sx * kx,
+            sy: whole.sy * ky,
+            tx: whole.tx * kx + x,
+            ty: whole.ty * ky + y,
+            plate: PictureRect { x: left * kx + x, y: top * ky + y, width: wide * kx, height: high * ky },
+            ..whole
+        };
+        let Some(drawn) = part.vector(columns, rows, current, tint, source) else {
+            is_drawn = false;
+            return;
+        };
+        for (row, line) in drawn.chunks_exact(columns * 4).enumerate() {
+            let start = ((down[0] + row) * width + across[0]) * 4;
+            pixels[start..start + line.len()].copy_from_slice(line);
+        }
+    });
+    (parts.is_ok() && is_drawn).then_some((pixels, width as u32))
+}
+
+fn placement(picture: &VectorPicture<'_>, look: PictureLook, whole: Frame) -> VectorPlacement {
+    let mut placed = VectorPlacement::default();
+    let mut frame = whole;
+    if let Some(plate) = look.plate {
+        let k = whole.width / plate.side;
+        let inset = k * plate.inset;
+        placed.plate = PictureRect { x: inset, y: inset, width: whole.width - 2. * inset, height: whole.height - 2. * inset };
+        placed.radius = match plate.corner {
+            PlateCorner::Square => 0.,
+            PlateCorner::Round => k * 5.,
+            PlateCorner::Circle => placed.plate.width / 2.,
+        };
+        placed.color = plate.color;
+        let [width, height] = [picture.width, picture.height].map(|side| f64::from(side) * k);
+        frame = Frame { x: (whole.width - width) / 2., y: (whole.height - height) / 2., width, height };
+    }
+    let inside = fit(picture, frame);
+    let turned = |is_turned, scale: f64, shift: f64, extent: f64| if is_turned { (-scale, extent - shift) } else { (scale, shift) };
+    (placed.sx, placed.tx) = turned(look.is_mirrored, inside.a, inside.tx, whole.width);
+    (placed.sy, placed.ty) = turned(look.is_flipped, inside.d, inside.ty, whole.height);
+    placed
 }

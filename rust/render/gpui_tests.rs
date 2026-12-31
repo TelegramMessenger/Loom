@@ -2,7 +2,11 @@ use super::*;
 use crate::desktop::window::loom_host_capture;
 use loom_render::{TableRange, geometry::Affine};
 use safer_ffi::prelude::char_p;
-use std::{cell::RefCell, path::PathBuf};
+use std::{
+    cell::RefCell,
+    hash::{BuildHasher, RandomState},
+    path::PathBuf,
+};
 
 #[path = "runtime_tests.rs"]
 mod runtime_tests;
@@ -331,6 +335,7 @@ impl Fixture {
                         "cross" => Layer::CrossFade {
                             before: n(2) as u32,
                             progress: f(1),
+                            rate: 0.,
                         },
                         "clip" => Layer::Clip(frame()),
                         "rounded" => Layer::RoundedClip(shape()),
@@ -391,43 +396,73 @@ extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {
 }
 
 extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
 extern "C" fn key(_: u32, _: u32, _: u32) {}
 extern "C" fn step(_: u32) -> bool {
     false
 }
 
+struct SwiftShots(image::RgbaImage);
+
+impl SwiftShots {
+    fn read(name: &str, scale: f32) -> Self {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../rust/render/proof");
+        Self(image::open(format!("{folder}/{name}/swift-{scale}.png")).unwrap().into_rgba8())
+    }
+
+    fn differences(&self, index: usize, shot: &image::RgbaImage) -> usize {
+        assert_eq!(shot.width(), self.0.width());
+        let top = index * shot.height() as usize;
+        let expected = self.0.rows().skip(top).take(shot.height() as usize);
+        assert_eq!(expected.len(), shot.height() as usize);
+        let far = |(a, b): &(&image::Rgba<u8>, &image::Rgba<u8>)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 2);
+        shot.rows().flatten().zip(expected.flatten()).filter(far).count()
+    }
+}
+
 #[test]
-#[ignore = "requires the Swift oracle images from proof/pixels on the same graphics backend"]
-fn swift_canvas_and_rust_batch_have_equal_rgba() {
-    let directory =
-        PathBuf::from(std::env::var_os("LOOM_SWIFT_RENDER_SHOTS").expect("Swift oracle directory"));
+#[cfg_attr(not(target_os = "linux"), ignore = "Swift's answers were drawn with Vulkan on Linux")]
+fn swift_canvas_and_rust_batch_draw_the_same() {
+    let suffix = RandomState::new().hash_one(());
+    let out = std::env::temp_dir().join(format!("loom-swift-canvas-{suffix:016x}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&out).unwrap();
+    }
+    #[cfg(not(unix))]
+    std::fs::create_dir(&out).unwrap();
+    let shots = [1., 1.5, 2.].map(|scale| SwiftShots::read("pixels", scale));
     let mut failures = Vec::new();
-    captures(|name, scale, file, candidate| {
-        let reference = image::open(directory.join(file)).unwrap().into_rgba8();
-        assert_eq!(reference.dimensions(), candidate.dimensions());
-        let unequal = reference
-            .pixels()
-            .zip(candidate.pixels())
-            .filter(|(a, b)| a != b)
-            .count();
+    captures(&out, |index, name, _, scale, candidate| {
+        let unequal = shots[(scale * 2.) as usize - 2].differences(index, candidate);
         if unequal > 0 {
             failures.push(format!("{name} at {scale}x: {unequal} pixels"));
         }
     });
+    std::fs::remove_dir_all(out).unwrap();
     assert!(failures.is_empty(), "{}", failures.join(", "));
 }
 
 #[test]
 #[ignore = "requires a writable LOOM_RENDER_OUT directory"]
 fn native_batches_match_retained_window_pixels() {
-    captures(|_, _, _, _| {});
+    let out = PathBuf::from(std::env::var_os("LOOM_RENDER_OUT").expect("Rust capture directory"));
+    captures(&out, |_, name, source, scale, candidate| {
+        let presented = presenter_tests::capture(source, scale);
+        assert_eq!(presented.dimensions(), candidate.dimensions());
+        let presentation_errors = presented
+            .pixels()
+            .zip(candidate.pixels())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(presentation_errors, 0, "{name} at {scale}x after exposure");
+    });
 }
 
-fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
-    let out = PathBuf::from(std::env::var_os("LOOM_RENDER_OUT").expect("Rust capture directory"));
-    std::fs::create_dir_all(&out).unwrap();
-    for (name, source) in [
+fn captures(out: &std::path::Path, mut compare: impl FnMut(usize, &str, &str, f32, &image::RgbaImage)) {
+    std::fs::create_dir_all(out).unwrap();
+    for (index, (name, source)) in [
         ("runtime", RUNTIME),
         ("display-mix", include_str!("proof/pixels/display-mix.tsv")),
         ("linear-mix", include_str!("proof/pixels/linear-mix.tsv")),
@@ -445,26 +480,18 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
         ("paint", PAINT),
         ("layers", LAYERS),
         ("resources", include_str!("proof/pixels/resources.tsv")),
-    ] {
+    ].into_iter().enumerate() {
         for scale in [1., 1.5, 2.] {
             CAPTURE.replace(Fixture::read_at(source, scale as f64));
-            let file = format!("{name}-{scale}.png");
-            let path = out.join(&file);
+            let path = out.join(format!("{name}-{scale}.png"));
             let cpath = char_p::new(path.to_str().unwrap());
-            assert!(loom_host_capture(
-                cpath.as_ref(),
-                96.,
-                72.,
-                scale,
-                frame,
-                mouse,
-                scroll,
-                key,
-                step
-            ));
+            let is_drawn = {
+                let _guard = media::tests::exclusive();
+                loom_host_capture(cpath.as_ref(), 96., 72., scale, frame, mouse, scroll, key, step)
+            };
+            assert!(is_drawn);
             assert_eq!(ERROR.take(), None);
             let candidate = image::open(&path).unwrap().into_rgba8();
-            let presented = presenter_tests::capture(source, scale);
             {
                 let _guard = media::tests::exclusive();
                 let mut reader = Capture::open(96., 72., scale).unwrap();
@@ -496,13 +523,6 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
                 assert!(reader.render(revision, input()).unwrap().is_none());
                 assert!(reader.expose().unwrap() == image);
             }
-            assert_eq!(presented.dimensions(), candidate.dimensions());
-            let presentation_errors = presented
-                .pixels()
-                .zip(candidate.pixels())
-                .filter(|(a, b)| a != b)
-                .count();
-            assert_eq!(presentation_errors, 0, "{name} at {scale}x after exposure");
             if name == "edges" {
                 for row in source.lines().skip(1) {
                     let values: Vec<_> = row.split_whitespace().collect();
@@ -524,7 +544,7 @@ fn captures(mut compare: impl FnMut(&str, f32, &str, &image::RgbaImage)) {
                     assert_eq!(white.last().map(|x| x + 1), Some(bounds.right as u32));
                 }
             }
-            compare(name, scale, &file, &candidate);
+            compare(index, name, source, scale, &candidate);
         }
     }
 }
@@ -662,7 +682,7 @@ extern "C" fn bench_step(index: u32) -> bool {
 }
 
 #[test]
-#[ignore = "matched Release measurement with the Swift Canvas benchmark"]
+#[ignore = "Release measurement of 4,096 boxes, writes to LOOM_RENDER_OUT"]
 fn release_quad_submission() {
     measure_boxes(false)
 }
@@ -703,7 +723,7 @@ fn measure_boxes(runtime: bool) {
 }
 
 #[test]
-#[ignore = "matched Release measurement with the mixed Swift Canvas benchmark"]
+#[ignore = "Release measurement of 512 mixed boxes, writes to LOOM_RENDER_OUT"]
 fn release_mixed_submission() {
     let mut fixture = Fixture::default();
     for i in 0u32..512 {
@@ -1308,6 +1328,9 @@ mod field_view_tests;
 #[path = "page_tests.rs"]
 pub(super) mod page_tests;
 
+#[path = "window_shots.rs"]
+mod window_shots;
+
 #[test]
 fn retained_text_pieces_reassemble_the_original_line() {
     let _guard = media::tests::exclusive();
@@ -1595,6 +1618,43 @@ fn the_windowless_inset_shadow_agrees_with_the_native_window() {
     }
 }
 
+
+#[test]
+fn a_picture_that_plays_between_fading_edges_changes_without_its_page() {
+    use crate::desktop::{glass::{loom_glass_supported, set_window_effects}, stage as host};
+    let _guard = media::tests::exclusive();
+    let effects = loom_glass_supported();
+    set_window_effects(true);
+    let window = Frame { x: 0., y: 0., width: 200., height: 200. };
+    let surface = Surface { width: 200., height: 200., scale: 1., effects: true };
+    let quad = |frame, color| Quad { shape: BoxShape { frame, ..Default::default() }, color, ..Default::default() };
+    let stops = [(0., 0), (0.2, 0xff), (0.8, 0xff), (1., 0)].map(|(at, color)| ColorStop { at, color });
+    let edges = Quad { gradient: Some(Gradient { angle: 180., stops: TableRange { start: 0, count: 4 } }), ..quad(window, 0) };
+    let layers = [Layer::Mask { bounds: window, content: 3 }];
+    let commands = [Command::Group { layer: 0, children: 4 }, Command::Quad(0), Command::Picture(0), Command::Quad(1), Command::Quad(2)];
+    let mut capture = Capture::open(200., 200., 1.).unwrap();
+    for (case, (y, over, tint, plays)) in [(90., 150., None, true), (20., 150., None, false), (90., 100., None, true), (90., 20., None, false), (90., 150., Some(0x204060ff), false)].into_iter().enumerate() {
+        let handle = media::loom_image_create();
+        let frame = Frame { x: 80., y, width: 40., height: 40. };
+        let pictures = [Picture { handle, time: 0., shape: BoxShape { frame, ..Default::default() }, image: frame, tint, opacity: 1., grows: 1. }];
+        let quads = [quad(Frame { x: 20., y: 10., width: 160., height: 180. }, 0x3390ecff), quad(Frame { x: 90., y: over, width: 100., height: 40. + (100. - over).max(0.) }, 0x20c040ff), edges];
+        let list = DisplayList { commands: &commands, quads: &quads, pictures: &pictures, layers: &layers, stops: &stops, ..Default::default() };
+        let mut presenter = Presenter::default();
+        let shown = [(200, false), (90, plays), (200, plays)].map(|(blue, plays)| {
+            let bytes = [blue, 40, 20, 255].repeat(40 * 40);
+            assert!(media::loom_image_push_rows(handle, 40, 40, 160, Some(bytes.as_slice().into())));
+            let revision = Revision { session: 240 + case as u64, display: 1, resources: media::loom_image_stamp(handle).into() };
+            host::begin(host::rect(0., 0., 200., 200.), 1.);
+            presenter.update(surface, revision, list).unwrap();
+            host::end();
+            assert_eq!(!presenter.grouped_images.contains(&handle), plays, "picture at {y}, cover at {over}");
+            capture.render(revision, list).unwrap().unwrap().into_raw()
+        });
+        assert!((shown[0] != shown[1] || tint.is_some()) && shown[0] == shown[2], "picture at {y}, cover at {over}");
+        media::loom_image_close(handle);
+    }
+    set_window_effects(effects);
+}
 
 #[test]
 fn the_windowless_large_tinted_picture_agrees_with_the_native_window() {

@@ -8,7 +8,7 @@ thread_local! {
 
 extern "C" fn count(_: usize, event: u32, id: u64, _: u64, _: u32, _: &Style, _: *const u8, _: usize, _: *const u64, _: usize) -> bool {
     SENT.with_borrow_mut(|sent| sent.push((event, id)));
-    true
+    event != 36
 }
 
 struct Shown {
@@ -274,6 +274,37 @@ fn a_child_that_leaves_longer_than_its_parent_has_one_layer() {
 }
 
 #[test]
+fn children_that_leave_with_their_parents_give_every_new_view_a_layer_of_its_own() {
+    for (exit, outlasting) in [("0.1", 0), ("60", 8)] {
+        let dot = |value: &str| format!(r##"Rect().fill("#{value}0000").frame(width: 9, height: 9)"##);
+        let shown = page(&format!(r##"state inner = true
+            state more = false
+            VStack(spacing: 0) {{
+                if shown {{ for box in range(8) key box {{ ZStack {{ if inner {{ {}.transition("|fade/{exit}/linear") }} }}.fill("#00ff00").frame(width: 10, height: 10).transition("|fade/0.1/linear") }} }}
+                for row in range(more ? 16 : 0) key row {{ {} }}
+            }}"##, dot("ff"), dot("33")));
+        assert_eq!(shown.colored(1.).len(), 8, "{exit}");
+        let has_one_layer_each = |time: f64| shown.tree(|node, ids| {
+            let mut children: Vec<_> = ids.iter().flat_map(|&id| node(id).children).collect();
+            let count = children.len();
+            children.sort_unstable();
+            children.dedup();
+            assert_eq!((children.len(), ids.iter().collect::<std::collections::HashSet<_>>().len()), (count, ids.len()), "{exit} at {time}");
+        });
+        shown.switch(1, 1., false);
+        shown.set(1.02, false);
+        for (time, dots) in [(1.02, 8), (1.06, 8), (1.4, outlasting)] {
+            shown.at(time);
+            has_one_layer_each(time);
+            assert_eq!(shown.colored(1.).len(), dots, "{exit} at {time}");
+        }
+        shown.switch(2, 1.5, true);
+        has_one_layer_each(1.5);
+        assert_eq!(shown.colored(0.2).len(), 16, "{exit}");
+    }
+}
+
+#[test]
 fn a_view_that_leaves_while_it_enters_starts_from_the_opacity_it_shows() {
     let shown = page(&format!(r#"VStack {{ if shown {{ {}.transition("fade/1/linear|fade/1/linear") }} }}"#, red("ff")));
     let seen = |shown: &Shown| {
@@ -493,5 +524,28 @@ fn a_view_that_lifted_goes_on_like_its_block_when_the_block_comes_back() {
         assert_eq!(copies(&shown), (1, 2, 1));
         shown.at(start + 2.5);
         assert_eq!(copies(&shown), (1, 1, 0));
+    }
+}
+
+#[test]
+fn a_hosted_view_leaves_by_its_own_tracks_when_the_view_above_it_leaves() {
+    for (is_hosted, asks_first) in [(true, false), (true, true), (false, false)] {
+        let shown = page(&format!(r#"ZStack {{ {} if shown {{ ZStack {{ {} Media("m").frame(width: 40, height: 20) }}.transition("|fade/1/linear") }} }}"#, red("00"), red("ff")));
+        let place = || shown.tree(|node, ids| ids.iter().copied().filter(|&id| node(id).style.kind == 11).collect::<Vec<_>>());
+        let [media] = place().try_into().unwrap();
+        if is_hosted {
+            let instance = shown.tree(|node, _| node(media).instance);
+            assert_eq!(crate::page::element_into(shown.page, instance, &mut vec![0; 1 << 16]).state, crate::DONE);
+            if asks_first {
+                let view = shown.tree(|node, _| node(media).identity) as i64;
+                motion_tests::exit_of(shown.page, view);
+            }
+        }
+        shown.set(1., false);
+        assert_eq!(SENT.with_borrow(|sent| sent.contains(&(4, media))), is_hosted);
+        for seconds in [1.25, 1.5] {
+            shown.at(seconds);
+            assert_eq!((place().len(), shown.colored(1.).len()), (usize::from(!is_hosted), 1));
+        }
     }
 }

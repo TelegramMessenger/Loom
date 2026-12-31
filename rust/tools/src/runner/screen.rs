@@ -1,10 +1,11 @@
+use super::elements::{Elements, NO_TAPS};
 use super::{
-    Prepared,
-    deliveries::{self, Queue, Script},
+    Prepared, answers,
+    deliveries::{self, Queue},
     expression::Resolver,
-    locale::Formats,
     mocks::Mocks,
     run::Log,
+    surroundings::{Called, environment},
     values::{export, reason, with_inputs},
     viewport::{Fallback, Fonts, LayoutHost, Viewport},
 };
@@ -30,18 +31,19 @@ use loom_runtime::{
         input_keys::{self, System},
         keyboard::{COMMAND, CONTROL, KeyChord, OPTION, SHIFT},
         page::ControlPage,
+        search::query,
         typing::{Row, Rows, Segmented, Typed, Typing},
     },
     display::{Display, Grid, Stage, Theme},
     document::decode,
     environment::{Environment, Translations},
-    host::{Binding, Effect, Kind, TextStyles},
+    host::{Effect, TextStyles},
     identity::InstanceId,
     journal::Recording,
     layout::tree::Kind as LayoutKind,
     letters::letter_has_one_spelling,
     model::{Frame, SlotId, Trust},
-    session::{EvaluatedProperty, Event, Input, Session},
+    session::{Event, Input, Session},
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -65,21 +67,37 @@ pub(super) fn error(doc: &Document, e: loom_runtime::values::Error) -> String {
     }
 }
 
-const COLORS_AT_ONCE: usize = 64;
+pub(super) struct TypedField {
+    pub identity: InstanceId,
+    pub multiline: bool,
+    pub limit: usize,
+    pub allow: String,
+    pub search: bool,
+}
 
-fn components(theme: &Theme, color: &Value) -> Value {
-    let one = |color: &Value| {
-        color
-            .as_str()
-            .and_then(|name| theme.resolve_color(name))
-            .map_or(Value::Null, |rgba| {
-                Value::list(rgba.map(Value::Double).to_vec())
-            })
-    };
-    match color.as_list() {
-        Some(colors) if colors.len() > COLORS_AT_ONCE => Value::Null,
-        Some(colors) => Value::list(colors.iter().map(one).collect()),
-        None => one(color),
+impl TypedField {
+    pub fn append(self, current: &str, input: &str) -> Result<String, String> {
+        let mut typing = Typing::new(self.identity, current, self.multiline, self.limit, Keyboard::SYSTEM);
+        typing.is_search = self.search;
+        typing.editor.edit.allow = self.allow;
+        typing
+            .apply(&characters(), &Rows::default(), Keyboard::SYSTEM, Typed::Text(input))
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(typing.editor.edit.text().to_owned())
+    }
+}
+
+fn characters() -> Segmented {
+    Segmented {
+        clusters: |text| {
+            loom_strings::characters(text)
+                .scan(0, |end, c| {
+                    *end += c.len();
+                    Some(*end)
+                })
+                .collect()
+        },
+        words: |_| vec![],
     }
 }
 
@@ -88,14 +106,6 @@ fn slot(doc: &Document, name: &str) -> Result<SlotId, String> {
         .map(|i| SlotId(i as u32))
         .ok_or_else(|| format!("unknown state slot {name}"))
 }
-fn records(value: &Value) -> impl Iterator<Item = &Value> {
-    value
-        .as_list()
-        .unwrap_or_default()
-        .iter()
-        .filter(|v| v.as_record().is_some())
-}
-
 fn finished_handler<'v>(name: &str, args: &'v [Value]) -> Option<&'v str> {
     let (target, options) = match name {
         "effects.fly" => (args.get(2), args.get(3)),
@@ -183,6 +193,8 @@ fn standard_libraries() -> &'static loom_compiler::libraries::Libraries {
     STANDARD.get_or_init(loom_compiler::libraries::Libraries::standard)
 }
 
+pub(super) type Pictures = Box<dyn FnOnce(&Theme) -> loom_runtime::host::PictureSource>;
+
 #[derive(Default)]
 pub(super) struct Surface {
     pub scale: Option<f64>,
@@ -191,7 +203,7 @@ pub(super) struct Surface {
     pub suspend_sources: bool,
     pub runs_clocks: bool,
     pub record_app_actions: bool,
-    pub pictures: Option<loom_runtime::host::PictureSource>,
+    pub pictures: Option<Pictures>,
     pub is_window: bool,
 }
 
@@ -216,7 +228,7 @@ pub(super) struct Screen<'a> {
     scenario: &'a Scenario,
     mocks: &'a Mocks<'a>,
     lookup: std::cell::RefCell<super::lookup::Lookup>,
-    cursors: BTreeMap<String, usize>,
+    cursors: answers::Cursors,
     pending: Queue<Pending>,
     landings: Vec<String>,
     pub(super) settled: bool,
@@ -234,6 +246,7 @@ pub(super) struct Screen<'a> {
     pub styles: Option<&'a TextStyles>,
     private_edits: BTreeSet<usize>,
     pub(super) secret_values: std::collections::HashMap<InstanceId, String>,
+    pub(super) search_drafts: std::collections::HashMap<InstanceId, String>,
 }
 
 /// Called at the points where a window would redraw: once the page is open and after every mocked reply.
@@ -246,6 +259,43 @@ fn unanswered(names: &mut Vec<String>, name: &str) {
         .any(|kind| standard_libraries().function_of_kind(name, kind).is_some());
     if !standard && !names.iter().any(|known| known == name) {
         names.push(name.to_owned());
+    }
+}
+
+impl Elements for Screen<'_> {
+    fn runtime(&self) -> &Session<'_> {
+        &self.runtime
+    }
+    fn page(&self) -> &loom_runtime::layout::page::PageLayout {
+        &self.viewport.page
+    }
+    fn size(&self) -> loom_runtime::layout::box_model::Size {
+        self.viewport.size
+    }
+    fn sites(&self) -> &[super::Site] {
+        self.sites
+    }
+    fn styles(&self) -> Option<&TextStyles> {
+        self.styles
+    }
+    fn focused(&self) -> Option<usize> {
+        self.keyboard.as_ref()?.controls.focus.map(|i| i as usize)
+    }
+    fn is_active(&self, index: usize) -> bool {
+        self.active == Some(self.runtime.instances()[index].identity)
+    }
+    fn redactor(&self) -> super::run::Redactor {
+        super::run::Redactor {
+            typed: !self.private_edits.is_empty(),
+            ..super::run::Redactor::from_slots(
+                self.runtime.values(),
+                self.runtime.state(),
+                self.secret_slots().into_iter(),
+            )
+        }
+    }
+    fn lines(&self, index: usize, text: &str, width: f64) -> Option<(f64, usize)> {
+        self.viewport.lines(&self.runtime, index, text, width)
     }
 }
 
@@ -314,7 +364,6 @@ impl Screen<'_> {
         };
         let styles = project.and_then(|theme| theme.fonts.as_ref());
         host.set_text_styles(styles);
-        host.set_pictures(surface.pictures);
         let palette = surface.palette.or_else(|| Some(project?.palette()));
         let simulate_mocks = !surface.suspend_sources && (p.simulate_mocks || p.journal.is_some());
         let mut values = scenario.state.values().collect::<Vec<_>>();
@@ -323,47 +372,7 @@ impl Screen<'_> {
             .keys()
             .map(|k| slot(doc, k))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut functions = Vec::new();
-        for f in doc.functions.iter().flat_map(|name| {
-            p.registry
-                .function(name)
-                .filter(|f| f.kind != FunctionKind::Async)
-                .into_iter()
-                .chain(p.registry.function_of_kind(name, FunctionKind::Async))
-        }) {
-            let name = f.name.as_str();
-            let script = scenario.libraries.get(name);
-            let source = simulate_mocks && f.kind == FunctionKind::Source;
-            if surface.runs_clocks && script.is_none() && matches!(name, "time.tick" | "time.now" | "time.frame") {
-                continue;
-            }
-            let result = if f.kind != FunctionKind::Pure && !source {
-                None
-            } else if let Some(v) = script {
-                values.push(v);
-                Some(values.len() - 1)
-            } else if source || name == "time.media" {
-                None
-            } else if p.host_functions.is_some()
-                && matches!(p.fonts, Fonts::Host(_))
-                && loom_runtime::environment::asks_letters(name)
-            {
-                // The host that draws the text answers for it, as it does for a page.
-                None
-            } else if name.starts_with("format.")
-                || name.starts_with("text.")
-                || name.starts_with("time.")
-                || name.starts_with("motion.")
-            {
-                continue;
-            } else if p.host_functions.is_some() {
-                None
-            } else {
-                values.push(&Value::Null);
-                Some(values.len() - 1)
-            };
-            functions.push((f, result));
-        }
+        let called = Called::new(p, scenario, &mut values, surface.runs_clocks, simulate_mocks);
         host.set_theme_pictures(project.and_then(|theme| theme.pictures.as_deref()));
         let result = with_inputs(&values, |inputs| {
             let initial = slots
@@ -371,31 +380,14 @@ impl Screen<'_> {
                 .zip(inputs.iter().copied())
                 .collect::<Vec<_>>();
             let mocks = Mocks::new(
-                functions
-                    .iter()
-                    .filter_map(|(f, i)| Some((f.name.as_ref(), inputs[(*i)?]))),
+                called.scripts(inputs),
                 letters,
                 host.text_queries(),
                 host.image_dimensions(),
                 dark,
                 p.host_functions.as_ref(),
             );
-            let bindings = functions
-                .iter()
-                .map(|(f, _)| Binding {
-                    name: &f.name,
-                    kind: match f.kind {
-                        FunctionKind::Action => Kind::Action,
-                        FunctionKind::Pure => Kind::Pure,
-                        FunctionKind::Source => Kind::Source,
-                        FunctionKind::Async => Kind::Async,
-                    },
-                    access: runtime_trust(f.access),
-                    min_arguments: *f.arity().start() as u8,
-                    max_arguments: *f.arity().end() as u8,
-                    replies: &[],
-                })
-                .collect::<Vec<_>>();
+            let bindings = called.bindings();
             let strings = scenario
                 .strings
                 .iter()
@@ -404,38 +396,13 @@ impl Screen<'_> {
             let symbols = host
                 .symbols()
                 .map(|draws| move |name: &str| draws(name, dark));
-            let environment = Environment::new(&strings, &[]).map_err(reason)?;
             let counted = surface.is_window.then(|| {
                 let own = strings.iter().map(|&(key, text)| (key.into(), text.into()));
                 Arc::new(own.collect())
             });
-            let environment = super::strings::translated(environment, counted.as_ref(), &p.translations)
-                .with_millisecond_clock()
-                .with_test_clock_order()
-                .with_pure_host(&mocks)
-                .with_fact_host(&Formats::OPCODES, Formats::system().as_ref())
-                .with_library_host(Formats::system().clone());
-            let environment = match &p.system {
-                Some(system) => system(environment),
-                None => environment,
-            };
-            let environment = if let Some(draws) = &symbols {
-                environment.with_symbols(draws)
-            } else {
-                environment
-            };
-            let environment = if simulate_mocks {
-                environment.with_source_host(&mocks)
-            } else {
-                environment
-            };
-            let environment = if let Some(colors) = &palette {
-                environment
-                    .with_palette(colors.iter().map(|(name, rgba)| (name.as_str(), *rgba)))
-                    .map_err(reason)?
-            } else {
-                environment
-            };
+            let symbols = symbols.as_ref().map(|draws| draws as &(dyn Fn(&str) -> bool + Sync));
+            let environment = environment(p, &strings, counted.as_ref(), &mocks, symbols, palette.as_deref())?.with_test_clock_order();
+            let environment = if simulate_mocks { environment.with_source_host(&mocks) } else { environment };
             let access = runtime_trust(p.trust);
             let _recording = p.journal.clone().map(|journal| Recording::start(journal));
             let runtime = if access == Trust::App {
@@ -457,6 +424,7 @@ impl Screen<'_> {
             } else {
                 Theme::standard(dark)
             };
+            host.set_pictures(surface.pictures.map(|open| open(&theme)));
             let mut screen = Screen {
                 sites: &p.sites,
                 functions: &p.functions,
@@ -478,7 +446,7 @@ impl Screen<'_> {
                 scenario,
                 mocks: &mocks,
                 lookup: Default::default(),
-                cursors: BTreeMap::new(),
+                cursors: Default::default(),
                 pending: Queue::default(),
                 landings: vec![],
                 settled: false,
@@ -496,6 +464,7 @@ impl Screen<'_> {
                 styles,
                 private_edits: BTreeSet::new(),
                 secret_values: std::collections::HashMap::new(),
+                search_drafts: std::collections::HashMap::new(),
             };
             match surface.rows {
                 RowWindow::Standard => {}
@@ -731,30 +700,6 @@ impl Screen<'_> {
         };
         journal.fault(message);
         Ok(())
-    }
-    fn secret_slots(&self) -> BTreeSet<usize> {
-        let mut slots = super::profile::secret_slots(self.doc);
-        slots.extend(&self.private_edits);
-        for i in 0..self.runtime.instances().len() {
-            if self.flag(i, PropKey::Secure)
-                && let Some(slot) = [PropKey::Binding, PropKey::Text]
-                    .iter()
-                    .find_map(|&key| self.prop(i, key)?.binding)
-            {
-                slots.insert(slot.0 as usize);
-            }
-        }
-        slots
-    }
-    pub(super) fn redactor(&self) -> super::run::Redactor {
-        super::run::Redactor {
-            typed: !self.private_edits.is_empty(),
-            ..super::run::Redactor::from_slots(
-                self.runtime.values(),
-                self.runtime.state(),
-                self.secret_slots().into_iter(),
-            )
-        }
     }
     pub(super) fn redacted_state(&self) -> Result<crate::Record, String> {
         let secrets = self.secret_slots();
@@ -1024,104 +969,50 @@ impl Screen<'_> {
                 .iter()
                 .map(|v| export(values, *v))
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut script = self.scenario.libraries.get(name);
-            if let Some(sequence) = script.and_then(|v| v.field("sequence").as_list()) {
-                let index = self.cursors.entry(name.to_owned()).or_default();
-                script = super::deliveries::select(index, sequence.len(), false).and_then(|i| sequence.get(i));
-                if script.is_none() {
-                    let message =
-                        format!("{name}: mock responses exhausted at call {}", *index + 1);
-                    self.fault(message)?
+            let is_mocked = self.scenario.libraries.contains_key(name);
+            let script = match self.cursors.choose(self.scenario.libraries.get(name), name, &args) {
+                Ok(script) => script,
+                Err(message) => {
+                    self.fault(message)?;
+                    None
                 }
-            } else if let Some(table) = script.and_then(|v| v.field("byArgument").as_record()) {
-                script = table.get(&args.first().map(Value::text).unwrap_or_default());
-            }
+            };
             // A mock that holds nothing for these arguments is still a mock.
-            if target.is_some() && !self.scenario.libraries.contains_key(name) {
+            if target.is_some() && !is_mocked {
                 unanswered(&mut self.unanswered, name);
             }
             match target {
                 Some(Target::Source(slot, generation)) => {
                     self.pending
                         .retain(|p| !matches!(p.target,Target::Source(s,_) if s == slot));
-                    if let Some(script) = script {
-                        if self.journal.is_none() {
-                            let plan = script.envelope();
-                            if plan.immediate {
-                                let value = if plan.whole { script } else { script.field("value") };
-                                immediate.push((slot, generation, value.clone()));
+                    for reply in answers::replies(FunctionKind::Source, name, &args, script)? {
+                        match reply.delay {
+                            Some(delay) => {
+                                let target = Target::Source(slot, generation);
+                                self.pending.push(self.time + delay, order, Pending { target, value: reply.value, call: None });
                             }
+                            None if self.journal.is_none() => immediate.push((slot, generation, reply.value)),
+                            None => {}
                         }
-                        for publication in records(script.field("publish")) {
-                            let plan = publication.reply(true, false);
-                            if let Some(issue) = plan.first_error() {
-                                return Err(format!("{name}: {issue}"));
-                            }
-                            self.pending.push(self.time + plan.delay, order, Pending {
-                                target: Target::Source(slot, generation),
-                                value: publication.field("value").clone(),
-                                call: None,
-                            });
-                        }
-                    } else if name == "theme.components"
-                        && !self.scenario.libraries.contains_key(name)
-                    {
+                    }
+                    if name == "theme.components" && !is_mocked {
                         let color = args.first().unwrap_or(&Value::Null);
-                        let colors = components(&self.viewport.page.theme, color);
-                        immediate.push((slot, generation, colors));
+                        immediate.push((slot, generation, answers::components(&self.viewport.page.theme, color)));
                     }
                 }
                 Some(Target::Reply(request, branch, _)) => {
-                    let (delay, value, failed) = match script {
-                        None if name == "time.sleep" => (
-                            deliveries::sleep(args.first().and_then(Value::as_double).unwrap_or(0.)),
-                            Value::Bool(true),
-                            false,
-                        ),
-                        None => (0., Value::Null, false),
-                        Some(s) => {
-                            let plan = s.envelope();
-                            let failed = s.contains("error");
-                            let value = if failed {
-                                s.field("error")
-                            } else if plan.whole {
-                                s
-                            } else {
-                                s.field("value")
-                            };
-                            let delay = if plan.delayed {
-                                deliveries::delay(s.millis(false)).ok_or_else(|| format!("{name}: delayMs is out of range"))?
-                            } else { 0. };
-                            (delay, value.clone(), failed)
-                        }
-                    };
-                    self.pending.push(self.time + delay, order, Pending {
-                        target: Target::Reply(request, branch, failed),
-                        value,
-                        call: None,
-                    });
+                    for reply in answers::replies(FunctionKind::Async, name, &args, script)? {
+                        let target = Target::Reply(request, branch, reply.failed);
+                        self.pending.push(self.time + reply.delay.unwrap_or(0.), order, Pending { target, value: reply.value, call: None });
+                    }
                 }
                 None => {
-                    if let Some(s) = script {
-                        let call = self.journal.as_ref();
-                        let call = call.map(|_| (name.to_owned(), Instant::now()));
-                        let single = Some(s.field("reply")).filter(|v| v.as_record().is_some());
-                        for reply in single.into_iter().chain(records(s.field("replies"))) {
-                            let plan = reply.reply(false, false);
-                            if let Some(issue) = plan.first_error() {
-                                return Err(format!("{name}: {issue}"));
-                            }
-                            let handler = plan.handler.map(str::to_owned)
-                                .unwrap_or_else(|| args.first().map(Value::text).unwrap_or_default());
-                            self.pending.push(self.time + plan.delay, order, Pending {
-                                target: Target::Handler(handler),
-                                value: reply.field("args").clone(),
-                                call: call.clone(),
-                            });
-                        }
-                    } else if !self.scenario.libraries.contains_key(name)
-                        && let Some(then) = finished_handler(name, &args)
-                    {
+                    let call = self.journal.as_ref().map(|_| (name.to_owned(), Instant::now()));
+                    for reply in answers::replies(FunctionKind::Action, name, &args, script)? {
+                        let target = Target::Handler(reply.handler.unwrap_or_default());
+                        self.pending.push(self.time + reply.delay.unwrap_or(0.), order, Pending { target, value: reply.value, call: call.clone() });
+                    }
+                    if !is_mocked && let Some(then) = finished_handler(name, &args) {
                         self.landings.push(then.to_owned())
                     }
                 }
@@ -1238,12 +1129,6 @@ impl Screen<'_> {
             self.record()?;
             self.updated()?;
         }
-    }
-    pub(super) fn focused(&self) -> Option<usize> {
-        self.keyboard.as_ref()?.controls.focus.map(|i| i as usize)
-    }
-    pub(super) fn is_active(&self, index: usize) -> bool {
-        self.active == Some(self.runtime.instances()[index].identity)
     }
     fn held_focus(&self) -> Option<(usize, InstanceId)> {
         let index = self.focused()?;
@@ -1480,7 +1365,7 @@ impl Screen<'_> {
                 Ok(())
             } else {
                 Err(format!(
-                    "cannot tap #{id}: it does not respond to taps; give it .onTap {{ … }}, or tap the Button, Toggle or other control itself{}",
+                    "cannot tap #{id}: {NO_TAPS}{}",
                     self.duplicates(id)
                 ))
             };
@@ -1507,6 +1392,12 @@ impl Screen<'_> {
             .map_err(reason)?;
         page.place_panels(&self.runtime);
         Ok(())
+    }
+    fn secret_slots(&self) -> BTreeSet<usize> {
+        let mut slots = super::profile::secret_slots(self.doc);
+        slots.extend(&self.private_edits);
+        slots.append(&mut self.secure_slots());
+        slots
     }
     pub(super) fn drawn(&mut self) -> Result<Vec<Drawn>, String> {
         self.sync_control_page()?;
@@ -1675,6 +1566,15 @@ impl Screen<'_> {
         Ok(())
     }
 
+    pub(super) fn held_text(&self, index: usize) -> String {
+        let current = self.text(index);
+        self.search_drafts
+            .get(&self.runtime.instances()[index].identity)
+            .filter(|draft| query(draft) == current)
+            .cloned()
+            .unwrap_or(current)
+    }
+
     fn edit_field_key(
         &mut self,
         index: usize,
@@ -1731,7 +1631,8 @@ impl Screen<'_> {
             return Ok(true);
         }
         let limit = number(PropKey::Limit) as usize;
-        let text = self.text(index);
+        let current = self.text(index);
+        let text = self.held_text(index);
         let identity = self.runtime.instances()[index].identity;
         let keyboard = self.keyboard.get_or_insert_with(Default::default);
         let rows = if edge || matches!(key, "home" | "end" | "up" | "down") {
@@ -1747,17 +1648,7 @@ impl Screen<'_> {
         let typing = keyboard.field_editor(identity, &text);
         typing.editor.edit.multiline = field.takes_lines();
         typing.editor.edit.limit = limit;
-        let rules = Segmented {
-            clusters: |text| {
-                loom_strings::characters(text)
-                    .scan(0, |end, c| {
-                        *end += c.len();
-                        Some(*end)
-                    })
-                    .collect()
-            },
-            words: |_| vec![],
-        };
+        let rules = characters();
         let key = Typed::Key {
             code: chord.code,
             letter,
@@ -1766,9 +1657,13 @@ impl Screen<'_> {
         let result = typing
             .apply(&rules, &rows, system, key)
             .map_err(|e| format!("{e:?}"))?;
-        let updated = typing.editor.edit.text();
-        if updated != text {
-            let value = Value::string(updated);
+        let mut updated = typing.editor.edit.text().to_owned();
+        if kind == LayoutKind::SearchField {
+            let value = query(&updated).to_owned();
+            self.search_drafts.insert(identity, std::mem::replace(&mut updated, value));
+        }
+        if updated != current {
+            let value = Value::string(&updated);
             self.enter(index, PropKey::Text, value)?;
         }
         Ok(result.handled)
@@ -1900,33 +1795,6 @@ impl Screen<'_> {
         })
     }
 
-    pub fn prop(&self, index: usize, key: PropKey) -> Option<&EvaluatedProperty> {
-        super::steps::property(&self.runtime, index, key)
-    }
-    pub fn fonts(&self, index: usize) -> impl Iterator<Item = (PropKey, Value)> + '_ {
-        const KEYS: [PropKey; 8] = [
-            PropKey::Font,
-            PropKey::FontSize,
-            PropKey::FontWeight,
-            PropKey::FontDesign,
-            PropKey::Monospaced,
-            PropKey::FontFeatures,
-            PropKey::LineHeight,
-            PropKey::LineHeightPoints,
-        ];
-        self.runtime.instances()[index]
-            .properties
-            .slice(self.runtime.properties())
-            .into_iter()
-            .flatten()
-            .filter_map(|p| {
-                let key = KEYS.into_iter().find(|k| *k as u16 == p.key)?;
-                Some((key, export(self.runtime.values(), p.value).ok()?))
-            })
-    }
-    pub fn property(&self, index: usize, key: PropKey) -> Option<Value> {
-        export(self.runtime.values(), self.prop(index, key)?.value).ok()
-    }
     pub fn index(&self, id: &str) -> Option<usize> {
         let mut lookup = self.lookup.borrow_mut();
         lookup.update(self);
@@ -1936,16 +1804,6 @@ impl Screen<'_> {
         let mut lookup = self.lookup.borrow_mut();
         lookup.update(self);
         lookup.duplicates(self, id)
-    }
-    pub fn text(&self, index: usize) -> String {
-        self.viewport
-            .page
-            .content(&self.runtime, index as u32)
-            .map(|(text, _)| text)
-            .unwrap_or_default()
-    }
-    pub fn parent(&self, index: usize) -> Option<usize> {
-        self.runtime.instances()[index].parent.map(|i| i as usize)
     }
     pub(super) fn reorder(&self, i: usize) -> Option<(usize, u32)> {
         let (owner, row) = self.rows().reorderable_row(i)?;
@@ -1959,25 +1817,6 @@ impl Screen<'_> {
             return Ok(());
         };
         self.step(&[Event::Move { instance, from, to: index as u32 }])
-    }
-    pub(super) fn control_value(&self, i: usize) -> Value {
-        self.property(i, PropKey::Binding)
-            .or_else(|| self.property(i, PropKey::Value))
-            .unwrap_or_default()
-    }
-    pub fn flag(&self, index: usize, key: PropKey) -> bool {
-        self.prop(index, key)
-            .is_some_and(|p| self.runtime.values().truth(p.value).unwrap_or(false))
-    }
-    pub fn hidden(&self, index: usize) -> bool {
-        self.flag(index, PropKey::Hidden)
-            || self
-                .prop(index, PropKey::Opacity)
-                .and_then(|prop| self.runtime.values().double(prop.value))
-                .is_some_and(|v| v.is_finite() && v <= 0.)
-    }
-    pub fn ancestors(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
-        std::iter::successors(Some(index), |i| self.parent(*i))
     }
     pub(super) fn transformed_reach(
         &mut self,

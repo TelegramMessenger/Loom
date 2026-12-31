@@ -3,9 +3,9 @@ import LoomApp; import LoomCore
 import LoomGeometry
 
 public final class LoomImagePipeline: LoomImageSource {
-    public typealias Deliver = (_ image: LoomPixelImage?, _ final: Bool) -> Void
-    public typealias Loader = (_ name: String, _ size: CGSize, _ scale: CGFloat, _ deliver: @escaping Deliver) -> (() -> Void)?
-    public typealias BakingLoader = (_ name: String, _ size: CGSize, _ scale: CGFloat, _ options: LoomImageOptions, _ deliver: @escaping Deliver) -> (() -> Void)?
+    public typealias Deliver = LoomNamedPictures.Deliver
+    public typealias Loader = LoomNamedPictures.Loader
+    public typealias BakingLoader = LoomNamedPictures.BakingLoader
 
     #if os(Android)
     private static let readyBytes = 16 << 20
@@ -28,10 +28,24 @@ public final class LoomImagePipeline: LoomImageSource {
                                           queue: LoomImagePipeline.work, deliveries: LoomImagePipeline.deliveries)
 
     public var loads: Int { requests.started }
-    public var inlineMediaFactory: ((_ id: String, _ size: CGSize, _ tint: LoomColor) -> LoomInlineMedia?)?
+    public var inlineMediaFactory: LoomInlineMediaFactory?
     public var activeLoads: Int { requests.active }
 
     public init() {}
+
+    public static func provideNamedPictures() {
+        LoomNamedPictures.provide { names, inlineMedia in
+            let pictures = LoomImagePipeline()
+            pictures.inlineMediaFactory = inlineMedia
+            for name in names {
+                switch name {
+                case let .plain(prefix, loader): pictures.register(prefix, loader: loader)
+                case let .baking(prefix, loader): pictures.register(prefix, baking: loader)
+                }
+            }
+            return pictures
+        }
+    }
 
     public static func background(_ block: @escaping () -> Void) { work.addOperation(block) }
     public static func onMain(_ action: @escaping () -> Void) { actions.add(action) }
@@ -70,63 +84,6 @@ public final class LoomImagePipeline: LoomImageSource {
 
     public func hasReadyImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> Bool {
         requests.hasReadyImage(LoomImageKey(name: name, size: size, scale: scale, options: options))
-    }
-}
-
-public enum TransformImageResizeMode: Hashable {
-    case fill(LoomColor)
-    case blurBackground
-    case none
-    case fillTransparent
-    case imageColor(LoomColor)
-}
-
-public enum TransformImageEmptyColor: Equatable, Hashable {
-    case color(LoomColor)
-    case fill(LoomColor)
-    case gradient(colors: [LoomColor], intensity: CGFloat, rotation: Int32?)
-}
-
-public struct TransformImageArguments: Hashable {
-    public let corners: LoomImageOptions
-    public let imageSize: NSSize
-    public let boundingSize: NSSize
-    public let resizeMode: TransformImageResizeMode
-    public let emptyColor: TransformImageEmptyColor?
-    public let scale: CGFloat
-    public let mirror: Bool
-    public let someObject: Int
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(imageSize.width)
-        hasher.combine(imageSize.height)
-        hasher.combine(boundingSize.height)
-        hasher.combine(boundingSize.width)
-        hasher.combine(scale)
-        hasher.combine(mirror)
-        hasher.combine(someObject)
-        hasher.combine(emptyColor)
-        hasher.combine(resizeMode)
-        hasher.combine(corners)
-    }
-
-    public var drawingSize: CGSize {
-        LoomImageTransformOptionsPlan.drawingSize(boundingSize: boundingSize)
-    }
-
-    public var drawingRect: CGRect {
-        CGRect(origin: .zero, size: boundingSize)
-    }
-
-    public init(corners: LoomImageOptions, imageSize: NSSize, boundingSize: NSSize, resizeMode: TransformImageResizeMode = .none, emptyColor: TransformImageEmptyColor? = nil, scale: CGFloat = System.backingScale, someObject: Int = 0, mirror: Bool = false) {
-        self.corners = corners
-        self.imageSize = LoomImageTransformOptionsPlan.clampedSize(imageSize, topLeft: corners.topLeft, topRight: corners.topRight)
-        self.boundingSize = LoomImageTransformOptionsPlan.clampedSize(boundingSize, topLeft: corners.topLeft, topRight: corners.topRight)
-        self.resizeMode = resizeMode
-        self.emptyColor = emptyColor
-        self.scale = scale
-        self.someObject = someObject
-        self.mirror = mirror
     }
 }
 

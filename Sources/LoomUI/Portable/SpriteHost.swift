@@ -1,4 +1,3 @@
-import CLoomBridge
 import Foundation
 import LoomCore
 
@@ -50,21 +49,24 @@ extension SpriteHost {
     }
 
     func configure(_ options: Value, image: String, limit: Float, load: (String) -> Emitter?) {
-        func field(_ key: String) -> Value? { LoomParticles.field(options, key) }
-        let look = [LoomParticles.unplaced(options), .string(image)]
+        func field(_ key: String) -> Value? { LoomSurfaceValues.field(options, key) }
+        var fields = LoomRecord()
+        if case let .record(given) = options { fields = given }
+        for placement in ["playing", "x", "y", "width", "height"] { fields[placement] = nil }
+        let look: [Value] = [.record(fields), .string(image)]
         let archive = image.hasSuffix(".sks")
         if sprite.look != look {
             sprite = SpriteScene(look: look)
             let emitter = archive ? load(image) : nil
             var plan: LoomSpriteFieldPlan?
             if let emitter {
-                let config = loom_sprite_emitter(Double(emitter.particleBirthRate), Double(emitter.particleLifetime), emitter.numParticlesToEmit,
-                                                 Int(limit), field("strength")?.asDouble ?? 1)
-                emitter.particleBirthRate = CGFloat(config.rate)
-                emitter.numParticlesToEmit = config.count
+                let rate = Double(emitter.particleBirthRate), cap = Int(limit), live = rate * max(0.01, Double(emitter.particleLifetime))
+                emitter.particleBirthRate = CGFloat(rate * (live > Double(cap) ? Double(cap) / live : 1))
+                if cap < 1000 { emitter.numParticlesToEmit = emitter.numParticlesToEmit == 0 ? cap * 100 : min(emitter.numParticlesToEmit, cap * 100) }
                 sprite.rate = emitter.particleBirthRate
                 if let name = field("field")?.text, let kind = LoomSpriteFieldPlan.Kind(rawValue: name) {
-                    plan = LoomSpriteFieldPlan(kind: kind, strength: config.strength)
+                    let s = field("strength")?.asDouble ?? 1
+                    plan = LoomSpriteFieldPlan(kind: kind, strength: Float(s < -100 ? -100 : s > 100 ? 100 : s))
                 }
             }
             present(emitter, field: plan)
@@ -72,12 +74,11 @@ extension SpriteHost {
         sprite.origin = CGPoint(x: field("x")?.asCoordinate ?? 0.5, y: field("y")?.asCoordinate ?? 0.5)
         place()
         guard let emitter = emitterNode else { return }
-        let next = LoomParticles.isPlaying(options)
-        let change = loom_sprite_change(sprite.playing, next, emitter.numParticlesToEmit, field("count")?.asDouble ?? 0, archive, Double(sprite.rate))
-        guard change.changed else { return }
+        let next = field("playing")?.isTruthy ?? true
+        guard sprite.playing != next else { return }
         sprite.playing = next
-        if change.reset { emitter.resetSimulation() }
-        emitter.particleBirthRate = CGFloat(change.rate)
+        if next && emitter.numParticlesToEmit > 0 && (archive || (field("count")?.asDouble ?? 0) > 0) { emitter.resetSimulation() }
+        emitter.particleBirthRate = next ? sprite.rate : 0
     }
 
     static func sync(_ sprites: [ObjectIdentifier: Element], in views: inout [ObjectIdentifier: Self],

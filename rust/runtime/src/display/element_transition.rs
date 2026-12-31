@@ -1,9 +1,9 @@
 mod exit_groups;
 pub use exit_groups::{ExitGroups, Exits, ExitPlacementSample, ExitShadowSample, Sample as ExitSample, Source as ExitSource};
 pub(crate) use exit_groups::Partings;
-use super::{Grid, Stage, keyframes::Channel, motion::FRAME};
+use super::{Grid, Stage, keyframes::Channel, motion::FRAME, view_clock::Pace};
 use crate::{
-    hashing::Map,
+    hashing::{Map, Set},
     identity::InstanceId,
     layout::{
         box_model::Size,
@@ -81,6 +81,7 @@ pub(crate) struct Entrances {
     pub(super) paths: Members,
     edits: Map<InstanceId, std::ops::Range<usize>>,
     moved: Vec<(InstanceId, u32)>,
+    moved_set: Set<(InstanceId, u32)>,
     screen: Option<(InstanceId, Size, Grid)>,
     pending: Map<u32, Box<str>>,
     styles: Map<u32, std::sync::Arc<str>>,
@@ -152,18 +153,34 @@ impl Entrances {
     }
 
     pub(crate) fn moved(&mut self, rows: &[(InstanceId, u32)]) {
-        if !self.edits.is_empty() {
-            self.moved.extend_from_slice(rows);
+        if !self.edits.is_empty() && !rows.is_empty() {
+            if !self.moved_set.is_empty() {
+                self.moved_set.extend(rows.iter().copied());
+            } else if self.moved.len() + rows.len() > 16 {
+                self.moved_set.reserve(self.moved.len() + rows.len());
+                self.moved_set.extend(self.moved.drain(..));
+                self.moved_set.extend(rows.iter().copied());
+            } else {
+                self.moved.extend_from_slice(rows);
+            }
         }
     }
 
     pub(crate) fn clear_edits(&mut self) {
         self.edits.clear();
         self.moved.clear();
+        if !self.moved_set.is_empty() {
+            self.moved_set.clear();
+        }
     }
 
     fn gained_row(&self, list: InstanceId, index: usize) -> bool {
-        self.edits.get(&list).is_some_and(|rows| rows.contains(&index)) && !self.moved.contains(&(list, index as u32))
+        self.edits.get(&list).is_some_and(|rows| rows.contains(&index))
+            && if self.moved_set.is_empty() {
+                !self.moved.contains(&(list, index as u32))
+            } else {
+                !self.moved_set.contains(&(list, index as u32))
+            }
     }
 
     pub(crate) fn row(&mut self, element: u32, list: InstanceId, index: usize) {
@@ -373,8 +390,11 @@ impl PageLayout {
     pub fn has_entrances(&self) -> bool { !self.entrances.active.is_empty() || self.matching.moving() || self.row_flights.iter().any(|r|r.moving()) }
 
     pub(crate) fn needs_entrance_frames(&self) -> bool {
-        self.entrances.active.keys().any(|&e| self.entrances.interval(e).is_none())
-            || self.matching.needs_frames() || self.row_flights.iter().any(|r| r.needs_frames())
+        self.entrances.active.keys().any(|&e| self.entrances.interval(e).is_none()) || self.needs_flight_frames()
+    }
+
+    pub(crate) fn needs_flight_frames(&self) -> bool {
+        self.matching.needs_frames() || self.row_flights.iter().any(|r| r.needs_frames())
     }
 
     fn fade_moved_rows(&mut self, time: f64) {
@@ -478,7 +498,10 @@ impl PageLayout {
                 update_duration: duration,
                 blur_limit: self.limits.blur,
             };
-            let moving = Moving::entering(Side::read(&text, crate::number::parse_double), context, stage.time);
+            let mut moving = Moving::entering(Side::read(&text, crate::number::parse_double), context, stage.time);
+            if let Some(pace) = self.transition_pace(e, stage.time) {
+                moving.pace(&Moving::default(), pace.speed, pace.hold(stage.time));
+            }
             if moving.moves(stage.time) {
                 self.entrances.active.insert(e, moving);
                 self.entrances.cached_loops.get_mut().remove(&e);
@@ -520,6 +543,7 @@ pub struct Departure {
     settled: bool,
     style: ExitStyle,
     branch: Option<(u32, u64)>,
+    pace: Option<Pace>,
 }
 
 impl Departure {
@@ -528,6 +552,9 @@ impl Departure {
             return false;
         }
         if !page.entrances.active.is_empty() && page.entrances.active.contains_key(&e) {
+            return false;
+        }
+        if self.pace != page.transition_pace(e, page.entrances.time) {
             return false;
         }
         let tree = &page.layout.tree;
@@ -595,14 +622,15 @@ impl Departure {
     }
 
     fn fading(mut self, curve: loom_motion::Curve) -> Self {
-        (self.style, self.branch) = (ExitStyle::Fade(Some(curve)), None);
+        (self.style, self.branch, self.pace) = (ExitStyle::Fade(Some(curve)), None, None);
         self.lifts = false;
         self
     }
 
     pub fn retain<T>(self, visual: T, now: f64) -> Option<loom_motion::retiring::Retired<T>> {
         use loom_motion::retiring::Retired;
-        match self.style {
+        let before = self.pace.map(|pace| (self.motion.clone(), pace));
+        let retired = match self.style {
             ExitStyle::Side(text, context) => Retired::departing(
                 visual,
                 self.motion,
@@ -612,7 +640,11 @@ impl Departure {
             ),
             ExitStyle::Fade(curve) => Retired::fading(visual, self.motion, curve?, now),
             ExitStyle::OnlyMoved => None,
-        }
+        }?;
+        Some(match before {
+            Some((before, pace)) => retired.paced(&before, pace.speed, pace.hold(now)),
+            None => retired,
+        })
     }
 }
 
@@ -661,6 +693,7 @@ impl PageLayout {
             lifts: false,
             lifts_out: false,
             branch: None,
+            pace: None,
         })
     }
 
@@ -733,6 +766,7 @@ impl PageLayout {
             lifts,
             lifts_out,
             branch,
+            pace: self.transition_pace(e, self.entrances.time),
         })
     }
 }

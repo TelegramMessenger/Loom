@@ -45,10 +45,9 @@ public final class LoomNavigationStage: LoomStageView {
     }
 
     public func setPageFrame(_ frame: CGRect, for page: LoomHost, animated: Bool) {
-        guard let view = page.stageView else { return }
-        let step = loom_nav_step(.init(view.frame), .init(frame), animated, view.hasStageLayer), motion = Self.headerMotion
-        guard step != LOOM_NAV_FRAME_KEEP else { return }
-        view.place(in: frame, step == LOOM_NAV_FRAME_ANIMATE ? LoomAnimationTiming(kind: motion.timing.kind, duration: motion.duration, delay: 0) : nil)
+        guard let view = page.stageView, view.frame != frame else { return }
+        let motion = Self.headerMotion
+        view.place(in: frame, animated && view.hasStageLayer ? LoomAnimationTiming(kind: motion.timing.kind, duration: motion.duration, delay: 0) : nil)
     }
 
     public static func move(_ host: LoomHost, to x: CGFloat, duration: TimeInterval, animated: Bool = true, curve: LoomStageCurve? = nil, timing: LoomStageTiming? = nil, completion: ((Bool) -> Void)? = nil) {
@@ -63,8 +62,7 @@ public final class LoomNavigationStage: LoomStageView {
 
     public static func fade(_ host: LoomHost, to value: Float, duration: TimeInterval, animated: Bool = true, curve: LoomStageCurve? = nil, timing: LoomStageTiming? = nil) {
         guard let view = host.stageView else { return }
-        let running = view.isFading
-        let step = loom_nav_fade(host.stageOpacity, value, view.hasStageLayer, running, running ? view.shownOpacity : 0, duration, animated)
+        let step = LoomStageUpdate(from: Double(host.stageOpacity), to: Double(value), layer: view.hasStageLayer, running: view.isFading, shown: view.shownOpacity, duration: duration, animated: animated, fade: true)
         guard step.accepted else { return }
         if step.run { return view.fade(from: step.from, to: step.to, animation(step.duration, curve, timing), completion: nil) }
         if step.stop { view.stopFading() }

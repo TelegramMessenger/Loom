@@ -1,13 +1,16 @@
 pub mod block_layout;
+pub mod blocks;
 pub mod editor;
 pub mod glyph_reuse;
 pub mod label;
+pub mod letter_breaks;
 pub mod letters;
 pub mod line_fit;
 pub mod line_geometry;
 pub mod line_metrics;
 pub mod paint;
 pub mod stack;
+pub use loom_text_tools::word_seam;
 
 use crate::{
     TableRange,
@@ -169,7 +172,7 @@ pub fn place_lines(
 }
 
 pub use loom_runtime::{
-    host::{DrawsSymbol, NamedPicture, PictureSource, TextCluster, TextFacts, TextFont, TextFrame, TextQueries, TextQuery, TextRow, TextStyles},
+    host::{DrawsSymbol, NamedPicture, PictureLook, PictureSource, PlateCorner, TextCluster, TextFacts, TextFont, TextFrame, TextQueries, TextQuery, TextRow, TextStyles},
     access::{AccessHost, TextLink, text_links},
     identity::InstanceId,
     letters::characters,

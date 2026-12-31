@@ -1,6 +1,7 @@
+use super::elements::Elements;
 use super::{
     Prepared, Screen,
-    drive::{bounds, everything, validation},
+    drive::{bounds, everything, validation, without_words},
     prepare, registry, sites,
 };
 use crate::{
@@ -20,7 +21,7 @@ use loom_render::{
     software::{PaintError, paint},
 };
 pub use loom_runtime::page::Snapshot as PageSnapshot;
-use loom_runtime::{display::Scene, layout::page::TextHost};
+use loom_runtime::{controls::field_capture::withheld, display::Scene, layout::page::TextHost};
 use std::{
     fs,
     io::{ErrorKind, Write},
@@ -66,35 +67,32 @@ pub(super) fn prepare_source<'a>(
     libraries: &'a loom_compiler::libraries::Libraries,
     include_tree: bool,
 ) -> Result<Prepared<'a>, String> {
-    let root = file.map(files::module_root);
-    let resolve = |name: &str, from: Option<&str>| match root {
-        Some(root) => env.resolve(root, name, from),
-        None => env
-            .modules
-            .get(name)
-            .map(|text| loom_compiler::ModuleSource {
-                id: name.into(),
-                text: text.clone(),
-            })
-            .ok_or_else(|| format!("module {name} not found")),
+    let compiled = match file {
+        Some(file) => super::compiled_with(file, source, env, libraries, include_tree)?,
+        None => {
+            let resolve = |name: &str, _: Option<&str>| {
+                env.modules
+                    .get(name)
+                    .map(|text| loom_compiler::ModuleSource {
+                        id: name.into(),
+                        text: text.clone(),
+                    })
+                    .ok_or_else(|| format!("module {name} not found"))
+            };
+            let options = loom_compiler::Options {
+                libraries,
+                trust: env.trust,
+                prelude: env.prelude.as_ref(),
+                resolver: Some(&resolve),
+                source_id: None,
+                lints: false,
+                pixels: false,
+            };
+            files::compile_file(source.trim_start_matches('\u{feff}'), &options, false)
+                .map_err(|error| error.to_string())?
+        }
     };
-    let options = loom_compiler::Options {
-        libraries,
-        trust: env.trust,
-        prelude: env.prelude.as_ref(),
-        resolver: Some(&resolve),
-        source_id: file.and_then(Path::to_str),
-        lints: false,
-        pixels: false,
-    };
-    let source = source.trim_start_matches('\u{feff}');
-    let symbols_file = file.filter(|_| include_tree);
-    let compiled = match symbols_file {
-        Some(file) => files::compile_symbols(file, source, &options),
-        None => files::compile_file(source, &options, false),
-    }
-    .map_err(|error| error.to_string())?;
-    let source_sites = symbols_file.map(|file| {
+    let source_sites = file.filter(|_| include_tree).map(|file| {
         sites(&compiled, |module| {
             let path = module.map_or(file, Path::new);
             let relative = file
@@ -506,8 +504,21 @@ pub(crate) fn render_preview(request: PreviewRequest<'_>) -> Result<PreviewRende
 
 fn inspect(screen: &mut Screen<'_>) -> Result<Inspection, String> {
     let rows = everything(screen, true)?;
-    let layout = validation::validate(screen, &rows, bounds(screen));
-    let tree = rows.into_iter().map(|row| snapshot_row(&row.fields));
+    let hidden: Vec<bool> = rows
+        .iter()
+        .map(|row| withheld(&screen.runtime, row.index()))
+        .collect();
+    let mut layout = validation::validate(screen, &rows, bounds(screen));
+    layout.retain(|issue| {
+        !rows
+            .iter()
+            .zip(&hidden)
+            .any(|(row, &hidden)| hidden && row.name() == issue.element)
+    });
+    let tree = rows.iter().zip(&hidden).map(|(row, &hidden)| {
+        let row = snapshot_row(&row.fields);
+        if hidden { without_words(&row) } else { row }
+    });
     Ok(Inspection {
         tree: printed(&Value::list(tree.collect())),
         layout: printed(&Value::list(
@@ -570,6 +581,7 @@ pub fn command_with_host(
             palette: None,
             rows: super::screen::RowWindow::Standard,
             pictures: None,
+            blanks_protected: true,
         })
     })
 }
@@ -597,7 +609,8 @@ pub struct HostedShot<'a> {
     background: Option<[f32; 4]>,
     palette: Option<Vec<(String, loom_runtime::display::Rgba)>>,
     rows: super::screen::RowWindow,
-    pub(super) pictures: Option<loom_runtime::host::PictureSource>,
+    pub(super) pictures: Option<super::screen::Pictures>,
+    blanks_protected: bool,
 }
 
 pub struct PreviewRaster {
@@ -629,7 +642,12 @@ impl<'a> HostedShot<'a> {
             palette,
             rows: super::screen::RowWindow::Deferred,
             pictures: None,
+            blanks_protected: false,
         }
+    }
+
+    pub fn blanks_protected(&self) -> bool {
+        self.blanks_protected
     }
 
     pub fn backing(&self) -> f64 {
@@ -745,9 +763,11 @@ pub(super) fn rasterize_screen(
         .append_field_labels(&screen.viewport.page, &screen.runtime)
         .map_err(|error| format!("could not prepare screenshot: {error:?}"))?;
     let session_id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let seconds = screen.seconds();
     let frame = PageSnapshot {
+        frame_seconds: seconds,
         session_id,
-        seconds: screen.seconds(),
+        seconds,
         moves_on: false,
         pager_turns: &[],
         resources: 0,
@@ -795,9 +815,10 @@ fn command_using(
     }
     let include_tree =
         parsed.flags.contains("--tree") || std::env::var("LOOM_SHOT_TREE").as_deref() == Ok("1");
-    let configured = parsed.runtime_environment()?;
+    let mut configured = parsed.runtime_environment()?;
     let file = files::screen(configured.root.as_deref(), parsed.words[0])
         .ok_or_else(|| format!("screen or path not found: {}", parsed.words[0]))?;
+    super::strings::load_nearby(&file, &mut configured.env)?;
     let protected = if include_tree {
         protected_inputs(Some(&file), &parsed, &configured)
     } else {
@@ -916,6 +937,12 @@ fn command_using(
         && output_paths(&path, include_tree).any(|output| output.canonicalize().ok() == source)
     {
         return Err("the output path would overwrite the input source".into());
+    }
+    let is_input_kind = path
+        .extension()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("loom") || kind.eq_ignore_ascii_case("json"));
+    if is_input_kind {
+        return Err("the output path must not end in .loom or .json: shot writes a PNG".into());
     }
     if include_tree {
         for output in output_paths(&path, true) {

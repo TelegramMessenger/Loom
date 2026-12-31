@@ -6,7 +6,6 @@ public enum LoomRuntimeLimits {
     public static let sourceSubscriptions = 32
     public static let stateBytes = 16 << 20
     public static let stringBytes = 1 << 20
-    public static let valueNodes = 1 << 20
     public static let valueDepth = 32
     public static let elements = 100_000
     public static let nativeViews = 256
@@ -18,14 +17,6 @@ public enum LoomRuntimeLimits {
     public static let imageName = 128
     public static let coordinate = 1e7
     public static let defaultAwaitTimeout = 60.0
-
-    public static func maxPendingAwaits(for trust: LoomTrust) -> Int {
-        switch trust {
-        case .untrusted: return 8
-        case .user: return 32
-        case .app: return 256
-        }
-    }
 
     public static func bitmap(width: CGFloat, height: CGFloat, scale: CGFloat, rounding: FloatingPointRoundingRule = .up) -> (width: Int, height: Int)? {
         let w = (width * scale).rounded(rounding), h = (height * scale).rounded(rounding)

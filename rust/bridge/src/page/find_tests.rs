@@ -1084,3 +1084,200 @@ fn letters_that_a_picture_replaces_are_not_read() {
         assert_eq!(page.finish(id).0.found, found, "{query}");
     }
 }
+
+#[test]
+fn stepping_backward_across_wrap_passes_the_nearest_pending_row_before_wrapping() {
+    let page = TestPage::new(r#"ScrollView { List(spacing: 0) { for i in range(0, 100) key i {
+        VStack { if i == 30 || i == 70 { Text("needle \(i)") } else { if i == 10 || i == 90 { Text("needle far").lineLimit(1) } else { Text("row \(i)") } } }.frame(height: 30)
+    } } }"#);
+    let (id, _) = page.open("needle", Null).unwrap();
+    assert_eq!(page.finish(id).0, Told { status: 1, processed: 100, found: 2 });
+    let mut reply = page.ask("findOrder", &[Int(id)]).unwrap();
+    let found: Vec<_> = (0..reply.count()).map(|_| reply.count() as i64).collect();
+    assert_eq!(found.len(), 2);
+    let step = |from: V, to: i64, forward: bool| {
+        let mut reply = page.ask("findStep", &[Int(id), from, Int(to), Bool(forward)]).unwrap();
+        (!reply.is_at_end()).then(|| reply.count())
+    };
+    assert_eq!(step(Int(found[0]), found[1], false), Some(10));
+    assert_eq!(step(Int(found[1]), found[0], true), Some(90));
+    assert_eq!(step(Null, found[1], false), Some(90));
+    assert_eq!(step(Null, found[0], true), Some(10));
+
+    let single = TestPage::new(r#"ScrollView { List(spacing: 0) { for i in range(0, 100) key i {
+        VStack { if i == 50 { Text("needle \(i)") } else { if i == 10 || i == 90 { Text("needle far").lineLimit(1) } else { Text("row \(i)") } } }.frame(height: 30)
+    } } }"#);
+    let (id, _) = single.open("needle", Null).unwrap();
+    assert_eq!(single.finish(id).0, Told { status: 1, processed: 100, found: 1 });
+    let mut reply = single.ask("findOrder", &[Int(id)]).unwrap();
+    let found: Vec<_> = (0..reply.count()).map(|_| reply.count() as i64).collect();
+    assert_eq!(found.len(), 1);
+    let only = found[0];
+    let step_single = |from: V, forward: bool| {
+        let mut reply = single.ask("findStep", &[Int(id), from, Int(only), Bool(forward)]).unwrap();
+        (!reply.is_at_end()).then(|| reply.count())
+    };
+    assert_eq!(step_single(Int(only), false), Some(10));
+    assert_eq!(step_single(Int(only), true), Some(90));
+
+    let at_zero = TestPage::new(r#"ScrollView { List(spacing: 0) { for i in range(0, 100) key i {
+        VStack { if i == 0 || i == 70 { Text("needle \(i)") } else { if i == 80 || i == 90 { Text("needle far").lineLimit(1) } else { Text("row \(i)") } } }.frame(height: 30)
+    } } }"#);
+    let (id, _) = at_zero.open("needle", Null).unwrap();
+    assert_eq!(at_zero.finish(id).0, Told { status: 1, processed: 100, found: 2 });
+    let mut reply = at_zero.ask("findOrder", &[Int(id)]).unwrap();
+    let found: Vec<_> = (0..reply.count()).map(|_| reply.count() as i64).collect();
+    let mut reply = at_zero.ask("findStep", &[Int(id), Int(found[0]), Int(found[1]), Bool(false)]).unwrap();
+    assert_eq!((!reply.is_at_end()).then(|| reply.count()), Some(90));
+
+    let inner = TestPage::new(r#"ScrollView { List(spacing: 0) { for i in range(0, 100) key i {
+        VStack { if i == 30 || i == 70 { Text("needle \(i)") } else { if i == 40 || i == 60 { Text("needle far").lineLimit(1) } else { Text("row \(i)") } } }.frame(height: 30)
+    } } }"#);
+    let (id, _) = inner.open("needle", Null).unwrap();
+    assert_eq!(inner.finish(id).0, Told { status: 1, processed: 100, found: 2 });
+    let mut reply = inner.ask("findOrder", &[Int(id)]).unwrap();
+    let found: Vec<_> = (0..reply.count()).map(|_| reply.count() as i64).collect();
+    let mut reply = inner.ask("findStep", &[Int(id), Int(found[1]), Int(found[0]), Bool(false)]).unwrap();
+    assert_eq!((!reply.is_at_end()).then(|| reply.count()), Some(60));
+}
+
+#[test]
+fn a_place_in_a_shortened_list_is_found_again_at_the_same_position() {
+    let page = TestPage::new(r#"
+        state items = range(0, 100)
+        state value = "old"
+        ScrollView { List(spacing: 0) {
+            for i in items key i {
+                VStack(alignment: .leading) { Text("row \(i) Needle \(value)").id("row_\(i)") }.frame(height: 32)
+            }
+        } }.id("scroll")
+    "#);
+    page.live(|live| {
+        let surface = bridge::Surface { viewport: Size { width: 360., height: 100. }, ..live.surface };
+        bridge::perform(live, surface, &[], &[], Output::Advance).unwrap();
+    });
+    let finished = || {
+        let mut reply = page.ask("findOpen", &[Int(page.list()), word("needle"), Null, Bool(true), Null, List(Vec::new())]).unwrap();
+        let (id, total) = (reply.count() as i64, reply.count());
+        let told = loop {
+            let (told, _) = page.rows(id, 8).unwrap();
+            if told.status != 0 { break told; }
+        };
+        assert_eq!((told.status, told.processed, told.found), (1, total, total));
+        let mut order = page.ask("findOrder", &[Int(id)]).unwrap();
+        let matches: Vec<_> = (0..order.count()).map(|_| order.count() as i64).collect();
+        assert!(order.is_at_end());
+        assert_eq!(matches.len(), total);
+        (id, matches)
+    };
+    let (first, matches) = finished();
+    assert_eq!(matches.len(), 100);
+    let location = V::Raw(page.ask("findPlace", &[Int(first), Int(matches[41])]).unwrap().0);
+    page.set(0, List((0..90).map(Int).collect()));
+    assert!(page.rows(first, 0).is_none());
+    assert!(page.ask("findEnd", &[Int(first)]).is_some());
+    let (next, matches) = finished();
+    assert_eq!(matches.len(), 90);
+    let mut found = page.ask("findPlace", &[Int(next), location]).unwrap();
+    assert_eq!(found.count() as i64, matches[41]);
+    assert!(found.is_at_end());
+}
+
+#[test]
+fn two_lists_in_one_scroll_keep_their_search_rows_apart() {
+    let page = TestPage::new(r#"ScrollView { VStack {
+        List { for i in range(0, 3) key i { Text("one") } }
+        List { for i in range(0, 3) key i { Text("two") } }
+    } }"#);
+    page.live(|live| {
+        let surface = bridge::Surface { viewport: Size { width: 360., height: 100. }, ..live.surface };
+        bridge::perform(live, surface, &[], &[], Output::Advance).unwrap();
+    });
+    let lists: Vec<i64> = with_page_snapshot(page.0, |snapshot| {
+        snapshot.session.instances().iter().filter(|i| snapshot.session.lazy_rows(i.identity).is_some()).map(|i| i.node.0.into()).collect()
+    }).unwrap();
+    assert_eq!(lists.len(), 2);
+    let basis = List(vec![Int(1), Int(0), Int(0), Double(1.), word(""), word("")]);
+    for (node, found) in lists.into_iter().zip([3, 0]) {
+        let mut reply = page.ask("findOpen", &[Int(node), word("one"), basis.clone(), Bool(true), Null, List(Vec::new())]).unwrap();
+        let id = reply.count() as i64;
+        assert_eq!(reply.count(), 3);
+        assert!(reply.is_at_end());
+        assert_eq!(page.rows(id, 8).unwrap().0, Told { status: 1, processed: 3, found });
+        let mut order = page.ask("findOrder", &[Int(id)]).unwrap();
+        assert_eq!(order.count(), found);
+        for _ in 0..found { order.count(); }
+        assert!(order.is_at_end());
+        assert!(page.ask("findEnd", &[Int(id)]).is_some());
+    }
+}
+
+extern "C" fn finds(host: u64, kind: u32, request: u64, length: usize) {
+    if kind != host::FOUND_TEXT {
+        return host::tests::native(host, kind, request, length);
+    }
+    let answer = host::with_fast_request(request, <[u8]>::to_vec).unwrap_or_else(|| (*crate::find::<Vec<u8>>(request).unwrap()).clone());
+    let start = answer.windows(4).position(|at| at == b"row ").unwrap();
+    let end = start + answer[start..].windows(6).position(|at| at == b"Needle").unwrap() + 6;
+    let mut w = Writer(b"LPI1".to_vec());
+    let letters = (0..end - start).flat_map(|unit| [Int(unit as i64), Int(1), Double(unit as f64), Double(0.), Double(1.), Double(10.), Int(0)]);
+    List(vec![word(std::str::from_utf8(&answer[start..end]).unwrap()), Bool(false), List(letters.collect())]).write(&mut w);
+    assert!(host::answer(request, Some(&w.0)));
+}
+
+#[test]
+fn the_page_finds_reveals_and_marks_a_text_itself() {
+    let opened = bridge::open_hosted(Some(&test_document(ROWS)), 2, Some(&host::tests::opening()), host::Asker::new(1, finds));
+    let page = TestPage(opened.id);
+    let basis = || List(vec![Int(1)]);
+    let next = || {
+        let mut reply = page.ask("findNext", &[Int(64)]).unwrap();
+        (reply.bytes(1)[0], reply.count(), reply.count() as u32)
+    };
+    let finish = || loop {
+        let told = next();
+        if told.0 != 0 { return told; }
+    };
+    let marked = || page.live(|live| {
+        live.show_found();
+        live.page.snapshot().unwrap().session.instances().iter().enumerate().filter_map(|(at, _)| {
+            let snapshot = live.page.snapshot().unwrap();
+            let marks = snapshot.layout.found_marks(snapshot.layout.element(at)?);
+            (!marks.is_empty()).then(|| marks.iter().map(|mark| mark.1[3]).collect::<Vec<_>>())
+        }).collect::<Vec<_>>()
+    });
+    assert!(page.ask("findNext", &[Int(4)]).is_none());
+    page.ask("findText", &[word("needle"), basis(), Bool(false)]).unwrap();
+    assert!(marked().is_empty());
+    assert_eq!(finish(), (1, 100, u32::MAX));
+    let seen = marked();
+    assert!(!seen.is_empty() && seen.iter().flatten().all(|&ink| ink == 0.18));
+    assert!(page.ask("findSelect", &[Int(100)]).is_none());
+    page.ask("findSelect", &[Int(70)]).unwrap();
+    assert_eq!(marked().into_iter().flatten().filter(|&ink| ink == 0.4).count(), 1);
+    let top = page.live(|live| {
+        let snapshot = live.page.snapshot().unwrap();
+        let at = live.page.named_instance("scroll").unwrap();
+        snapshot.layout.layout.tree.offset(snapshot.layout.element(at as usize).unwrap()).y
+    });
+    assert!((70. * 32. - top - 240.).abs() < 240., "{top}");
+    assert_eq!(next(), (1, 100, 70));
+    page.set(1, word("new"));
+    assert!(marked().is_empty());
+    assert_eq!(finish(), (1, 100, 70));
+    page.ask("findText", &[Null, Null, Bool(false)]).unwrap();
+    assert!(page.live(|live| live.finder.is_none() && live.find.searches.is_empty()));
+    assert!(marked().is_empty());
+}
+
+#[test]
+fn a_host_without_letters_still_reveals_the_text() {
+    let opened = bridge::open_hosted(Some(&test_document(ROWS)), 2, Some(&host::tests::opening()), host::Asker::new(1, host::tests::native));
+    let page = TestPage(opened.id);
+    page.ask("findText", &[word("needle"), List(Vec::new()), Bool(false)]).unwrap();
+    while page.ask("findNext", &[Int(64)]).unwrap().bytes(1)[0] == 0 {}
+    page.ask("findSelect", &[Int(70)]).unwrap();
+    page.live(|live| live.show_found());
+    let mut reply = page.ask("findNext", &[Int(1)]).unwrap();
+    assert_eq!((reply.bytes(1)[0], reply.count(), reply.count()), (1, 100, 70));
+}

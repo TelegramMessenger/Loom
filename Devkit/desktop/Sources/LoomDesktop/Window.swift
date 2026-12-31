@@ -61,7 +61,7 @@ enum Desktop {
 
     static func run(_ screen: Screen, _ options: Options) throws -> Bool {
         Desktop.screen = screen
-        steps = screen.fixtureSteps + options.steps
+        steps = options.steps
         element = options.element
         tree = options.tree
         let width = Float(screen.initialSize.width), height = Float(screen.initialSize.height)
@@ -79,7 +79,7 @@ enum Desktop {
             #if LOOM_CAPTURE
             problem = nil
             let captured = loom_host_capture(shot, width, height, Float(options.scale), { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
-                                         { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) }, { index in
+                                         scroll, { key($0, $1, $2) }, { index in
                 deliverReplies()
                 guard Int(index) < Desktop.steps.count else {
                     let extra = Int(index) - Desktop.steps.count
@@ -114,7 +114,7 @@ enum Desktop {
                 defer { loom_host_hold_main_queue(true) }
                 #endif
                 return loom_host_run(title, width, height, { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
-                                     { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) })
+                                     scroll, { key($0, $1, $2) })
             }
         }
     }
@@ -143,10 +143,8 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     LeftTimers.stop()
 }
 
-private var pressedButtons = Set<UInt32>()
-
 func goBack() {
-    guard pressedButtons.isEmpty, PointerLock.active == nil, Desktop.screen?.isComposingText != true, let stage = Desktop.stage, !stage.isComposingText else { return }
+    guard LoomHostPointerButtons.pressed == 0, PointerLock.active == nil, Desktop.screen?.isComposingText != true, let stage = Desktop.stage, !stage.isComposingText else { return }
     if stage.takesBackAsEscape {
         key(0, UInt32(Screen.editKeys.firstIndex(of: "escape") ?? 0), 0)
     } else {
@@ -156,23 +154,22 @@ func goBack() {
 
 func mouse(_ told: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
     defer { RunLoopAlarm.follow() }
-    let kind = told == 6 ? 0 : told
+    let kind = told == 6 ? 0 : told == 7 ? 1 : told
     if kind == 1 || kind == 2, button > 2 {
         if kind == 1, button == 3 { goBack() }
         return
     }
-    if kind == 1 { pressedButtons.insert(button) } else if kind == 2 { pressedButtons.remove(button) }
-    if kind == 0, button == 0 { pressedButtons = [] }
     Desktop.screen?.scrollingByTouch = false
     LoomHostPointerButtons.followMouse(kind: kind, button: button)
     if kind == 4 {
-        pressedButtons = []
         Desktop.stage?.settlePress()
         Desktop.screen?.settlePress()
         return
     }
     if kind == 1 { Desktop.screen?.stopWheel() }
     var p = CGPoint(x: Double(x), y: Double(y))
+    let lifted = told == 7 ? document(at: p)?.screen : nil
+    defer { lifted?.liftHeldRow() }
     if kind == 5 {
         Desktop.window.menu?.close()
         for open in [Desktop.screen].compactMap({ $0 }) + (Desktop.stage?.embeddedScreens ?? []) where open.showsMenu {
@@ -211,7 +208,7 @@ func mouse(_ told: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     stage.handling(kind, p, button: button, clicks: clicks, modifiers: modifiers, handle)
 }
 
-func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool, modifiers: UInt32 = loom_host_scroll_modifiers().modifiers) {
+func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool, modifiers: UInt32 = 0) {
     defer { RunLoopAlarm.follow() }
     if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
@@ -270,44 +267,37 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     }
 }
 
-func letterOffered(_ kind: UInt32, _ text: String) -> Bool {
+func letterOffered(_ kind: UInt32, _ text: String, physical: UInt32 = 0) -> Bool {
     guard kind == 0 || kind == Screen.repeatedText, text.count == 1, let letter = text.first, letter.isLetter || letter.isNumber else { return false }
     defer { Desktop.stage?.forgetOfferedKey() }
-    return Desktop.stage?.offersLetter(text.lowercased(), modifiers: (letter.isUppercase ? 1 : 0) | (kind == 0 ? 0 : 32)) == true
+    return Desktop.stage?.offersLetter(text.lowercased(), modifiers: (letter.isUppercase ? 1 : 0) | (kind == 0 ? 0 : 32), physical: physical) == true
 }
 
-func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) {
-    if kind == 0, session == 0, text.count > 1 { return text.forEach { typeText(kind, session: 0, text: String($0)) } }
+func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil, physical: UInt32 = 0) {
+    if kind == 0, session == 0, text.count > 1 { return text.forEach { typeText(kind, session: 0, text: String($0), physical: physical) } }
     defer { RunLoopAlarm.follow() }
-    if kind == 0 || kind == Screen.repeatedText, range == nil, !text.isEmpty, Desktop.stage?.mayMoveText != false, LoomTypingHold.keeps({ text.forEach { typeText(kind, session: 0, text: String($0)) } }) { return }
+    if kind == 0 || kind == Screen.repeatedText, range == nil, !text.isEmpty, Desktop.stage?.mayMoveText != false, LoomTypingHold.keeps({ text.forEach { typeText(kind, session: 0, text: String($0), physical: physical) } }) { return }
     if kind == 0, Desktop.stage?.isOffered(session) == true, !text.isEmpty, text.allSatisfy(\.isWhitespace), let space = Screen.keys.firstIndex(of: "space") {
         return key(0, UInt32(space), 0)
     }
-    if letterOffered(kind, text) || Desktop.stage?.menuTakesText(kind, text) == true { return }
-    if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected) == true { return }
+    if letterOffered(kind, text, physical: physical) || Desktop.stage?.menuTakesText(kind, text) == true { return }
+    if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected, physical: physical) == true { return }
     Desktop.screen?.edit(kind, session: session, range: range, text: text, selected: selected)
 }
 
-func keyUp(_ name: String) {
-    if LoomTypingHold.hasTyped, LoomTypingHold.keeps({ keyUp(name) }) { return }
+func keyUp(_ name: String, physical: UInt32 = 0) {
+    if LoomTypingHold.hasTyped, LoomTypingHold.keeps({ keyUp(name, physical: physical) }) { return }
     Desktop.screen?.releaseFieldKey(name)
-    if Desktop.stage?.offersKeyUp(name.count == 1 ? name.lowercased() : name) != true { Desktop.screen?.keyUp(name) }
+    if Desktop.stage?.offersKeyUp(name.count == 1 ? name.lowercased() : name, physical: physical) != true { Desktop.screen?.keyUp(name) }
 }
 
 func span(_ start: UInt32, _ end: UInt32) -> Range<Int>? { start == .max || end < start ? nil : Int(start)..<Int(end) }
 
-private func cancelHostScroll() {
-    Desktop.screen?.scrollingByTouch = false
-    Desktop.window.cancelScroll()
-    guard Desktop.stage?.endScroll(.cancelled) != true else { return }
-    Desktop.screen?.cancelScroll()
-}
-
 func listen() {
     Desktop.followWindows()
-    loom_host_text_input({ kind, session, start, end, text, from, to in
+    loom_host_text_input({ kind, session, start, end, text, from, to, physical in
         Desktop.screen?.stopWheel()
-        typeText(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to))
+        typeText(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to), physical: physical)
     }, { session, start, end in
         let rect = span(start, end).map { Desktop.stage?.caret(session, $0) ?? Desktop.screen?.caret(session, $0) } ?? Desktop.stage?.fieldFrame(session) ?? Desktop.screen?.fieldFrame(session)
         return LoomHostRect(x: Float(rect?.minX ?? 0), y: Float(rect?.minY ?? 0), w: Float(rect?.width ?? 0), h: Float(rect?.height ?? 0), found: rect != nil)
@@ -333,17 +323,17 @@ func listen() {
         defer { RunLoopAlarm.follow() }
         Desktop.screen?.perform(id, part: part, action: action, value: value, text: String(cString: text))
     }
-    loom_host_on_key_up { keyUp(String(cString: $0)) }
+    loom_host_on_key_up { keyUp(String(cString: $0), physical: $1) }
     loom_host_on_glide { Desktop.screen?.glide(CGPoint(x: Double($0), y: Double($1)), dx: Double($2), dy: Double($3)) ?? false }
-    loom_host_on_lift { Desktop.window.lift(velocity: CGPoint(x: $0, y: $1)) }
-    loom_host_on_scroll_start { touch in
-        cancelHostScroll()
-        Desktop.screen?.scrollingByTouch = touch
+    loom_host_on_lift { Desktop.window.lift(velocity: CGPoint(x: $0, y: $1), sample: $2) }
+    loom_host_on_scroll_reset { started, touch, sample in
+        Desktop.screen?.scrollingByTouch = false
+        Desktop.window.cancelScroll()
+        if Desktop.stage?.endScroll(.cancelled, sample: sample) != true { Desktop.screen?.cancelScroll() }
+        if started { Desktop.screen?.scrollingByTouch = touch }
     }
-    loom_host_on_scroll_cancel(cancelHostScroll)
-    loom_host_on_pinch { kind, x, y, magnification in pinched(.magnify, kind, x, y, magnification) }
-    loom_host_on_turn { kind, x, y, degrees in pinched(.rotate, kind, x, y, degrees) }
-    loom_host_on_finger { finger($0, $1, $2) }
+    loom_host_on_pinch { rotation, kind, x, y, amount in pinched(rotation ? .rotate : .magnify, kind, x, y, amount) }
+    loom_host_on_finger(fingerTarget)
     loom_host_on_wheel_press { scrolls(at: CGPoint(x: Double($0), y: Double($1))) }
 }
 
@@ -354,28 +344,10 @@ private func document(at p: CGPoint, wheel: Bool = false) -> (screen: Screen, po
 
 func scrolls(at p: CGPoint) -> Bool { !Desktop.window.tookWheelPress && document(at: p, wheel: true).map { $0.screen.scrolls(at: $0.point, isInScroll: $0.isInScroll) } == true }
 
-private var fingerDrag = LoomFingerDrag()
-
-func finger(_ kind: UInt32, _ x: Float, _ y: Float) -> Bool {
-    func send(_ kind: UInt32, _ p: CGPoint, button: UInt32 = 0, clicks: UInt32 = 1) { mouse(kind, Float(p.x), Float(p.y), button, clicks, 0) }
-    guard let event = LoomFingerDrag.Event(rawValue: kind) else { return false }
-    if event == .down { Desktop.screen?.stopWheel() }
-    let steps = fingerDrag.follow(event, at: CGPoint(x: Double(x), y: Double(y))) { document(at: $0).map { $0.screen.fingerReach(at: $0.point, isInScroll: $0.isInScroll) } ?? .scrolls }
-    for step in steps {
-        switch step {
-        case let .press(p, lifts):
-            let pressed = lifts ? document(at: p)?.screen : nil
-            send(1, p)
-            pressed?.liftHeldRow()
-        case let .move(p): send(0, p, button: 1, clicks: 0)
-        case let .menu(p): for kind: UInt32 in 1...2 { send(kind, p, button: 1) }
-        case let .release(p):
-            send(2, p)
-            send(3, CGPoint(x: -1, y: -1), clicks: 0)
-        case .cancel: for kind: UInt32 in [4, 3] { send(kind, CGPoint(x: -1, y: -1), clicks: 0) }
-        }
-    }
-    return fingerDrag.isClaimed
+func fingerTarget(_ kind: UInt32, _ x: Float, _ y: Float) -> LoomHostFingerTarget {
+    if kind == 0 { Desktop.screen?.stopWheel() }
+    guard let target = document(at: CGPoint(x: Double(x), y: Double(y))) else { return .init() }
+    return target.screen.fingerTarget(at: target.point, isInScroll: target.isInScroll)
 }
 
 private func pinched(_ gesture: LoomEventKind, _ kind: UInt32, _ x: Float, _ y: Float, _ amount: Float) {
@@ -441,11 +413,6 @@ func perform(_ step: Options.Step, at index: Int) {
     case let .key(name): if !loom_host_send_key(HostKeystroke.name(name), false, false) { Log.warn("unknown key \(name)") }
     case let .keyDown(name): if !loom_host_send_key(HostKeystroke.name(name), false, true) { Log.warn("unknown key \(name)") }
     case let .keyUp(name): if !loom_host_send_key_up(HostKeystroke.name(name)) { Log.warn("unknown key \(name)") }
-    case let .handle(name, arguments):
-        if Desktop.document?.runtime.handle(name, arguments) == false { Desktop.problem = Desktop.problem ?? Failure("unknown handler \(name)") }
-    case let .fill(id, text):
-        if Desktop.document?.fill(id, text) == false { Desktop.problem = Desktop.problem ?? Failure("cannot type into #\(id)") }
-    case let .scrollFirst(distance): Desktop.document?.scrollFirst(by: distance)
     case let .files(x, y, paths, released): loom_host_send_files(Float(x), Float(y), paths.joined(separator: "\n"), released)
     case let .wait(seconds):
         Desktop.wait(seconds, at: index)

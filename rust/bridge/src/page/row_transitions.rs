@@ -1,4 +1,5 @@
-use super::{queries::query, stage::{Picture, Stage, ease, eased, near, numbers, within}};
+use super::{queries::query, stage::{Picture, Reply, Stage, ease, eased, near, numbers, within}};
+use loom_motion::{Curve, CurveKind, element_transition::{Moving, Pose}};
 use loom_runtime::{layout::tree::Kind, model::Frame, session::{Input, Input::{Bool, List, Text}}};
 
 const FADES: &str = r#".transition("fade/1/linear|fade/1/linear")"#;
@@ -49,6 +50,44 @@ fn an_interrupted_fade_keeps_its_shown_opacity() {
             assert_eq!(alphas(&stage.drawn(time, &[])), expected, "{starts_shown} at {time}");
         }
         assert_eq!(stage.wake(), None);
+    }
+}
+
+#[test]
+fn a_view_without_an_exit_fades_on_from_what_is_shown() {
+    let linear = Curve::named("linear", 8., 0.);
+    for (modifiers, comes) in [("", ease(8.)), (r#".transition("fade").animation(duration: 8, curve: "linear")"#, linear)] {
+        let mut stage = transition_box(false, modifiers);
+        let shown = comes.progress(0.4);
+        assert!(shown < 0.5, "{modifiers}");
+        for (time, on) in [(1., true), (1.4, false)] {
+            stage.draw(time, &[]);
+            if modifiers.is_empty() { stage.animate(ease(8.)); }
+            stage.draw(time, &[("on", Bool(on))]);
+        }
+        for after in [0., 2., 4., 7.9] {
+            stage.draw(1.4 + after, &[]);
+            let [pose] = stage.leaving()[..] else { panic!("{modifiers} at {after}") };
+            near(pose.opacity, shown * (1. - linear.progress(after)));
+        }
+        stage.draw(9.41, &[]);
+        assert_eq!((stage.leaving(), stage.wake()), (vec![], None), "{modifiers}");
+    }
+}
+
+#[test]
+fn a_view_at_rest_fades_from_its_own_opacity() {
+    for (modifiers, opacity, update, lasts) in [
+        ("", 1., Some(0.3), 0.3),
+        (".opacity(0.6)", 0.6, Some(0.3), 0.3),
+        (r#".opacity(0.6).transition("fade").animation(duration: 0.4, curve: "linear")"#, 0.6, None, 0.4),
+    ] {
+        let mut stage = transition_box(true, modifiers);
+        if let Some(update) = update { stage.animate(ease(update)); }
+        assert_eq!(alphas(&stage.drawn(1., &[("on", Bool(false))])), [opacity], "{modifiers}");
+        assert_eq!(alphas(&stage.drawn(1. + lasts / 2., &[])), [opacity / 2.], "{modifiers}");
+        assert_eq!(stage.drawn(1. + lasts - 0.01, &[]).len(), 1, "{modifiers}");
+        assert_eq!(stage.drawn(1. + lasts + 0.01, &[]), [], "{modifiers}");
     }
 }
 
@@ -268,6 +307,17 @@ impl Stage {
         query(self.id, &[Text("transitioning")]).unwrap()[0] != 0
     }
 
+    fn entering(&self) -> Option<Pose> {
+        self.page(|live| {
+            let s = live.page.snapshot().unwrap();
+            (0..s.session.instances().len()).filter_map(|at| s.layout.element(at)).find_map(|element| s.layout.transition_pose(element))
+        })
+    }
+
+    fn leaving(&self) -> Vec<Pose> {
+        self.page(|live| live.page.snapshot().unwrap().display.drawing().unwrap().exits.samples.iter().map(|sample| sample.pose).collect())
+    }
+
     fn made(&self) -> usize {
         self.page(|live| {
             let s = live.page.snapshot().unwrap();
@@ -393,6 +443,87 @@ fn a_fade_in_a_distant_row_does_not_wake_the_page() {
     assert_eq!(stage.draw(1., &[("on", Bool(true))]), None);
     assert_eq!(stage.draw(1.25, &[]), None);
     assert!(stage.art().is_empty());
+}
+
+fn clocked(style: &str, inner: &str, outer: &str) -> Stage {
+    let mut stage = Stage::open(&format!(r#"
+        state on = false
+        ZStack(alignment: .topLeading) {{
+            Image("base").frame(width: 40, height: 40)
+            if on {{ Image("mark").frame(width: 10, height: 10).transition("{style}|{style}").animation(duration: 1.2, curve: "linear"){inner} }}
+        }}.fillWidth().fillHeight(){outer}"#));
+    stage.drawn(0., &[]);
+    stage
+}
+
+/// What is seen of the mark after each of `waits`, while it comes and then while it leaves.
+fn passes(mut stage: Stage, waits: &[f64]) -> Vec<Option<[f64; 5]>> {
+    let mut seen = Vec::new();
+    for (start, on) in [(10., true), (30., false)] {
+        stage.drawn(start, &[("on", Bool(on))]);
+        for wait in waits {
+            let mark = named(&stage.drawn(start + wait, &[]), &["mark"]);
+            seen.push(mark.first().map(|m| [m.alpha, m.frame.x, m.frame.y, m.frame.width, m.frame.height]));
+        }
+    }
+    seen
+}
+
+#[test]
+fn a_transition_plays_by_the_clock_of_its_view() {
+    let near = |a: &[Option<[f64; 5]>], b: &[Option<[f64; 5]>]| {
+        a.iter().zip(b).all(|pair| match pair {
+            (Some(a), Some(b)) => a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6),
+            (a, b) => a.is_none() && b.is_none(),
+        })
+    };
+    let waits = [0.1, 0.28, 0.6, 0.9, 1.1, 1.3, 2.5];
+    let late = r#".animation(duration: 0.8, curve: "easeOut", delay: 0.3)"#;
+    for (style, own) in [("fade", ""), ("slideRight", ""), ("slideRight/1/spring", ""), ("grow", ""), ("softGrow", ""), ("slide", ""), ("fade", late), ("slideRight", late)] {
+        let plain = passes(clocked(style, own, ""), &waits);
+        for (inner, outer, speed) in [
+            (".speed(4)", "", 4.),
+            ("", ".speed(4)", 4.),
+            (".speed(2)", ".speed(2)", 4.),
+            (".speed(0.5)", "", 0.5),
+            (".speed(0)", "", 1.),
+            ("", ".speed(0)", 1.),
+            (".speed(2)", ".speed(0)", 2.),
+        ] {
+            let shown = passes(clocked(style, &format!("{own}{inner}"), outer), &waits.map(|wait| wait / speed));
+            assert!(near(&shown, &plain), "{style} {own} {inner} {outer}: {shown:?}, not {plain:?}");
+        }
+    }
+}
+
+#[test]
+fn a_view_with_a_begin_time_holds_its_entrance_and_leaves_at_once() {
+    let shown = |inner| passes(clocked("fade", inner, ""), &[0.3, 0.5, 1.1, 1.8]).into_iter().map(|mark| mark.map(|m| (m[0] * 100.).round())).collect::<Vec<_>>();
+    assert_eq!(shown(""), [Some(25.), Some(42.), Some(92.), Some(100.), Some(75.), Some(58.), Some(8.), None]);
+    assert_eq!(shown(".beginTime(0.5)"), [None, None, Some(50.), Some(100.), Some(75.), Some(58.), Some(8.), None]);
+}
+
+#[test]
+fn an_exit_on_a_fast_view_is_over_sooner() {
+    let mut stage = clocked("slideRight", ".speed(4)", "");
+    stage.drawn(1., &[("on", Bool(true))]);
+    stage.drawn(5., &[]);
+    stage.drawn(6., &[("on", Bool(false))]);
+    assert_eq!(named(&stage.drawn(6.29, &[]), &["mark"]).len(), 1);
+    assert!(stage.wake().is_some() && stage.transitioning());
+    assert_eq!(named(&stage.drawn(6.31, &[]), &["mark"]), []);
+    assert!(stage.wake().is_none() && !stage.transitioning());
+}
+
+#[test]
+fn an_exit_on_the_slowest_view_still_ends() {
+    let mut stage = clocked("fade", ".speed(0.0000001)", "");
+    stage.drawn(1., &[("on", Bool(true))]);
+    stage.drawn(200., &[]);
+    stage.drawn(201., &[("on", Bool(false))]);
+    assert_eq!(alphas(&named(&stage.drawn(261., &[]), &["mark"])), [0.5]);
+    assert_eq!(named(&stage.drawn(322., &[]), &["mark"]), []);
+    assert_eq!(stage.wake(), None);
 }
 
 #[test]
@@ -565,6 +696,50 @@ fn a_row_or_a_cell_plays_its_own_transition_without_an_animated_update() {
         assert_eq!(names(&end), names(&old).into_iter().map(|name| if name == "1" { "99" } else { name }).collect::<Vec<_>>(), "{container}");
         assert_eq!(faded(&end), [], "{container}");
         assert_eq!(stage.wake(), None, "{container}");
+    }
+}
+
+#[test]
+fn a_cell_of_text_leaves_by_its_own_exit_from_what_is_shown() {
+    for (transition, lasts) in [("pop", Some(8.)), ("pop|fade/0.6", Some(0.6)), ("none", None)] {
+        for change in [("cells", List(&[])), ("filled", Bool(false))] {
+            let mut stage = Stage::open(&format!(r#"
+                meta structuralAnimation = 8
+                state cells = [0]
+                state filled = true
+                ScrollView {{
+                    LazyGrid(columns: 4, spacing: 0, cellHeight: 40) {{
+                        for it in cells key it {{
+                            if filled {{ ZStack {{ Text("a").font(size: 20) }}.fillWidth().fillHeight().transition("{transition}").id("c\(it)") }}
+                        }}
+                    }}
+                }}
+            "#));
+            let opacities = |stage: &Stage| {
+                let mut opacities: Vec<_> = stage.leaving().iter().map(|pose| pose.opacity).collect();
+                opacities.sort_by(f64::total_cmp);
+                opacities
+            };
+            let name = format!("{transition} {}", change.0);
+            stage.draw(0., &[]);
+            stage.draw(1., &[("cells", List(&numbers([0, 1])))]);
+            stage.draw(1.04, &[]);
+            stage.draw(1.04, &[change]);
+            let Some(lasts) = lasts else {
+                assert_eq!(stage.leaving(), [], "{name}");
+                continue;
+            };
+            for (after, wanted) in [(0., [0.2, 1.]), (lasts / 2., [0.1, 0.5])] {
+                stage.draw(1.04 + after, &[]);
+                let [fresh, rested] = opacities(&stage)[..] else { panic!("{name} at {after}") };
+                near(fresh, wanted[0]);
+                near(rested, wanted[1]);
+            }
+            stage.draw(1.04 + lasts - 0.01, &[]);
+            assert_eq!(stage.leaving().len(), 2, "{name}");
+            stage.draw(1.04 + lasts + 0.01, &[]);
+            assert_eq!(stage.leaving(), [], "{name}");
+        }
     }
 }
 
@@ -942,8 +1117,11 @@ fn preparing_a_row_outside_the_viewport_does_not_wake_its_page() {
             let wake = page.draw((i + 1) as f64 / 90., &[]);
             assert_eq!(page.offset("scroll"), y);
             if y == 210. {
-                assert!(wake.is_some(), "{view}");
+                assert!(page.due().is_some_and(|wait| wait <= 1. / 60.), "{view}");
+                assert_eq!(page.played(page.time).is_some(), view.starts_with("Rect"), "{view}");
             } else {
+                assert!(page.played(page.time).is_none(), "{view}");
+                assert!(page.due().is_none_or(|wait| wait > 0.5), "{view}: only the scroll bar waits");
                 idle.push(wake);
             }
         }
@@ -965,8 +1143,9 @@ fn a_fixed_offset_moves_the_entire_cycle_out_of_view() {
         }.fillWidth().fillHeight()
     "##);
     for (i, x) in [500, 0, -500, 0].into_iter().enumerate() {
-        let wake = page.draw(i as f64, &[("x", Input::Int(x))]);
+        let wake = page.drawn_until(i as f64, &[("x", Input::Int(x))]);
         assert_eq!(wake.is_some(), x == 0);
+        assert_eq!(page.played(i as f64).is_some(), x == 0);
     }
 }
 
@@ -1010,6 +1189,59 @@ fn an_interrupted_entrance_leaves_from_its_current_size_and_place() {
 }
 
 #[test]
+fn a_view_that_leaves_while_it_grows_shrinks_from_the_size_on_screen() {
+    let mut stage = transition_box(false, r#".transition("grow/8/linear|shrink/8/linear").animation(duration: 0.25, curve: "easeOut")"#);
+    stage.draw(1., &[("on", Bool(true))]);
+    stands(&stage.drawn(1.4, &[]), ("grow", 0., 0.05, 0.24, 0., 0.));
+    for (time, alpha, scale) in [(1.4, 0.05, 0.24), (5.4, 0.025, 0.22)] {
+        stands(&stage.drawn(time, &[("on", Bool(false))]), ("shrink", 0., alpha, scale, 0., 0.));
+        let [pose] = stage.leaving()[..] else { panic!("{time}") };
+        near(pose.scale, scale);
+    }
+}
+
+#[test]
+fn a_scaled_view_grows_to_its_own_scale_and_shrinks_from_it() {
+    let mut stage = transition_box(false, r#".transition("grow@0.2|shrink@0.2").scale(0.5).animation(duration: 0.25)"#);
+    let paced = Curve::named("default", 0.25, 0.);
+    for (start, on) in [(1., true), (2., false)] {
+        stage.draw(start, &[("on", Bool(on))]);
+        for after in [0.01, 0.05, 0.125, 0.2, 0.24] {
+            let shown = if on { paced.progress(after) } else { 1. - paced.progress(after) };
+            stands(&stage.drawn(start + after, &[]), ("scaled", after, shown, 0.1 + 0.4 * shown, 0., 0.));
+        }
+        let end = stage.drawn(start + 0.26, &[]);
+        if on { stands(&end, ("scaled", 0.26, 1., 0.5, 0., 0.)) } else { assert_eq!(end, []) }
+    }
+}
+
+#[test]
+fn a_mirrored_icon_stays_upright_while_it_grows_and_shrinks() {
+    for transition in ["grow|shrink", "springGrow|springShrink", "softGrow|softShrink", "bounce|shrink", "pop|shrink"] {
+        let mut stage = transition_box(false, &format!(r#".transition("{transition}").flipsForRightToLeft().animation(duration: 0.25)"#));
+        stage.right_to_left = true;
+        stage.draw(0.5, &[]);
+        let scale = |stage: &mut Stage, time: f64, on: bool| {
+            stage.draw(time, &[("on", Bool(on))]);
+            let art = query(stage.id, &[Text("presentedArt")]).unwrap();
+            let mut art = Reply(&art);
+            assert_eq!(art.text(), "a", "{transition} at {time}");
+            let [across, _, _, down, ..]: [f64; 9] = art.numbers();
+            assert!(across < 0. && down > 0., "{transition} at {time}: {across} {down}");
+            near(across, -down);
+            down
+        };
+        stage.draw(1., &[("on", Bool(true))]);
+        assert!(scale(&mut stage, 1.01, true) < 0.9, "{transition}");
+        scale(&mut stage, 1.1, true);
+        near(scale(&mut stage, 4., true), 1.);
+        near(scale(&mut stage, 5., false), 1.);
+        scale(&mut stage, 5.1, false);
+        assert!(scale(&mut stage, 5.19, false) < 0.9, "{transition}");
+    }
+}
+
+#[test]
 fn an_interrupted_entrance_leaves_from_its_current_blur() {
     let mut stage = interrupt_entrance("fade/1/linear+blur8|fade/1/linear+blur16", 100.);
     for (time, alpha, radius) in [(1.5, 0.5, 4.), (2., 0.25, 10.)] {
@@ -1026,4 +1258,469 @@ fn an_interrupted_entrance_leaves_from_its_current_blur() {
     }
     assert_eq!(stage.drawn(2.5, &[]), []);
     assert_eq!(stage.wake(), None);
+}
+
+#[test]
+fn the_first_document_and_a_resize_show_views_at_once() {
+    let mut shown = transition_box(true, FADES);
+    assert_eq!(shown.drawn(0., &[]), box_art(1., 0., 40.));
+    assert_eq!(shown.wake(), None);
+    let mut resized = transition_box(false, FADES);
+    resized.drawn(0., &[]);
+    resized.size = [300., 200.];
+    assert_eq!(resized.drawn(1., &[("on", Bool(true))]), box_art(1., 0., 40.));
+    assert_eq!(resized.wake(), None);
+}
+
+type Moment = (&'static str, f64, f64, f64, f64, f64);
+
+#[track_caller]
+fn stands(drawn: &[Picture], (transition, _, alpha, scale, x, y): Moment) {
+    let [view] = drawn else { panic!("{transition}: {drawn:?}") };
+    let size = 40. * scale;
+    for (shown, wanted) in [(view.alpha, alpha), (view.frame.x, x + 20. - size / 2.), (view.frame.y, y + 20. - size / 2.), (view.frame.width, size), (view.frame.height, size)] {
+        assert!((shown - wanted).abs() <= 0.002, "{transition}: {view:?}");
+    }
+}
+
+#[test]
+fn every_kind_enters_on_its_own_curve() {
+    let moments: [Moment; 15] = [
+        ("springGrow/1", 0.5, 0.5, 1.02177, 0., 0.),
+        ("bounce", 0.1, 0.6846, 0.1 + 0.9 * 1.061044, 0., 0.),
+        ("softGrow/1", 0.1, 0.6846, 0.30901, 0., 0.),
+        ("pop", 0.1, 0.5, 0.6 + 0.4 * 0.305946, 0., 0.),
+        ("pop", 0.5, 1., 1.01591, 0., 0.),
+        ("fade/1/spring", 0.25, 0.665, 1., 0., 0.),
+        ("slide", 0.125, 0.5, 1., 0., 12. * 0.315357),
+        ("slideLeading", 0.1, 0.6846, 1., -40. * 0.315357, 0.),
+        ("slideLeft/1/linear", 0.25, 1., 1., -30., 0.),
+        ("slideRight/1/linear", 0.25, 1., 1., 30., 0.),
+        ("slideTop@100/1/spring", 0.25, 1., 1., 0., -100. * 0.334985),
+        ("slideBottomFade@100/1/linear", 0.25, 0.25, 1., 0., 75.),
+        ("slideLeftFade/1/spring", 0.5, 0.6846, 1., -40. * 0.057962, 0.),
+        ("fade/1/linear+x10+y-20", 0.25, 0.25, 1., 7.5, -15.),
+        ("slideLeft/1/linear+x10", 0.5, 1., 1., -15., 0.),
+    ];
+    for moment in moments {
+        let (transition, after, ..) = moment;
+        let mut stage = transition_box(false, &format!(r#".transition("{transition}|")"#));
+        stage.drawn(0., &[]);
+        stage.drawn(1., &[("on", Bool(true))]);
+        assert!(stage.wake().is_some(), "{transition}");
+        stands(&stage.drawn(1. + after, &[]), moment);
+        assert_eq!(stage.drawn(2.1, &[]), box_art(1., 0., 40.), "{transition}");
+        assert_eq!(stage.wake(), None, "{transition}");
+    }
+}
+
+#[test]
+fn every_kind_leaves_on_its_own_curve() {
+    let moments: [Moment; 7] = [
+        ("springShrink/1", 0.5, 0.5, 1. - 0.8 * 1.027215, 0., 0.),
+        ("softShrink/1", 0.1, 0.3154, 1. - 0.9 * 0.23223, 0., 0.),
+        ("fade/1/spring", 0.25, 0.335, 1., 0., 0.),
+        ("slideRight/1/linear", 0.25, 1., 1., 10., 0.),
+        ("slideTop@100/1/spring", 0.25, 1., 1., 0., -66.50153),
+        ("slideBottomFade@100/1/linear", 0.25, 0.75, 1., 0., 25.),
+        ("shrink@0.5/1/linear+x20", 0.5, 0.5, 0.75, 10., 0.),
+    ];
+    for moment in moments {
+        let (transition, after, alpha, _, _, y) = moment;
+        let mut stage = transition_box(true, &format!(r#".transition("|{transition}")"#));
+        stage.drawn(0., &[]);
+        assert_eq!(stage.drawn(1., &[("on", Bool(false))]), box_art(1., 0., 40.), "{transition}");
+        let drawn = stage.drawn(1. + after, &[]);
+        if transition == "slideTop@100/1/spring" {
+            assert_eq!(drawn, []);
+            stage.page(|live| {
+                let snapshot = live.page.snapshot().unwrap();
+                let [sample] = &snapshot.display.drawing().unwrap().exits.samples[..] else { panic!("{transition}") };
+                within(sample.pose.opacity, alpha, 0.002);
+                within(sample.pose.scale, 1., 0.002);
+                within(sample.pose.offset.y, y, 0.002);
+                within(sample.pose.offset.x, 0., 0.002);
+            });
+        } else {
+            stands(&drawn, moment);
+        }
+        assert_eq!(stage.drawn(2., &[]), [], "{transition}");
+        assert_eq!(stage.wake(), None, "{transition}");
+    }
+}
+
+fn soft(duration: f64) -> Curve {
+    Curve::new(CurveKind::Spring { mass: 3., stiffness: 1000., damping: 500., spring_duration: 0.5 }, duration, 0.)
+}
+
+#[test]
+fn a_side_slides_shifts_and_fades_on_its_own_curves() {
+    let own = Curve::named("easeIn", 0.7, 0.);
+    let (quick, paced, late) = (Curve::named("easeIn", 0.3, 0.), Curve::named("easeInOut", 0.4, 0.), Curve::named("easeOut", 0.4, 0.));
+    for (side, enters, comes, leaves, goes, fade) in [
+        ("slideRight", [40., 0.], own, [40., 0.], own, None),
+        ("slideLeftFade@30", [-30., 0.], own, [-30., 0.], own, Some(own)),
+        ("slideTop/0.4/spring", [0., -30.], soft(0.4), [0., -30.], soft(0.4), None),
+        ("slideBottomFade/0.4/spring", [0., 30.], soft(0.4), [0., 30.], soft(0.4), Some(late)),
+        ("slideRightFade/0.3/easeIn+x5+y-7", [45., -7.], quick, [40., 0.], quick, Some(quick)),
+        ("fade+y6", [0., 6.], own, [0., 6.], own, Some(own)),
+        ("fade/0.4+y6", [0., 6.], paced, [0., 6.], paced, Some(paced)),
+        ("fade/0.4/spring+x-9", [-9., 0.], soft(0.4), [-9., 0.], paced, Some(soft(0.4))),
+        ("slideLeft@0", [0., 0.], own, [0., 0.], own, None),
+    ] {
+        for (on, [x, y], curve) in [(true, enters, comes), (false, leaves, goes)] {
+            let name = if on { side.to_owned() } else { format!("|{side}") };
+            let mut stage = Stage::ready(&format!(r#"
+                state on = {}
+                ZStack(alignment: .topLeading) {{
+                    Rect().frame(width: 50, height: 50).fill(.red)
+                    if on {{ Rect().frame(width: 40, height: 30).fill(.blue).transition("{name}").animation(duration: 0.7, curve: "easeIn").id("box") }}
+                }}
+            "#, !on));
+            let pose = |stage: &Stage| if on { stage.entering() } else { stage.leaving().first().copied() };
+            stage.draw(1., &[("on", Bool(on))]);
+            for after in [0., 0.05, 0.1, 0.2, 0.29, curve.duration - 0.01] {
+                stage.draw(1. + after, &[]);
+                let pose = pose(&stage).or_else(|| (on && [x, y] == [0.; 2]).then(|| Moving::default().pose(0.)));
+                let pose = pose.unwrap_or_else(|| panic!("{name} at {after}"));
+                let away = |curve: Curve| if on { 1. - curve.progress(after) } else { curve.progress(after) };
+                near(pose.offset.x, x * away(curve));
+                near(pose.offset.y, y * away(curve));
+                near(pose.opacity, fade.map_or(1., |fade| 1. - away(fade)));
+                assert_eq!(pose.scale, 1., "{name} at {after}");
+            }
+            assert_eq!(stage.draw(1.01 + curve.duration, &[]), None, "{name}");
+            assert_eq!(pose(&stage), None, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_fade_keeps_the_curve_of_its_view_until_its_side_has_one() {
+    let named = |name, duration| Curve::named(name, duration, 0.);
+    let own = named("easeOut", 0.25);
+    let bezier = Curve::new(CurveKind::Bezier([0.5, 0., 0.25, 1.]), 0.25, 0.);
+    for (sides, curve, comes, goes) in [
+        ("fade|fade", r#""easeOut""#, own, own),
+        ("fade|fade/0.4", r#""easeOut""#, own, named("easeInOut", 0.4)),
+        ("fade/0.25/easeOut|fade/0.4/easeIn", r#""easeOut""#, own, named("easeIn", 0.4)),
+        ("fade/0.25/easeOut|fade/0.25/spring", r#""easeOut""#, own, soft(0.25)),
+        ("fade/0.3/linear|fade/0.25/spring", r#""easeOut""#, named("linear", 0.3), soft(0.25)),
+        ("fade|fade/0.25/spring", r#""easeOut""#, own, soft(0.25)),
+        ("fade|fade", "cubicBezier(0.5, 0, 0.25, 1)", bezier, bezier),
+    ] {
+        let mut stage = transition_box(false, &format!(r#".transition("{sides}").animation(duration: 0.25, curve: {curve})"#));
+        for (start, on, curve) in [(1., true, comes), (2., false, goes)] {
+            let pose = |stage: &Stage| if on { stage.entering() } else { stage.leaving().first().copied() };
+            stage.draw(start, &[("on", Bool(on))]);
+            for after in [0., 0.05, 0.1, 0.2, curve.duration - 0.01] {
+                stage.draw(start + after, &[]);
+                let progress = curve.progress(after);
+                near(pose(&stage).unwrap().opacity, if on { progress } else { 1. - progress });
+            }
+            stage.draw(start + curve.duration + 0.01, &[]);
+            assert_eq!(pose(&stage), None, "{sides} {on}");
+        }
+    }
+}
+
+#[test]
+fn a_view_shrinks_on_the_shared_springs() {
+    let stiff = Curve::new(CurveKind::Spring { mass: 5., stiffness: 900., damping: 88., spring_duration: 0.8560375970676438 }, 0.4, 0.);
+    for (exit, scale, curve, lasts) in [
+        ("springShrink@0.5/0.4", 0.5, stiff, 0.4),
+        ("softShrink/0.4", 0.1, soft(0.4), 0.2),
+        ("shrink/0.4/linear", 0.2, Curve::named("linear", 0.4, 0.), 0.4),
+    ] {
+        let mut stage = transition_box(true, &format!(r#".transition("fade|{exit}").animation(duration: 0.25, curve: "easeOut")"#));
+        stage.draw(1., &[("on", Bool(false))]);
+        for after in [0., 0.05, 0.1, 0.15, 0.19, 0.2, 0.3, 0.39].into_iter().filter(|&after| after < lasts) {
+            stage.draw(1. + after, &[]);
+            let [pose] = stage.leaving()[..] else { panic!("{exit} at {after}") };
+            near(pose.scale, 1. + (scale - 1.) * curve.progress(after));
+        }
+        stage.draw(1.01 + lasts, &[]);
+        assert_eq!(stage.leaving(), [], "{exit}");
+    }
+}
+
+#[test]
+fn a_view_with_one_side_plays_the_other_in_an_animated_update() {
+    let mut stage = transition_box(false, r#".transition("|slideLeft/1/linear")"#);
+    stage.drawn(0., &[]);
+    stage.animate(ease(1.));
+    stage.drawn(1., &[("on", Bool(true))]);
+    stands(&stage.drawn(1.5, &[]), ("enters", 0.5, 0.6846, 1., 0., 0.));
+    let mut popped = transition_box(true, ".transition(.pop)");
+    popped.drawn(0., &[]);
+    popped.animate(ease(1.));
+    popped.drawn(1., &[("on", Bool(false))]);
+    stands(&popped.drawn(1.25, &[]), ("leaves", 0.25, 0.75, 1., 0., 0.));
+    assert_eq!(popped.drawn(2., &[]), []);
+}
+
+#[test]
+fn a_fade_without_sides_leaves_only_with_an_animated_update() {
+    let mut stage = transition_box(false, r#".transition("fade")"#);
+    stage.drawn(0., &[]);
+    stage.drawn(1., &[("on", Bool(true))]);
+    assert_eq!(alphas(&stage.drawn(1.1, &[])), [0.5]);
+    stage.drawn(2., &[]);
+    assert_eq!(stage.drawn(3., &[("on", Bool(false))]), []);
+    stage.drawn(4., &[("on", Bool(true))]);
+    stage.drawn(5., &[]);
+    stage.animate(ease(1.));
+    stage.set("on", Bool(false));
+    assert_eq!(alphas(&stage.drawn(6., &[])), [1.]);
+    assert_eq!(alphas(&stage.drawn(6.5, &[])), [0.5]);
+    assert_eq!(stage.drawn(7., &[]), []);
+}
+
+#[test]
+fn a_fade_with_its_own_animation_leaves_without_an_animated_update() {
+    let mut stage = transition_box(false, r#".transition("fade").animation(duration: 1, curve: "linear")"#);
+    stage.drawn(0., &[]);
+    stage.drawn(1., &[("on", Bool(true))]);
+    assert_eq!(alphas(&stage.drawn(1.5, &[])), [0.5]);
+    stage.drawn(3., &[]);
+    assert_eq!(alphas(&stage.drawn(4., &[("on", Bool(false))])), [1.]);
+    assert_eq!(alphas(&stage.drawn(4.5, &[])), [0.5]);
+    assert_eq!(stage.drawn(5., &[]), []);
+}
+
+#[test]
+fn a_content_transition_container_wakes_until_its_swap_ends() {
+    let mut stage = Stage::ready(r#"
+        state on = true
+        ZStack { if on { Image("a").frame(width: 40, height: 40).transition("|fade/1/linear") } }
+            .contentTransition("fade").fillWidth().fillHeight()
+    "#);
+    stage.art();
+    assert_eq!(stage.drawn(0., &[]).len(), 1);
+    let wake = stage.draw(1., &[("on", Bool(false))]);
+    near(wake.unwrap(), 1. / 60.);
+    assert_eq!(stage.art(), []);
+    near(stage.draw(1.17, &[]).unwrap(), 1. / 60.);
+    assert_eq!(stage.draw(1.18_f64.next_up(), &[]), None);
+    assert_eq!(stage.art(), []);
+}
+
+#[test]
+fn a_plain_picture_comes_and_goes_at_once_in_a_resize_and_in_a_quiet_update() {
+    for is_quiet in [false, true] {
+        let mut stage = transition_box(false, "");
+        stage.drawn(0., &[]);
+        for (time, on) in [(1., true), (2., false)] {
+            if is_quiet {
+                query(stage.id, &[Text("skipEntrances")]).unwrap();
+            } else {
+                stage.size[0] += 100.;
+            }
+            stage.animate(ease(1.));
+            let shown = stage.drawn(time, &[("on", Bool(on))]);
+            assert_eq!(alphas(&shown), if on { vec![1.] } else { vec![] }, "{is_quiet}");
+            assert_eq!(stage.wake(), None, "{is_quiet}");
+        }
+    }
+}
+
+#[test]
+fn a_plain_picture_takes_the_duration_of_the_structure_or_of_the_update() {
+    for asks_for_one in [false, true] {
+        let meta = if asks_for_one { "" } else { "meta structuralAnimation = 0.2\n" };
+        let mut stage = Stage::ready(&format!(r#"{meta}
+            state on = false
+            ZStack(alignment: .topLeading) {{ if on {{ Image("a").frame(width: 40, height: 40) }} }}.fillWidth().fillHeight()
+        "#));
+        stage.drawn(0., &[]);
+        if asks_for_one {
+            stage.animate(ease(0.2));
+        }
+        stage.drawn(1., &[("on", Bool(true))]);
+        stands(&stage.drawn(1.1, &[]), ("enters", 0.1, 0.6846, 1., 0., 0.));
+        assert_eq!(stage.drawn(1.3, &[]), box_art(1., 0., 40.), "{asks_for_one}");
+        assert_eq!(stage.wake(), None, "{asks_for_one}");
+    }
+}
+
+#[test]
+fn none_on_a_parent_without_a_layer_stops_the_fade_of_its_new_views() {
+    for (parent, alpha) in [("VStack { VIEW }", 1.), ("VStack { ZStack { VIEW } }", 1.), (r##"VStack { ZStack { VIEW }.background("#ff0000") }"##, 0.685)] {
+        let view = r#"if on { Image("a").frame(width: 40, height: 40) }"#;
+        let mut stage = Stage::ready(&format!("state on = false\n{}.transition(\"none\")", parent.replace("VIEW", view)));
+        stage.drawn(0., &[]);
+        stage.animate(ease(1.));
+        stage.drawn(1., &[("on", Bool(true))]);
+        assert_eq!(alphas(&stage.drawn(1.5, &[])), [alpha], "{parent}");
+        stage.animate(ease(1.));
+        stage.drawn(3., &[("on", Bool(false))]);
+        assert_eq!(alphas(&stage.drawn(3.5, &[])), [0.5], "{parent}");
+    }
+}
+
+#[test]
+fn a_new_branch_fades_each_view_with_a_layer_and_leaves_as_one() {
+    for (background, entering) in [("", [0.685, 0.5]), (r##".background("#ff0000")"##, [0.469, 0.342])] {
+        let mut stage = Stage::ready(&format!(r#"
+            state on = false
+            ZStack {{
+                if on {{
+                    VStack(spacing: 0) {{
+                        Image("a").frame(width: 40, height: 40)
+                        Image("b").frame(width: 40, height: 40).transition("fade/1/linear")
+                    }}{background}
+                }}
+            }}.fillWidth().fillHeight()
+        "#));
+        stage.drawn(0., &[]);
+        stage.animate(ease(1.));
+        stage.drawn(1., &[("on", Bool(true))]);
+        let shown = stage.drawn(1.5, &[]);
+        assert_eq!((names(&shown), alphas(&shown)), (vec!["a", "b"], entering.to_vec()), "{background}");
+        assert_eq!(alphas(&stage.drawn(2.1, &[])), [1., 1.], "{background}");
+        stage.animate(ease(1.));
+        stage.drawn(3., &[("on", Bool(false))]);
+        let shown = stage.drawn(3.5, &[]);
+        assert_eq!((names(&shown), alphas(&shown)), (vec!["a", "b"], vec![0.5, 0.5]), "{background}");
+        assert_eq!(stage.drawn(4., &[]), [], "{background}");
+    }
+}
+
+#[test]
+fn rows_of_a_stack_that_come_and_go_fade_in_their_places() {
+    for (level, before, during) in [(0, ["a", "b", "c", "d", "f"], ["a", "e", "b", "c", "d", "f"]), (2, ["b", "c", "d", "f", "a"], ["e", "b", "c", "d", "f", "a"])] {
+        let mut stage = Stage::ready(&format!(r#"
+            state rows = ["a", "b", "c", "d"]
+            VStack(alignment: .leading, spacing: 0) {{
+                for row in rows key row {{ Image(row).frame(width: 40, height: 40).zIndex(row == "a" ? {level} : 0) }}
+                Image("f").frame(width: 40, height: 40)
+            }}.fillWidth().fillHeight()
+        "#));
+        let old = stage.drawn(0., &[]);
+        assert_eq!(names(&old), before);
+        stage.animate(ease(1.));
+        stage.drawn(1., &[("rows", List(&[Text("a"), Text("e"), Text("d")]))]);
+        let drawn = stage.drawn(1.5, &[]);
+        assert_eq!(names(&drawn), during);
+        let wanted = during.map(|name| match name { "b" | "c" => 0.5, "e" => 0.685, _ => 1. });
+        assert_eq!(alphas(&drawn), wanted);
+        assert_eq!(named(&drawn, &["b", "c"]).iter().map(|picture| picture.frame).collect::<Vec<_>>(), named(&old, &["b", "c"]).iter().map(|picture| picture.frame).collect::<Vec<_>>());
+        assert_eq!(names(&stage.drawn(2.1, &[])), during.into_iter().filter(|&name| name != "b" && name != "c").collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn views_at_the_top_of_a_document_fade_out_in_their_places() {
+    for (modifiers, rows) in [("", false), (FADES, false), ("", true), (FADES, true)] {
+        let body = if rows {
+            format!(r#"for row in on ? ["a", "b"] : ["b"] key row {{ Image(row).frame(width: row == "a" ? 40 : 60, height: 40){modifiers} }}"#)
+        } else {
+            format!(r#"if on {{ Image("a").frame(width: 40, height: 40){modifiers} }}"#)
+        };
+        let mut stage = Stage::ready(&format!("state on = true\n{body}"));
+        let old = stage.drawn(0., &[]);
+        assert_eq!(names(&old), if rows { vec!["a", "b"] } else { vec!["a"] });
+        stage.animate(ease(1.));
+        stage.drawn(1., &[("on", Bool(false))]);
+        let half: Vec<_> = old.iter().map(|picture| Picture { alpha: if picture.name == "a" { 0.5 } else { 1. }, ..picture.clone() }).collect();
+        assert_eq!(stage.drawn(1.5, &[]), half, "{body}");
+        assert_eq!(stage.drawn(2.1, &[]), named(&old, &["b"]), "{body}");
+        assert_eq!(stage.wake(), None, "{body}");
+    }
+}
+
+#[test]
+fn two_updates_of_a_stack_before_a_frame_fade_out_only_what_was_drawn() {
+    let mut stage = Stage::ready(r#"
+        state rows = ["a", "b", "c"]
+        VStack(spacing: 0) { for row in rows key row { Image(row).frame(width: 40, height: 40) } }
+    "#);
+    stage.drawn(0., &[]);
+    for rows in [&[Text("a"), Text("d"), Text("c")][..], &[Text("c")][..]] {
+        stage.animate(ease(1.));
+        stage.set("rows", List(rows));
+        stage.place();
+    }
+    stage.drawn(1., &[]);
+    let drawn = stage.drawn(1.5, &[]);
+    assert_eq!((names(&drawn), alphas(&drawn)), (vec!["a", "b", "c"], vec![0.5, 0.5, 1.]));
+}
+
+#[test]
+fn a_quiet_update_shows_rows_at_once() {
+    let mut stage = rows(10, "", ROWS, "");
+    stage.drawn(0., &[]);
+    stage.animate(ease(1.));
+    stage.set("rows", List(&joined(&[&[0, 99]], 2..10)));
+    query(stage.id, &[Text("skipEntrances")]).unwrap();
+    let drawn = stage.drawn(1., &[]);
+    assert_eq!((named(&drawn, &["1"]), faded(&drawn)), (vec![], vec![]));
+    assert!(!stage.transitioning());
+}
+
+#[test]
+fn a_fixture_shows_its_last_state_at_once() {
+    let mut stage = transition_box(false, FADES);
+    stage.is_fixture = true;
+    stage.drawn(0., &[]);
+    assert_eq!(alphas(&stage.drawn(1., &[("on", Bool(true))])), [1.]);
+    assert_eq!(stage.drawn(2., &[("on", Bool(false))]), []);
+    assert_eq!(stage.wake(), None);
+}
+
+#[test]
+fn a_view_that_leaves_in_a_row_out_of_sight_asks_for_no_frames() {
+    let leaving = r#"if show { Image("gone").frame(width: 40, height: 40).transition("slideRight|slideLeft").animation(duration: 10, curve: "easeOut") }"#;
+    let texts = r#"Text("\(i)").frame(height: 40)"#;
+    for (rows, effect) in [
+        (format!("List(spacing: 0) {{ VStack {{ {leaving} }}.frame(height: 40)EFFECT for i in range(40) {{ {texts} }} }}"), ""),
+        (format!("List(spacing: 0) {{ VStack {{ {leaving} }}.frame(height: 40)EFFECT for i in range(40) {{ {texts} }} }}"), r#".layerEffect("pixellate", 4)"#),
+        (format!("VStack(spacing: 0) {{ for i in range(41) {{ VStack {{ if i == 0 {{ {leaving} }} }}.frame(height: 40)EFFECT }} }}"), ""),
+        (format!("VStack(spacing: 0) {{ ScrollView(.horizontal) {{ HStack {{ {leaving} }} }}.frame(height: 40)EFFECT for i in range(40) {{ {texts} }} }}"), ""),
+    ] {
+        let rows = rows.replace("EFFECT", effect);
+        let mut stage = Stage::open(&format!(r#"state show = true
+            ScrollView {{ {rows} }}.scrollIndicators(false).fillWidth().fillHeight().id("list")"#));
+        let gone = |stage: &mut Stage, time| named(&stage.drawn(time, &[]), &["gone"]).len();
+        stage.drawn(0., &[]);
+        stage.drawn(1., &[("show", Bool(false))]);
+        assert_eq!((gone(&mut stage, 2.), stage.wake()), (1, Some(1. / 60.)), "{rows}");
+        stage.scroll("list", 900.);
+        assert_eq!(gone(&mut stage, 3.), 0, "{rows}");
+        assert!(stage.wake().is_some_and(|wake| (7.9..=8.).contains(&wake)), "{:?} {rows}", stage.wake());
+        stage.scroll("list", 0.);
+        assert_eq!((gone(&mut stage, 4.), stage.wake()), (1, Some(1. / 60.)), "{rows}");
+        stage.scroll("list", 900.);
+        assert_eq!(gone(&mut stage, 5.), 0, "{rows}");
+        assert_eq!(gone(&mut stage, 11.1), 0, "{rows}");
+        assert!(stage.wake().is_none() && !stage.transitioning(), "{rows}");
+        stage.scroll("list", 0.);
+        assert_eq!((gone(&mut stage, 12.), stage.wake()), (0, None), "{rows}");
+    }
+}
+
+#[test]
+fn a_view_that_leaves_near_the_shown_rows_or_travels_to_them_keeps_its_frames() {
+    let tall = "Rect().frame(width: 40, height: 3000)";
+    for (exit, above, below, scale, offset) in [
+        ("fade/10/linear", "", tall, "", 100.),
+        ("fade/10/linear+y2000", "", tall, "", 1900.),
+        ("fade/10/linear+lift", "", tall, "", 1900.),
+        ("fade/10/linear", tall, "", ".anchor(.top).scale(0.1)", 150.),
+    ] {
+        let mut stage = Stage::open(&format!(r#"
+            state show = true
+            ScrollView {{ VStack(spacing: 0) {{
+                {above}
+                VStack {{ if show {{ Image("gone").frame(width: 40, height: 40).transition("fade|{exit}") }} }}.frame(height: 40)
+                {below}
+            }}{scale} }}.scrollIndicators(false).fillWidth().fillHeight().id("list")"#));
+        stage.drawn(0., &[]);
+        stage.scroll("list", if above.is_empty() { 0. } else { offset });
+        stage.drawn(1., &[]);
+        stage.drawn(2., &[("show", Bool(false))]);
+        stage.scroll("list", offset);
+        stage.drawn(3., &[]);
+        assert_eq!(stage.wake(), Some(1. / 60.), "{exit} {scale}");
+    }
 }

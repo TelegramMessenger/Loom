@@ -2,27 +2,20 @@
 import Foundation
 
 struct TextDetails {
-    enum Query { case clusters, lines, ink, font }
-
     struct Question: Hashable {
-        let query: Query
-        let source: KConstant
-        let font: KConstant
-        let extent: KConstant
-        let lineLimit: KConstant
-        let style: LoomTextMeasure.StyleKey?
+        let name: String
+        let args: [KConstant]
+        let fonts: Int?
 
-        init?(_ query: Query, _ source: Value = .null, font: Value, extent: Value? = nil, lineLimit: Value? = nil, fonts: LoomTextFontProvider? = nil) {
-            guard TextDetails.keeps(source) else { return nil }
-            self.query = query
-            self.source = KConstant(value: source)
-            self.font = KConstant(value: font)
-            self.extent = KConstant(value: extent ?? .null)
-            self.lineLimit = KConstant(value: lineLimit ?? .null)
-            style = LoomTextMeasure.namedStyle(source, font: font, fonts: fonts)
+        init?(_ name: String, _ args: [Value], fonts: Int? = nil) {
+            guard TextDetails.short.contains(name) || TextDetails.keeps(args.first ?? .null) else { return nil }
+            self.name = name
+            self.args = args.map { KConstant(value: $0) }
+            self.fonts = fonts
         }
     }
 
+    static let short: Set<String> = ["text.measure", "text.size", "text.drawingSize", "text.font"]
     static let capacity = 1024
     static let recordLimit = 4096
     static let answerLimit = 256
@@ -57,40 +50,9 @@ struct TextDetails {
     }
 }
 
-extension LoomTextMeasure {
-    static var details = TextDetails()
-
-    static func namedStyle(_ source: Value, font: Value, fonts: LoomTextFontProvider?) -> StyleKey? {
-        guard case let .list(spans) = source else { return styleKey(font, fonts: fonts) }
-        return spanStyleIdentity(spans, base: font, fonts: fonts)
-    }
-
-    private static func remembered(_ question: TextDetails.Question?, _ measure: () -> Value) -> Value {
-        guard let question else { return measure() }
-        lock.lock()
-        let known = details.answer(to: question)
-        let resolvedRevision = revision
-        lock.unlock()
-        if let known { return known }
-        return kept(measure(), since: resolvedRevision) { details.keep($0, for: question) }
-    }
-
-    public static func clusterValues(_ source: Value, font: Value, maxWidth: Value?, lineLimit: Value?, fonts: LoomTextFontProvider? = nil) -> Value {
-        remembered(TextDetails.Question(.clusters, source, font: font, extent: maxWidth, lineLimit: lineLimit, fonts: fonts)) {
-            measuredClusters(source, font: font, maxWidth: maxWidth, lineLimit: lineLimit, fonts: fonts)
-        }
-    }
-
-    static func lineValues(_ source: Value, font: Value, maxWidth: Value?) -> Value {
-        remembered(TextDetails.Question(.lines, source, font: font, extent: maxWidth)) { measuredLines(source, font: font, maxWidth: maxWidth) }
-    }
-
-    static func ink(_ text: String, font: Value, scale: Value) -> Value {
-        remembered(TextDetails.Question(.ink, .string(text), font: font, extent: scale)) { measuredInk(text, font: font, scale: scale) }
-    }
-
-    static func fontMetrics(_ font: Value) -> Value {
-        remembered(TextDetails.Question(.font, font: font)) { measuredMetrics(font) }
+extension LoomTextMeasure.Question {
+    func words(_ fonts: LoomTextFontProvider?) -> LoomTypesetter.Text {
+        LoomTypesetter.Text(runs.map { LoomTypesetter.Run($0.text, font: LoomTextMeasure.font($0.font, fonts: fonts), kern: $0.font.kern) })
     }
 }
 #endif

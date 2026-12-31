@@ -1253,21 +1253,6 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
-    func testQueuedSwiftPrefetchStopsWhenTheRustPageTakesTheRows() throws {
-        let (view, _) = try makeHostedView("state rows = range(200)\nScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(height: 40) }.rowHeight(40) } }", state: [:], size: CGSize(width: 200, height: 160))
-        view.animatesEnteringListMoves = true
-        view.updateNow()
-        let scroll = try XCTUnwrap(view.firstScroll())
-        view.scroll(scroll, toOffset: 2800, animated: false)
-        XCTAssertTrue(view.hasPendingPrefetch)
-        view.animatesEnteringListMoves = false
-        view.updateNow()
-        XCTAssertTrue(view.rustDeferredLayout)
-        let passes = view.metrics.idlePasses
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        XCTAssertEqual(view.metrics.idlePasses, passes); XCTAssertFalse(view.hasPendingPrefetch); XCTAssertEqual(view.rustPage?.firstVisibleRow()?.index, 70)
-    }
-
     func testASwiftTreeBuiltAfterTheRustPageIsLaidOutWhole() throws {
         let child = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"), frame: .zero, trust: .app, rendersInitially: false)
         let control = LoomViewSlot(child)
@@ -3054,7 +3039,7 @@ final class RustPageChangeTests: XCTestCase {
                 ("smaller", nil, { $0.setFrameSize(CGSize(width: 200, height: 140)); $0.updateNow() }),
                 ("moved", nil, scroll(60)),
                 ("pointer over it", nil, { view in
-                    view.layerScrollMotion.hover(at: CGPoint(x: 196, y: 100))
+                    hoverPointer(view, CGPoint(x: 196, y: 100))
                     RunLoop.main.run(until: Date().addingTimeInterval(0.4))
                 }),
             ])
@@ -3366,7 +3351,7 @@ final class RustPageChangeTests: XCTestCase {
         let scope = UUID().uuidString, registry = LoomHostText.shared, palette = LoomTheme.light.identity
         defer { registry.removeScope(scope) }
         func layout(_ text: String) throws -> LoomHostTextLayout {
-            try XCTUnwrap(TextSystem.prepareParagraph(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 13)]), maxWidth: 240, centered: false)).withPaletteIdentity(palette)
+            try XCTUnwrap(TextSystem.shapeAttributedText(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 13)]), maxWidth: 240, alignment: .leading)).withPaletteIdentity(palette)
         }
         let caption = try layout("Read   more").withEmojis([(NSRange(location: 5, length: 1), "123", CGRect(x: 33, y: 0, width: 14, height: 14))])
         let date = try layout("edited   13:48")

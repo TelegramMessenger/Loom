@@ -915,6 +915,12 @@ impl VectorFill {
     }
 }
 
+#[derive(Default)]
+struct Turns {
+    scene: Option<Scene>,
+    shown: Vec<(Range<usize>, Rc<Recorded>)>,
+}
+
 pub(super) struct Source {
     session: u64,
     space: Affine,
@@ -945,6 +951,7 @@ pub(super) struct Source {
     dims: Vec<Fade>,
     cuts: Vec<(Range<usize>, Cut, Option<Slide>)>,
     sweeps: Vec<(Range<usize>, Rc<Sweep>)>,
+    turns: Turns,
     outer: Option<gpui::Bounds<gpui::Pixels>>,
     saved: Option<Rc<Recorded>>,
     entered: Option<Pose>,
@@ -1066,6 +1073,11 @@ impl Source {
             }
         }
         (open, closing)
+    }
+
+    pub(super) fn holds_or_misses(&self, items: Range<usize>) -> bool {
+        self.saved.is_none() && self.items.start <= items.start && items.end <= self.items.end
+            || self.items.end <= items.start || items.end <= self.items.start
     }
 
     fn fade(&self, local: usize, mut shape: &mut Shape, stops: &mut [(f32, gpui::Hsla)], factor: f64) {
@@ -1479,6 +1491,7 @@ fn hold_unseen(
         dims,
         cuts,
         sweeps,
+        turns: Turns::default(),
         items,
         outer: stage(|s| s.clips.last().copied()),
         saved: None,
@@ -1752,6 +1765,7 @@ fn captured(batch: &Batch<'_>, scene: &drawing::Scene, source: &drawing::ExitSou
         dims,
         cuts,
         sweeps,
+        turns: Turns::default(),
         outer: stage(|s| s.clips.last().copied()),
         saved: None,
         entered,
@@ -1920,6 +1934,15 @@ pub(super) fn clipped(
     }
 }
 
+fn collect(frame: RuntimeFrame<'_>, active: &mut std::collections::HashSet<(u64, u64)>, depth: usize) {
+    if let Some(scene) = frame.display.drawing() {
+        active.extend(scene.exits.samples.iter().map(|s| (scene.session_id, s.id)));
+    }
+    if depth < super::MAX_GROUP_DEPTH {
+        for child in frame.resources.hosted_pages() { collect(child.page, active, depth + 1); }
+    }
+}
+
 impl Groups {
     pub(super) fn include(&mut self, mut child: Self) {
         let refreshed: std::collections::HashSet<_> = child.previous.iter().map(|(src, _)| (src.session, src.id)).collect();
@@ -1935,6 +1958,20 @@ impl Groups {
             .filter_map(|item| super::text_handle(&item.shape))
     }
 
+    pub(super) fn turn(&mut self, input: Input<'_>, time: f64) {
+        let Input::Runtime(frame) = input else { return };
+        if self.previous.iter().all(|(src, _)| src.turns.scene.is_none()) {
+            return;
+        }
+        let mut active = std::collections::HashSet::new();
+        collect(frame, &mut active, 0);
+        for (src, _) in self.previous.iter_mut().filter(|(src, _)| active.contains(&(src.session, src.id))) {
+            if let Some(scene) = &src.turns.scene {
+                src.turns.shown = scene.played(&src.items, time);
+            }
+        }
+    }
+
     pub(super) fn commit(&mut self, input: Input<'_>, next: &Scene, sources: Vec<Source>) {
         if let Input::Runtime(frame) = input {
             if frame.resources.hosted_pages().is_empty() {
@@ -1942,20 +1979,24 @@ impl Groups {
                     scene.session_id == src.session && scene.exits.samples.iter().any(|s| s.id == src.id)
                 }));
             } else if !self.previous.is_empty() {
-                fn collect(frame: RuntimeFrame<'_>, active: &mut std::collections::HashSet<(u64, u64)>, depth: usize) {
-                    if let Some(scene) = frame.display.drawing() {
-                        active.extend(scene.exits.samples.iter().map(|s| (scene.session_id, s.id)));
-                    }
-                    if depth < super::MAX_GROUP_DEPTH {
-                        for child in frame.resources.hosted_pages() { collect(child.page, active, depth + 1); }
-                    }
-                }
                 let mut active = std::collections::HashSet::new();
                 collect(frame, &mut active, 0);
                 self.previous.retain(|(src, _)| active.contains(&(src.session, src.id)));
             }
             self.previous.retain(|(old, _)| !sources.iter().any(|src| (src.session, src.id) == (old.session, old.id)));
             self.previous.extend(sources.into_iter().filter_map(|mut src| {
+                let is_in = |span: &Range<usize>, leaf: &Range<usize>| leaf.start <= span.start && span.end <= leaf.end;
+                if src.saved.is_none() && src.cuts.is_empty() && src.arrivals.is_empty() {
+                    src.turns.scene = next.leaving(&src.items, |leaf| src.slides.iter().any(|(span, _)| is_in(span, leaf)));
+                }
+                if let Some(scene) = &src.turns.scene {
+                    src.waves.retain(|(at, _)| !scene.plays(*at));
+                }
+                for leaf in src.turns.scene.iter().flat_map(Scene::leaves) {
+                    src.fades.retain(|(span, _)| !is_in(span, leaf));
+                    src.scales.retain(|(span, _)| !is_in(span, leaf));
+                    src.colors.retain(|(span, _)| !is_in(span, leaf));
+                }
                 let frame = src.saved.take().or_else(|| next.frame.clone())?;
                 Some((src, frame))
             }));
@@ -2052,6 +2093,9 @@ impl Groups {
                 for (_, sweep) in &source.sweeps {
                     batch.spend(sweep.record.items.len())?;
                 }
+                for (_, turned) in &source.turns.shown {
+                    batch.spend(turned.items.len())?;
+                }
                 let (from, to) = (source.space, batch.exit_space);
                 if geometry.is_some()
                     && [from, to] == [Affine::IDENTITY; 2]
@@ -2145,7 +2189,8 @@ impl Groups {
                         if *children as usize == body.len() && !nested && scales && size == 1. && !transformed
                             && boost == 1. && is_plain && !blur && !frosted && source.fades.is_empty()
                             && source.matched.is_empty() && source.arrivals.is_empty() && source.joined.is_empty()
-                            && source.sweeps.is_empty() =>
+                            && source.sweeps.is_empty()
+                            && source.turns.shown.iter().all(|(place, _)| place.end < source.items.end) =>
                     {
                         let closing = source.dimmed(source.items.end - 1, sample.time).1.unwrap_or(1.);
                         (body, opacity * f64::from(1. - color.a) * closing)
@@ -2185,8 +2230,8 @@ impl Groups {
                 let frozen: Vec<Range<usize>> = source.ghosts.iter().map(|(span, _)| span.clone()).collect();
                 let next_blur = std::cell::Cell::new(0);
                 let begun = std::cell::RefCell::new(vec![None; source.cuts.len()]);
-                let mut part = |batch: &mut Batch<'_>, span: Range<usize>, opacity: f64, swept: Option<&Sweep>| {
-                    let (items, record) = swept.map_or((items, record), |sweep| (&sweep.record.items[..], &sweep.record));
+                let mut piece = |batch: &mut Batch<'_>, span: Range<usize>, opacity: f64, swept: Option<&Rc<Recorded>>| {
+                    let (items, record) = swept.map_or((items, record), |swept| (&swept.items[..], swept));
                     let has_edge = batch.has_edge || swept.is_some() || source.lifts;
                     let repositions = scales || geometry.is_some();
                     let seen = stage(|s| s.visible_clip(None)).filter(|_| repositions || transformed || has_edge);
@@ -2308,7 +2353,7 @@ impl Groups {
                             let own = source.clip(index, &held, carried, sample.time, f64::from(s.scale), (scale, by))
                                 .filter(|_| geometry.is_none());
                             let within = own.unwrap_or_else(|| if repositions || transformed || source.lifts { source.freed(&held) } else { held });
-                            if cuts_anew && !masks_only && let Some(whole) = whole(index) {
+                            if cuts_anew && !masks_only && swept.is_none() && let Some(whole) = whole(index) {
                                 if index == whole.items.start {
                                     if let Some(inner) = &whole.inner {
                                         let place = |value: f32, axis: usize| (f64::from(value) * scale + by[axis]) as f32;
@@ -2602,6 +2647,18 @@ impl Groups {
                     }
                     Ok(true)
                 };
+                let mut part = |batch: &mut Batch<'_>, span: Range<usize>, opacity: f64, swept: Option<&Rc<Recorded>>| {
+                    let mut at = span.start;
+                    for (place, turned) in source.turns.shown.iter().filter(|_| swept.is_none()) {
+                        let [start, end] = [place.start, place.end].map(|index| index - source.items.start);
+                        if start >= at && end <= span.end {
+                            piece(batch, at..start, opacity, None)?;
+                            piece(batch, start..end, opacity, Some(turned))?;
+                            at = end;
+                        }
+                    }
+                    piece(batch, at..span.end, opacity, swept)
+                };
                 let start = stage(|s| s.frame.items.len());
                 let mut replay = |batch: &mut Batch<'_>, opacity: f64| {
                     next_blur.set(0);
@@ -2625,7 +2682,7 @@ impl Groups {
                             next_blur.set(drawn_blurs);
                             let [x, y, w, h] = super::placement(strip);
                             super::super::loom_clip_push(x, y, w, h);
-                            let drawn = part(batch, start..end, opacity * share, Some(sweep));
+                            let drawn = part(batch, start..end, opacity * share, Some(&sweep.record));
                             super::super::loom_clip_pop();
                             drawn?;
                         }
@@ -3643,6 +3700,7 @@ mod tests {
                 id: 1,
                 picture: Rc::clone(&picture),
                 is_covered: false,
+                ground: None,
             }))
         };
         let shown = pattern(rect(10., 20., 200., 100.), rect(10., 20., 80., 100.), 8., 0.5);
@@ -3916,6 +3974,7 @@ mod tests {
             dims: Vec::new(),
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            turns: Turns::default(),
             outer: None,
             saved: None,
             ghosts: Vec::new(),
@@ -3964,6 +4023,7 @@ mod tests {
             dims: Vec::new(),
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            turns: Turns::default(),
             outer: None,
             saved: None,
             ghosts: Vec::new(),
@@ -4214,6 +4274,7 @@ mod tests {
             dims: Vec::new(),
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            turns: Turns::default(),
             outer: None,
             saved: None,
             ghosts: Vec::new(),
@@ -4445,6 +4506,7 @@ mod tests {
             dims: Vec::new(),
             cuts: Vec::new(),
             sweeps: Vec::new(),
+            turns: Turns::default(),
             outer: None,
             saved: None,
             ghosts: Vec::new(),

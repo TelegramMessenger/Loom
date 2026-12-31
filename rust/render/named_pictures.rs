@@ -5,6 +5,8 @@ pub(crate) use proof_pictures::set_theme_pictures;
 mod first_pictures;
 #[path = "own_pictures.rs"]
 mod own_pictures;
+#[path = "hosted_pictures.rs"]
+mod hosted_pictures;
 pub use own_pictures::set_own;
 #[path = "desktop_symbol_fill.rs"]
 mod symbol_fill;
@@ -44,6 +46,9 @@ pub struct HostPicture {
     pub leaving_width: f64,
     pub leaving_height: f64,
     pub arrival: f64,
+    pub arrival_rate: f64,
+    pub animated: bool,
+    pub source: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,27 +82,24 @@ impl HostPicture {
             handle: self.leaving,
             size: Size { width: self.leaving_width, height: self.leaving_height },
             progress: self.arrival.clamp(0., 1.) as f32,
+            rate: self.arrival_rate.clamp(0., 1000.) as f32,
         })
     }
 }
 
 #[ffi_export]
-pub fn loom_host_page_borrowed_picture(id: u32, scale: f64, template: bool, hosted: bool, lent: bool,
-                                      leaving: u32, leaving_scale: f64, arrival: f64) -> HostPicture {
+pub fn loom_host_page_borrowed_picture(id: u32, scale: f64, template: bool, hosted: bool, animated: bool, source: u64) -> HostPicture {
+    let asked = HostPicture { is_hosted: hosted, animated, source, ..Default::default() };
     super::STORE.with_borrow(|store| {
-        let size = |handle: u32, scale: f64| {
-            let media = store.items.get(handle.checked_sub(1)? as usize)?;
+        let size = || {
+            let media = store.items.get(id.checked_sub(1)? as usize)?;
             if media.failed || !scale.is_finite() || scale <= 0. { return None; }
             if media.size == (0, 0) && media.handle == 0 && media.ticket == 0 { return None; }
             Some((f64::from(media.size.0) / scale, f64::from(media.size.1) / scale))
         };
-        let Some((width, height)) = size(id, scale) else { return HostPicture { miss: 2, ..Default::default() }; };
-        if width == 0. || height == 0. { return HostPicture::default(); }
-        let mut picture = HostPicture { id, width, height, template, is_hosted: hosted, is_lent: lent, ..Default::default() };
-        if let Some((w, h)) = size(leaving, leaving_scale) && w > 0. && h > 0. {
-            (picture.leaving, picture.leaving_width, picture.leaving_height, picture.arrival) = (leaving, w, h, arrival);
-        }
-        picture
+        let Some((width, height)) = size() else { return HostPicture { miss: 2, ..asked }; };
+        if width == 0. || height == 0. { return asked; }
+        HostPicture { id, width, height, template, ..asked }
     })
 }
 
@@ -148,7 +150,7 @@ struct HostedFade {
     time: f64,
 }
 
-type Resolve = extern "C" fn(char_p::Raw, char_p::Raw, f64, f64, f64, u32) -> HostPicture;
+type Resolve = extern "C" fn(char_p::Raw, char_p::Raw, f64, f64, f64, u32, u64) -> HostPicture;
 thread_local! { static RESOLVE: Cell<Option<Resolve>> = const { Cell::new(None) }; }
 
 #[derive_ReprC]
@@ -205,6 +207,7 @@ impl Registration {
 #[derive(Clone, Copy)]
 struct CheckedPicture {
     image: HostPicture,
+    number: u64,
     registration: Option<Registration>,
     epoch: u64,
 }
@@ -255,6 +258,7 @@ pub fn loom_host_page_media_source(source: Option<Resolve>) {
 }
 
 fn slot_picture(
+    hosted: &mut hosted_pictures::HostedPictures,
     name: &str,
     mode: &str,
     width: f64,
@@ -262,24 +266,13 @@ fn slot_picture(
     scale: f64,
     seconds: f64,
     current: u32,
+    now: (u64, f64),
 ) -> HostPicture {
-    if let Some(image) = own_pictures::answer(name, [width, height], scale, current) {
+    if let Some(image) = own_pictures::answer(name, mode, [width, height], scale, current) {
         return image;
     }
-    if let Some(resolve) = MEDIA.get().or_else(|| RESOLVE.get())
-        && let (Ok(n), Ok(m)) = (
-            char_p::Box::try_from(name.to_owned()),
-            char_p::Box::try_from(mode.to_owned()),
-        )
-    {
-        return resolve(
-            n.as_ref().into(),
-            m.as_ref().into(),
-            width,
-            height,
-            scale,
-            current,
-        );
+    if let Some(resolve) = MEDIA.get().or_else(|| RESOLVE.get()) {
+        return hosted.ask(resolve, name, mode, [width, height], scale, current, now);
     }
     #[cfg(feature = "capture")]
     if std::env::var_os("LOOM_PROOF_SLOT_ROOT").is_some() || std::env::var_os("LOOM_PROOF_BENCH_PICTURES").is_some() {
@@ -317,6 +310,7 @@ struct HostRequest {
     current: u32,
     slot: bool,
     answer: HostPicture,
+    number: u64,
     checked: Cell<Option<u64>>,
     registration: Cell<Option<Registration>>,
     stamp: u32,
@@ -337,24 +331,24 @@ impl HostRequest {
 
     fn registered(&self) -> Option<CheckedPicture> {
         let version = self.current_registration()?;
-        Some(CheckedPicture { image: self.answer, registration: Some(version), epoch: version.epoch })
+        Some(CheckedPicture { image: self.answer, number: self.number, registration: Some(version), epoch: version.epoch })
     }
 
-    fn poll(&self) -> CheckedPicture {
-        self.registered().unwrap_or_else(|| self.query())
+    fn poll(&self, hosted: &mut hosted_pictures::HostedPictures, now: (u64, f64)) -> CheckedPicture {
+        self.registered().unwrap_or_else(|| self.query(hosted, now))
     }
 
-    fn query(&self) -> CheckedPicture {
-        let [width, height] = self.size;
+    fn query(&self, hosted: &mut hosted_pictures::HostedPictures, now: (u64, f64)) -> CheckedPicture {
         let epoch = ASSET_EPOCH.get();
-        let own = own_pictures::answer(self.name.to_str(), self.size, self.scale, self.current);
+        let own = own_pictures::answer(self.name.to_str(), self.mode.to_str(), self.size, self.scale, self.current);
+        hosted.last = 0;
         let image = own.or_else(|| MEDIA.get().filter(|_| self.slot).or_else(|| RESOLVE.get()).map(|resolve| {
-            resolve(self.name.as_ref().into(), self.mode.as_ref().into(), width, height, self.scale, self.current)
+            hosted.ask(resolve, self.name.to_str(), self.mode.to_str(), self.size, self.scale, self.current, now)
         })).unwrap_or_default();
         let registration = if image.registered && image.ticket == 0 && ASSET_EPOCH.get() == epoch {
             Registration::read(self.name.as_ref(), image)
         } else { None };
-        CheckedPicture { image, registration, epoch }
+        CheckedPicture { image, number: hosted.last, registration, epoch }
     }
 }
 
@@ -405,6 +399,13 @@ pub struct NamedPictures {
     checked_at: Option<(u64, u32, u64)>,
     arrivals: u64,
     firsts: first_pictures::FirstPictures,
+    hosted: Rc<RefCell<hosted_pictures::HostedPictures>>,
+    borrows: bool,
+}
+
+fn is_shown(asked: &HashMap<Asked, Rc<HostRequest>>, effects: &HashMap<u64, (u64, HostPicture)>, frame: u64, id: u32) -> bool {
+    asked.values().any(|request| request.used.get() == frame && request.answer.id == id)
+        || effects.values().any(|(_, image)| image.id == id)
 }
 
 fn is_live(session: u64) -> bool {
@@ -420,7 +421,7 @@ impl NamedPictures {
             self.checked_answers.clear();
             for (key, request) in self.asked.extract_if(|key, _| all || key.slot) {
                 if let Some(answer) = request.checked.take().map(|epoch| CheckedPicture {
-                    image: request.answer, registration: request.registration.get(), epoch,
+                    image: request.answer, number: request.number, registration: request.registration.get(), epoch,
                 }).or_else(|| request.registered()) {
                     self.checked_answers.insert(key, answer);
                 }
@@ -495,7 +496,7 @@ impl NamedPictures {
         let image = if RESOLVE.get().is_some() {
             self.request(name, mode, [width, height], scale, current, true).map(|request| request.answer).unwrap_or_default()
         } else {
-            slot_picture(name, mode, width, height, scale, seconds, current)
+            slot_picture(&mut self.hosted.borrow_mut(), name, mode, width, height, scale, seconds, current, (self.frame, self.time))
         };
         if image.id == 0 && let Some(dark) = self.proof_appearance {
             return self.proof_sized(name, dark, width, height);
@@ -518,7 +519,7 @@ impl NamedPictures {
                 known.used.set(self.frame);
                 return Some(known.clone());
             }
-            let checked = known.poll();
+            let checked = known.poll(&mut self.hosted.borrow_mut(), (self.frame, self.time));
             if self.proof_appearance.is_none() && known.holds(checked.image) {
                 known.used.set(self.frame);
                 known.registration.set(checked.registration);
@@ -528,15 +529,15 @@ impl NamedPictures {
         } else { None };
         let name = char_p::Box::try_from(name.to_string()).ok()?;
         let mode = char_p::Box::try_from(mode.to_string()).ok()?;
-        let mut request = HostRequest { name, mode, size, scale, current, slot, answer: HostPicture::default(), checked: Cell::new(None), registration: Cell::new(None), stamp: 0, used: Cell::new(self.frame) };
+        let mut request = HostRequest { name, mode, size, scale, current, slot, answer: HostPicture::default(), number: 0, checked: Cell::new(None), registration: Cell::new(None), stamp: 0, used: Cell::new(self.frame) };
         let checked = checked.or_else(|| {
             let mut seen = self.checked_answers.remove(&key)?;
             if let Some(version) = seen.registration {
                 seen.registration = Some(version.current(request.name.as_ref())?);
             } else if seen.epoch != ASSET_EPOCH.get() { return None; }
             Some(seen)
-        }).unwrap_or_else(|| request.query());
-        request.answer = checked.image;
+        }).unwrap_or_else(|| request.query(&mut self.hosted.borrow_mut(), (self.frame, self.time)));
+        (request.answer, request.number) = (checked.image, checked.number);
         request.registration.set(checked.registration);
         request.stamp = super::loom_image_stamp(request.answer.id);
         if self.proof_appearance.is_some() {
@@ -549,8 +550,8 @@ impl NamedPictures {
     }
 
     pub(crate) fn shows(&self, id: u32) -> bool {
-        self.asked.values().any(|request| request.used.get() == self.frame && request.answer.id == id)
-            || self.effects.values().any(|(_, image)| image.id == id)
+        let is_drawn = |id| is_shown(&self.asked, &self.effects, self.frame, id);
+        is_drawn(id) || self.hosted.borrow().stands_for(id, is_drawn)
     }
 
     pub fn arrivals(&self) -> u64 {
@@ -564,6 +565,10 @@ impl NamedPictures {
         for request in self.asked.values() {
             request.checked.set(None);
         }
+    }
+
+    pub(crate) fn borrow_hosted(&mut self, other: &NamedPictures) {
+        (self.hosted, self.borrows) = (other.hosted.clone(), true);
     }
 
     pub fn has_arrived(&mut self) -> bool {
@@ -586,6 +591,7 @@ impl NamedPictures {
             return false;
         }
         let frame = self.frame;
+        let now = (frame, self.time);
         let mut requests = self.asked.iter();
         let mut arrival = None;
         let mut registered = true;
@@ -603,7 +609,7 @@ impl NamedPictures {
                 continue;
             }
             registered = false;
-            let polled = request.query();
+            let polled = request.query(&mut self.hosted.borrow_mut(), now);
             if !request.holds(polled.image) {
                 request.checked.set(None);
                 if let Some(image) = ticket(polled.image) {
@@ -632,7 +638,7 @@ impl NamedPictures {
 
     /// A picture is taking the place of another one, so the next frame differs.
     pub fn is_fading(&self) -> bool {
-        !self.fades.is_empty() || self.changes.values().any(|change| change.start.is_some())
+        self.fades.values().any(|fade| fade.rate == 0.) || self.changes.values().any(|change| change.start.is_some())
     }
 
     fn leaving(&self, handle: u32) -> Option<LeavingPicture> {
@@ -686,7 +692,7 @@ impl NamedPictures {
             Origin::Other => return None,
             Origin::Host(request) => {
                 if !self.is_asked {
-                    let answer = request.poll().image;
+                    let answer = request.poll(&mut self.hosted.borrow_mut(), (self.frame, self.time)).image;
                     if !request.holds(answer) {
                         self.owned.extend(ticket(answer));
                         return None;
@@ -838,6 +844,11 @@ impl NamedPictures {
         }
         self.revision = Some(revision);
         self.is_asked = false;
+        let (asked, effects, frame) = (&self.asked, &self.effects, self.frame);
+        let used = asked.values().filter(|request| request.used.get() == frame).map(|request| request.number).collect();
+        if !self.borrows {
+            self.hosted.borrow_mut().keep(frame, &used, |id| is_shown(asked, effects, frame, id));
+        }
         self.changes.retain(|_, change| change.seen == self.frame);
         self.page_changes.retain(|_, change| change.seen == self.frame);
         self.firsts.keep(self.frame, |identity| page.session.instances().iter().any(|instance| instance.identity == identity));
@@ -970,12 +981,10 @@ impl NamedPictures {
     }
 
     fn resolve_plain(&mut self, name: &str, theme: bool) -> Option<HostPicture> {
-        let mut image = own_pictures::answer(name, [0.; 2], 1., 0).unwrap_or_default();
+        let mut image = own_pictures::answer(name, "", [0.; 2], 1., 0).unwrap_or_default();
         self.owned.extend(ticket(image));
         if let Some(resolve) = RESOLVE.get() {
-            let named = char_p::Box::try_from(name.to_owned()).ok()?;
-            let mode = char_p::Box::try_from(String::new()).ok()?;
-            image = resolve(named.as_ref().into(), mode.as_ref().into(), 0., 0., 1., 0);
+            image = self.hosted.borrow_mut().ask(resolve, name, "", [0.; 2], 1., 0, (self.frame, self.time));
             if image.ticket != 0 {
                 self.owned.push(still::DerivedImage {
                     id: image.id,
@@ -1335,11 +1344,11 @@ mod tests {
 
     #[test]
     fn image_requests_keep_their_child_during_nested_preparation() {
-        extern "C" fn owner(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn owner(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
             HostPicture { ticket: loom_host_page_image_child(), ..Default::default() }
         }
         let previous = MEDIA.replace(Some(owner));
-        let request = || slot_picture("icon", "fit", 20., 20., 1., 0., 0).ticket;
+        let request = || slot_picture(&mut Default::default(), "icon", "fit", 20., 20., 1., 0., 0, (0, 0.)).ticket;
         assert_eq!(request(), 0);
         {
             let _first = ChildImages::enter(18);
@@ -1522,10 +1531,10 @@ mod tests {
     #[test]
     fn a_missing_host_picture_keeps_its_track_until_real_pixels_arrive() {
         let _guard = super::super::tests::exclusive();
-        extern "C" fn waiting(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn waiting(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32, _: u64) -> HostPicture {
             HostPicture { width, height, has_tint: true, fallback_tint: 0xbbccdd99, ..Default::default() }
         }
-        extern "C" fn ready(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn ready(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32, _: u64) -> HostPicture {
             HostPicture { id: 7, width, height, ..Default::default() }
         }
         let previous = RESOLVE.replace(Some(waiting));
@@ -1551,7 +1560,7 @@ mod tests {
 
     thread_local! { static SHOWN: Cell<HostPicture> = Cell::new(HostPicture::default()); }
 
-    extern "C" fn shown(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+    extern "C" fn shown(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
         SHOWN.get()
     }
 
@@ -1614,21 +1623,18 @@ mod tests {
     fn a_borrowed_picture_distinguishes_pending_pixels_from_a_retired_handle() {
         use crate::desktop::media::hosted::{loom_image_close, loom_image_create, loom_image_push};
         let _guard = super::super::tests::exclusive();
-        let (id, old) = (loom_image_create(), loom_image_create());
-        let answer = |scale| loom_host_page_borrowed_picture(id, scale, true, true, false, old, 1., 0.4);
-        assert_eq!(answer(2.).state(), PictureState::Pending);
-        assert_eq!(answer(0.).state(), PictureState::Failed);
+        let id = loom_image_create();
+        let answer = |scale| loom_host_page_borrowed_picture(id, scale, true, true, true, 7);
+        for (scale, state) in [(2., PictureState::Pending), (0., PictureState::Failed)] {
+            let empty = answer(scale);
+            assert_eq!((empty.state(), empty.is_hosted, empty.source), (state, true, 7));
+        }
         assert!(loom_image_push(id, 4, 2, Some([255u8; 32].as_slice().into())));
         let ready = answer(2.);
-        assert_eq!((ready.state(), ready.width, ready.height, ready.leaving), (PictureState::Ready, 2., 1., 0));
-        assert!(ready.template && ready.is_hosted && !ready.is_lent);
-        assert!(loom_image_push(old, 2, 2, Some([128u8; 16].as_slice().into())));
-        let fade = answer(2.);
-        assert_eq!((fade.leaving, fade.leaving_width, fade.leaving_height, fade.arrival), (old, 2., 2., 0.4));
-        loom_image_close(old);
-        assert_eq!(answer(2.).leaving, 0);
+        assert_eq!((ready.state(), ready.width, ready.height, ready.source), (PictureState::Ready, 2., 1., 7));
+        assert!(ready.template && ready.is_hosted && ready.animated && !ready.is_lent);
         loom_image_close(id);
-        assert_eq!(answer(2.).state(), PictureState::Failed);
+        assert_eq!((answer(2.).state(), answer(2.).source), (PictureState::Failed, 7));
     }
 
     #[test]
@@ -1669,7 +1675,7 @@ mod tests {
         let _guard = super::super::tests::exclusive();
         thread_local! { static CALLS: Cell<usize> = const { Cell::new(0) }; }
         extern "C" fn asset(_: char_p::Raw) -> RegisteredAsset { RegisteredAsset { version: u64::MAX, handle: 0 } }
-        extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
             CALLS.set(CALLS.get() + 1);
             HostPicture { id: 7, width: 1., height: 1., registered: true, ..Default::default() }
         }
@@ -1695,7 +1701,7 @@ mod tests {
             static READY: Cell<bool> = const { Cell::new(false) };
         }
         extern "C" fn asset(_: char_p::Raw) -> RegisteredAsset { RegisteredAsset { version: u64::MAX, handle: 0 } }
-        extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
             CALLS.set(CALLS.get() + 1);
             HostPicture { registered: true, miss: u8::from(READY.get()), ..Default::default() }
         }
@@ -1725,9 +1731,9 @@ mod tests {
             static CALLS: Cell<u32> = const { Cell::new(0) };
         }
         extern "C" fn asset(_: char_p::Raw) -> RegisteredAsset { RegisteredAsset { version: 2, handle: HANDLE.get() } }
-        extern "C" fn decode(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn decode(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
             CALLS.set(CALLS.get() + 1);
-            let mut image = loom_host_page_borrowed_picture(HANDLE.get(), 1., false, true, false, 0, 1., 0.);
+            let mut image = loom_host_page_borrowed_picture(HANDLE.get(), 1., false, true, false, 0);
             image.registered = true;
             image
         }
@@ -1764,7 +1770,7 @@ mod tests {
             static COUNT: Cell<usize> = const { Cell::new(0) };
             static VERSION: Cell<u64> = const { Cell::new(1) };
         }
-        extern "C" fn waiting(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn waiting(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32, _: u64) -> HostPicture {
             COUNT.set(COUNT.get() + 1);
             match VERSION.get() {
                 1 => HostPicture { registered: true, ..Default::default() },
@@ -1856,9 +1862,14 @@ mod tests {
         SHOWN.set(HostPicture { leaving: old.handle().unwrap(), leaving_width: 12., leaving_height: 6., arrival: 0.25, ..hosted(&new) });
         assert!(images.has_arrived());
         assert_eq!(handle(&mut images), new.handle().ok());
-        let leaving = LeavingPicture { handle: old.handle().unwrap(), size: Size { width: 12., height: 6. }, progress: 0.25 };
+        let leaving = LeavingPicture { handle: old.handle().unwrap(), size: Size { width: 12., height: 6. }, progress: 0.25, rate: 0. };
         assert_eq!(images.leaving(new.handle().unwrap()), Some(leaving));
         assert!(images.is_fading());
+        SHOWN.set(HostPicture { arrival_rate: 5., ..SHOWN.get() });
+        assert!(images.has_arrived());
+        assert_eq!(handle(&mut images), new.handle().ok());
+        assert_eq!(images.leaving(new.handle().unwrap()), Some(LeavingPicture { rate: 5., ..leaving }));
+        assert!(!images.is_fading());
         SHOWN.set(hosted(&new));
         assert!(images.has_arrived());
         assert_eq!(handle(&mut images), new.handle().ok());
@@ -1902,10 +1913,10 @@ mod tests {
     #[test]
     fn an_arriving_picture_clears_the_portrait_gradient() {
         let _guard = super::super::tests::exclusive();
-        extern "C" fn portrait(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn portrait(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32, _: u64) -> HostPicture {
             HostPicture { width, height, has_tint: true, fallback_tint: 0xff885eff, fallback_end: 0xff516aff, ..Default::default() }
         }
-        extern "C" fn arrived(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn arrived(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32, _: u64) -> HostPicture {
             HostPicture { id: 9, width, height, ..Default::default() }
         }
         let previous = RESOLVE.replace(Some(portrait));
@@ -1956,7 +1967,7 @@ mod tests {
 
     #[test]
     fn a_picture_of_the_theme_folder_is_read_once_after_the_app_and_before_the_symbol() {
-        extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32, _: u64) -> HostPicture {
             HostPicture { id: 7, width, height, ..Default::default() }
         }
         let _guard = super::super::tests::exclusive();
@@ -2031,7 +2042,7 @@ mod tests {
 
     #[test]
     fn an_emoji_in_a_text_is_asked_for_by_its_number_until_it_comes() {
-        extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32, _: u64) -> HostPicture {
             HostPicture { id: 7, width, height, ..Default::default() }
         }
         let _guard = super::super::tests::exclusive();
@@ -2107,7 +2118,7 @@ mod tests {
     fn a_template_checkmark_that_takes_ink_still_uses_the_frame() {
         let _guard = super::super::tests::exclusive();
         thread_local! { static SEEN: Cell<[f64; 2]> = const { Cell::new([-1.; 2]) }; }
-        extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32) -> HostPicture {
+        extern "C" fn supply(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, _: u32, _: u64) -> HostPicture {
             SEEN.set([width, height]);
             HostPicture { id: 9, width: 16., height: 20., template: true, ..Default::default() }
         }
@@ -2126,7 +2137,7 @@ mod tests {
     fn grayscale_grays_current_color_and_template_tint_unless_explicit_tint() {
         let _guard = super::super::tests::exclusive();
         thread_local! { static SEEN_CURRENT: Cell<u32> = const { Cell::new(0) }; }
-        extern "C" fn capture(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, current: u32) -> HostPicture {
+        extern "C" fn capture(_: char_p::Raw, _: char_p::Raw, width: f64, height: f64, _: f64, current: u32, _: u64) -> HostPicture {
             SEEN_CURRENT.set(current);
             HostPicture { id: 9, width, height, template: true, ..Default::default() }
         }

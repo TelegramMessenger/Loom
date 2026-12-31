@@ -1,8 +1,9 @@
 use super::box_model::Size;
 use super::page::{PageLayout, TextHost};
+use super::rows::{DEFAULT_ROW, Rows};
 use super::style::flag;
 use super::tree::{EMPTY_REVEAL, Kind, NIL, Tree, bit};
-use crate::hashing::Map;
+use crate::hashing::{Map, Set};
 use crate::identity::InstanceId;
 use crate::model::Value;
 use crate::session::{Event, Session};
@@ -259,10 +260,22 @@ fn release(
         debug_assert!(may_scroll || !holds_scrolled(tree, element));
         may_scroll && holds_scrolled(tree, element)
     };
+    let extra_set = (extra.len() > 8).then(|| extra.iter().flatten().copied().collect::<Set<u32>>());
+    let is_extra = |row: u32| match &extra_set {
+        Some(set) => set.contains(&row),
+        None => extra.contains(&Some(row)),
+    };
+    let is_kept = |element: u32| {
+        if kept.len() <= 24 {
+            kept.contains(&element)
+        } else {
+            kept.binary_search(&element).is_ok()
+        }
+    };
     let mut scrolled = Vec::new();
     built.retain(|&row| {
         let element = elements[row as usize];
-        if (first..end).contains(&row) || extra.contains(&Some(row)) || element != NIL && kept.contains(&element) {
+        if (first..end).contains(&row) || is_extra(row) || element != NIL && is_kept(element) {
             return true;
         }
         if element == NIL || !holds(element) { return false; }
@@ -307,6 +320,17 @@ fn wanted_step(tree: &Tree, rows: u32, seen: &Window, now: &Range<u32>, ahead: f
     let end = offsets.partition_point(|&o| o <= seen.top + seen.length * (1.0 + ahead)) as u32;
     let start = first.max(now.start.saturating_sub(SETTLED_STEP));
     start.min(now.start)..end.min(now.end + SETTLED_STEP).max(now.end)
+}
+
+fn widened(rows: &Rows, now: &Range<u32>, next: Range<u32>) -> Range<u32> {
+    let top = |row: u32| rows.offsets.get(row as usize).copied().unwrap_or(rows.total);
+    let lines = now.len() / rows.cells.as_ref().map_or(1, |cells| cells.columns.max(1));
+    if lines == 0 || top(now.end) - top(now.start) >= lines as f64 * DEFAULT_ROW / 8.0 { return next; }
+    let more = now.len() / 8;
+    let line = |row: usize| rows.row_start(row) as u32;
+    let start = if next.start < now.start { next.start.min(line((now.start as usize).saturating_sub(more))) } else { next.start };
+    let end = if next.end > now.end { next.end.max(line(rows.count().min(now.end as usize + more))) } else { next.end };
+    start..end
 }
 
 pub(super) struct Asked {
@@ -359,6 +383,26 @@ fn split_slice(built: &[u32], wanted: &Range<u32>) -> (Range<u32>, Vec<u32>) {
     rest.extend_from_slice(&built[..low]);
     rest.extend_from_slice(&built[high..]);
     (range, rest)
+}
+
+struct Moved<'a> {
+    slice: &'a [InstanceId],
+    set: Option<Set<InstanceId>>,
+}
+
+impl<'a> Moved<'a> {
+    fn new(slice: &'a [InstanceId]) -> Self {
+        let set = (slice.len() > 16).then(|| slice.iter().copied().collect());
+        Self { slice, set }
+    }
+
+    #[inline]
+    fn contains(&self, id: &InstanceId) -> bool {
+        match &self.set {
+            Some(set) => set.contains(id),
+            None => self.slice.contains(id),
+        }
+    }
 }
 
 fn release_pins(pins: &mut Vec<Pin>, pool: &mut Vec<Vec<PinnedRow>>) {
@@ -629,10 +673,22 @@ impl PageLayout {
         !sticky && !header && height > 0.5 && offset + height > first + 0.5
     }
 
+    #[cfg(test)]
     fn survivor(
         &self,
         pin: &Pin,
         moved: &[InstanceId],
+        places: &mut Vec<(usize, f64)>,
+        starts: &mut Vec<f64>,
+    ) -> Option<(usize, f64)> {
+        let moved = Moved::new(moved);
+        self.survivor_moved(pin, &moved, places, starts)
+    }
+
+    fn survivor_moved(
+        &self,
+        pin: &Pin,
+        moved: &Moved<'_>,
         places: &mut Vec<(usize, f64)>,
         starts: &mut Vec<f64>,
     ) -> Option<(usize, f64)> {
@@ -670,7 +726,7 @@ impl PageLayout {
         first
     }
 
-    fn hold_hidden_pins(&mut self, held: &mut Vec<Pin>, moved: &[InstanceId]) {
+    fn hold_hidden_pins(&mut self, held: &mut Vec<Pin>, moved: &Moved<'_>) {
         if !self.layout.holds_hidden_pages {
             return;
         }
@@ -696,6 +752,7 @@ impl PageLayout {
         }
     }
 
+    #[cfg(test)]
     fn restore_with(
         &mut self,
         pin: &mut Pin,
@@ -703,10 +760,21 @@ impl PageLayout {
         places: &mut Vec<(usize, f64)>,
         starts: &mut Vec<f64>,
     ) -> bool {
+        let moved = Moved::new(moved);
+        self.restore_moved(pin, &moved, places, starts)
+    }
+
+    fn restore_moved(
+        &mut self,
+        pin: &mut Pin,
+        moved: &Moved<'_>,
+        places: &mut Vec<(usize, f64)>,
+        starts: &mut Vec<f64>,
+    ) -> bool {
         if pin.edge || !self.layout.tree.is_live(pin.scroll) {
             return false;
         }
-        let Some((index, y)) = self.survivor(pin, moved, places, starts) else { return false };
+        let Some((index, y)) = self.survivor_moved(pin, moved, places, starts) else { return false };
         let tree = &mut self.layout.tree;
         let limit = furthest(tree, pin.scroll);
         let across = tree.n(pin.scroll).kind == Kind::HScroll;
@@ -826,7 +894,11 @@ impl PageLayout {
                 (None, Some(seen)) if self.margins.settled && !now.is_empty() => {
                     wanted_step(tree, rows, seen, &now, ahead)
                 }
-                _ => wanted(tree, rows, seen.as_ref(), before == 0, margin, ahead),
+                _ => {
+                    let waits = || now.clone().any(|row| built_row(tree, rows, row).is_some_and(|row| tree.waits_for_rows(row)));
+                    let unknown = before == 0 || tree.rows(rows).estimate == 0.0 && waits();
+                    wanted(tree, rows, seen.as_ref(), unknown, margin, ahead)
+                }
             };
             if let Some(seen) = &seen && !seen.across {
                 let travel = self.scroll_travel(seen.scroll);
@@ -845,6 +917,9 @@ impl PageLayout {
                 let first = first_row(tree, rows, seen.top - above) as u32;
                 let end = tree.rows(rows).offsets.partition_point(|&y| y < seen.top + seen.length + below) as u32;
                 fill.slice(&now, &mut next, first..end.min(count));
+            }
+            if super::refill::Refill::current().is_none_or(|fill| fill.spent()) {
+                next = widened(tree.rows(rows), &now, next);
             }
             let low = match (retained.first().copied(), (!now.is_empty()).then_some(now.start)) {
                 (Some(a), Some(b)) => Some(a.min(b)),
@@ -906,6 +981,8 @@ impl PageLayout {
             if maybe_release {
                 if !kept_ready {
                     self.kept_elements_into(&mut kept, spoken);
+                    kept.sort_unstable();
+                    kept.dedup();
                     kept_ready = true;
                 }
                 if let Some(seen) = &seen {
@@ -1064,6 +1141,8 @@ impl PageLayout {
         let mut starts = std::mem::take(&mut self.scratch.survivor_starts);
         let mut pins = std::mem::take(&mut self.scratch.pins);
         let (moved, moved_places) = session.take_moved_rows();
+        let moved = Moved::new(&moved);
+        let empty_moved = Moved::new(&[]);
         let result = (|| -> Result<()> {
             if !calm {
                 self.flights.built = false;
@@ -1078,7 +1157,7 @@ impl PageLayout {
                 self.movers.updates.rearranged |= self.movers.updates.restructured || self.layout.rows_resized;
             }
             held.retain_mut(|pin| {
-                if self.restore_with(pin, &moved, &mut places, &mut starts) {
+                if self.restore_moved(pin, &moved, &mut places, &mut starts) {
                     true
                 } else {
                     pin.rows.clear();
@@ -1125,7 +1204,7 @@ impl PageLayout {
                 self.fill_pins(viewport, 1, &held, &mut pins, &mut pool);
                 self.layout(session, host, viewport)?;
                 for pin in held.iter_mut().chain(pins.iter_mut()) {
-                    self.restore_with(pin, &[], &mut places, &mut starts);
+                    self.restore_moved(pin, &empty_moved, &mut places, &mut starts);
                 }
             }
             Err(Error::Limit("row rounds"))
@@ -1144,3 +1223,6 @@ impl PageLayout {
 
 #[cfg(test)]
 mod pin_tests;
+
+#[cfg(test)]
+mod round_tests;

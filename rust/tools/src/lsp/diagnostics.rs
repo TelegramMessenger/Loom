@@ -3,11 +3,16 @@ use super::{
     server::{Host, Local, Open, range},
     text::Text,
 };
-use crate::{Value, check::Environment, files, fixture, profile};
-use loom_compiler::{CompileError, Options};
+use crate::{
+    Value,
+    check::{Environment, editor_issues, exemptions},
+    files, fixture, profile,
+};
+use loom_compiler::{CompileError, Options, Prelude};
 use loom_wire_bytes::xxhash64;
 use std::{
-    collections::BTreeMap,
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     rc::Rc,
 };
@@ -59,17 +64,8 @@ pub(super) fn refresh_saved(reports: &mut BTreeMap<String, Found>) {
 }
 
 pub(super) fn issue(text: &Text, error: &CompileError, is_error: bool) -> Value {
-    let mut units = 0;
-    let mut place = 0..1;
-    for (i, whole) in text.as_str().split_inclusive('\n').enumerate() {
-        if i == error.line.max(1) as usize - 1 {
-            let line = whole.strip_suffix('\n').unwrap_or(whole);
-            let line = line.strip_suffix('\r').unwrap_or(line);
-            place = loom_compiler::error_range(line, error.column.max(1));
-            break;
-        }
-        units += whole.encode_utf16().count();
-    }
+    let (units, line) = text.diagnostic_line(error.line.saturating_sub(1) as usize);
+    let place = loom_compiler::error_range(line, error.column.max(1));
     let range = range(text, units + place.start, units + place.end);
     super::server::diagnostic(range, is_error, &error.message)
 }
@@ -118,7 +114,7 @@ pub(super) fn resolve(
     match env.resolve(root, name, from) {
         Ok(mut module) => {
             if let Some((_, open)) = docs.find(Path::new(&module.id)) {
-                module.text = open.text.as_str().into();
+                module.text = open.text.source().into();
             }
             Ok(module)
         }
@@ -128,10 +124,81 @@ pub(super) fn resolve(
                 .ok_or(error)?;
             Ok(loom_compiler::ModuleSource {
                 id: path.to_string_lossy().into_owned(),
-                text: open.text.as_str().into(),
+                text: open.text.source().into(),
             })
         }
     }
+}
+
+pub(super) struct Nearby {
+    pub uri: String,
+    pub open: Rc<Open>,
+    pub parsed: Result<Prelude, CompileError>,
+}
+
+#[derive(Default)]
+pub(super) struct Preludes {
+    // Keep only prelude paths here. Looking up each missing candidate in ByPath
+    // would resolve every open document on each keystroke.
+    pub open: HashMap<String, PathBuf>,
+    pub parsed: RefCell<HashMap<PathBuf, Rc<Nearby>>>,
+}
+
+impl Preludes {
+    fn unsaved(&self, path: &Path) -> bool {
+        if self.open.is_empty() {
+            return false;
+        }
+        let opened = |target: &Path| self.open.values().any(|open| open == target);
+        // A linked assets folder may have a different name in the editor.
+        (opened(path)
+            || (path.parent().is_some_and(Path::is_dir) && opened(&navigation::resolved(path))))
+            && path
+                .symlink_metadata()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    }
+}
+
+pub(super) fn nearby(
+    preludes: &Preludes,
+    page: Option<&Path>,
+    docs: &ByPath<'_>,
+    env: &Environment,
+    host: &Host,
+) -> Option<Rc<Nearby>> {
+    if host.prelude_path.is_some() || host.prelude.is_some() {
+        return None;
+    }
+    let page = page?;
+    let path = crate::runner::nearby_prelude_with(page, env, |path| {
+        path.is_file() || preludes.unsaved(path)
+    })?;
+    let path = navigation::resolved(&path);
+    if path == page {
+        return None;
+    }
+    if let Some(known) = preludes.parsed.borrow().get(&path) {
+        return Some(known.clone());
+    }
+    let (uri, open, read) = match docs.find(&path) {
+        Some((uri, doc)) => (uri.clone(), doc.clone(), Ok(())),
+        None => {
+            let (text, read) = match profile::read_text(&path) {
+                Ok(text) => (text, Ok(())),
+                Err(e) => (String::new(), Err(CompileError::new(e.to_string(), 1, 1))),
+            };
+            (navigation::uri(&path), Rc::new(Open::saved(text)), read)
+        }
+    };
+    let parsed = read
+        .and_then(|()| Prelude::parse(open.text.source()))
+        .map_err(|mut error| {
+            error.file = Some(path.to_string_lossy().into_owned());
+            error
+        });
+    let found = Rc::new(Nearby { uri, open, parsed });
+    preludes.parsed.borrow_mut().insert(path, found.clone());
+    Some(found)
 }
 
 pub(super) fn has_modules(file: Option<&Path>, source: &str, env: &Environment) -> bool {
@@ -150,6 +217,7 @@ pub(super) fn check(
     env: &Environment,
     host: &Host,
     prelude_error: Option<&CompileError>,
+    preludes: &Preludes,
 ) -> (Found, bool) {
     let file = navigation::file(uri);
     let docs = &ByPath::new(docs);
@@ -158,7 +226,7 @@ pub(super) fn check(
         .and_then(Path::file_name)
         .and_then(|n| n.to_str())
         .unwrap_or("");
-    let source = doc.text.as_str();
+    let source = doc.text.source();
     let mut errors = Vec::new();
     let mut stops = false;
     let (local, manifest_error) = match file.as_deref().map(|f| local(f, env)) {
@@ -168,18 +236,22 @@ pub(super) fn check(
     };
     if name.ends_with(".test.loom") || name.ends_with(".mock.loom") {
         let test = name.ends_with(".test.loom");
+        let error = |(row, message): (u32, String)| (true, CompileError::new(message, row, 1));
         match fixture::parse(source, if test { "test" } else { "scenario" }) {
             Err(e) => {
                 stops = true;
                 errors.push((true, e))
             }
-            Ok(blocks) if test => errors.extend(
+            Ok(blocks) if test && blocks.is_empty() => {
+                errors.push((true, CompileError::new("expected at least one test", 1, 1)));
+            }
+            Ok(blocks) if test => errors.extend(blocks.iter().flat_map(fixture::check).map(error)),
+            Ok(blocks) => errors.extend(
                 blocks
                     .iter()
-                    .flat_map(fixture::check)
-                    .map(|(row, s)| (true, CompileError::new(s, row, 1))),
+                    .flat_map(crate::scenario::check_steps)
+                    .map(error),
             ),
-            _ => {}
         }
     } else if prelude_error.is_some() && host.prelude_path.is_some() {
         if let Err(error) = loom_compiler::parse(source) {
@@ -187,11 +259,25 @@ pub(super) fn check(
             errors.push((true, error))
         }
     } else {
-        let resolve =
-            |name: &str, from: Option<&str>| resolve(file.as_deref(), docs, env, host, name, from);
+        let imported = RefCell::new(HashMap::new());
+        let resolve = |name: &str, from: Option<&str>| {
+            let module = resolve(file.as_deref(), docs, env, host, name, from)?;
+            let exemptions = exemptions::scan(&module.text);
+            if !exemptions.is_empty() {
+                imported
+                    .borrow_mut()
+                    .insert(module.id.clone().into(), exemptions);
+            }
+            Ok(module)
+        };
+        let nearby = nearby(preludes, file.as_deref(), docs, env, host);
+        let nearby = nearby.as_deref().map(|found| found.parsed.as_ref());
         let options = Options {
             trust: env.trust,
-            prelude: env.prelude.as_ref(),
+            prelude: match nearby {
+                Some(nearby) => nearby.ok(),
+                None => env.prelude.as_ref(),
+            },
             libraries: local.as_ref().map_or(&env.libraries, |l| &l.libraries),
             source_id: file.as_deref().and_then(Path::to_str),
             resolver: if has_modules(file.as_deref(), source, env) {
@@ -202,9 +288,10 @@ pub(super) fn check(
             lints: true,
             pixels: false,
         };
-        let compiled = match prelude_error {
+        let broken = prelude_error.or(nearby.and_then(Result::err));
+        let compiled = match broken {
             Some(error) => Err(error.clone()),
-            None => files::check(source, &options, &mut || {
+            None => files::check(source, &options, host.theme.as_ref(), &mut || {
                 crate::check::localization::unknown(source, &host.strings, |text, line| {
                     errors.push((true, CompileError::new(text, line, 1)))
                 })
@@ -223,7 +310,18 @@ pub(super) fn check(
                 stops = e.file.is_none() || e.file.as_deref() == options.source_id;
                 errors.push((true, e))
             }
-            Ok(c) => errors.extend(c.warnings.into_iter().map(|e| (e.strict, e))),
+            Ok(c) => errors.extend(editor_issues(
+                c,
+                file.as_deref().unwrap_or(Path::new("")),
+                source,
+                &imported.borrow(),
+            )),
+        }
+        if nearby.is_some_and(|nearby| nearby.is_err())
+            && let Err(error) = loom_compiler::parse(source)
+        {
+            stops = true;
+            errors.push((true, error))
         }
     }
     doc.local.get_or_init(|| local.map(Rc::new));

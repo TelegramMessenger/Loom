@@ -9,7 +9,9 @@ use super::{
     Codegen, CompileError, ComponentSlots, MAX_LOCALS, PRELUDE_BASE, Result, Scope, SlotBinding, error, refuse,
 };
 use crate::features::Kind;
-use crate::syntax::{Arg, ArgValue, Component, Expr as Ast, Location, LoomType, Modifier, Stmt, TypeShape, View};
+use crate::syntax::{
+    Arg, ArgValue, Component, Expr as Ast, Location, LoomType, Modifier, PureBinding, Stmt, TypeShape, View,
+};
 
 const IDENTITY_FIELDS: [&str; 2] = ["id", "key"];
 const SCALAR_ELEMENT_TYPES: [&str; 6] = ["string", "int", "double", "number", "bool", "date"];
@@ -159,22 +161,6 @@ fn slots_for(codegen: &mut Codegen<'_>, children: &[View], scope: &Scope, loc: L
     Ok(ComponentSlots { scope: scope.clone(), bindings, unused: unused.into() })
 }
 
-fn has_static_repeat_bound(items: &Ast) -> bool {
-    match items {
-        Ast::List(_) | Ast::Record(_) => true,
-        Ast::Call(name, args, _) => match (name.as_str(), args.len()) {
-            ("slice", 3) => {
-                matches!((&args[1], &args[2]), (Ast::Literal(Value::Int(_)), Ast::Literal(Value::Int(_))))
-                    || has_static_repeat_bound(&args[0])
-            }
-            ("filter" | "sortBy" | "map", 2) => has_static_repeat_bound(&args[0]),
-            _ => false,
-        },
-        Ast::Ternary(_, yes, no) => has_static_repeat_bound(yes) && has_static_repeat_bound(no),
-        _ => false,
-    }
-}
-
 fn axis_of(
     args: &mut Vec<Arg>,
     vertical: NodeKind,
@@ -229,7 +215,15 @@ fn collect_free_expr(names: &[&str], e: &Ast, bound: &HashSet<String>, found: &m
             collect_free_expr(names, b, bound, found);
             collect_free_expr(names, c, bound, found);
         }
-        Ast::Call(_, args, _) => args.iter().for_each(|a| collect_free_expr(names, a, bound, found)),
+        Ast::Call(call, args, _) => {
+            if let Some(owner) = crate::ops::method_owner(call)
+                && names.contains(&owner)
+                && !bound.contains(owner)
+            {
+                found.insert(owner.to_owned());
+            }
+            args.iter().for_each(|a| collect_free_expr(names, a, bound, found));
+        }
         Ast::Lambda(params, body, _) => {
             let mut inner = bound.clone();
             inner.extend(params.iter().cloned());
@@ -695,7 +689,11 @@ impl Codegen<'_> {
         if self.lints {
             let imported = self.imported_file(scope);
             if loc.offset < PRELUDE_BASE || imported.is_some() {
-                if is_dynamic && !has_static_repeat_bound(items) {
+                let bound = if is_dynamic { self.static_repeat_bound(items, scope) } else { Some(false) };
+                if bound != Some(false) {
+                    if bound.is_some() {
+                        self.func_bounded_repeats.insert(index_node);
+                    }
                     let collection = if let Ast::Ident(name, _) = items { name.as_str() } else { "items" };
                     let mut warning = error(
                         format!(
@@ -789,7 +787,9 @@ impl Codegen<'_> {
             _ => refuse(Kind::View, name, Some(loc))?,
         }
         let Some(mut kind) = NodeKind::named(name) else {
-            return Err(error(format!("unknown view {name}"), Some(loc)));
+            let hint = self.file.misspelled.iter().find(|(at, word, _)| (at.line, at.column) == (loc.line, loc.column) && word == name);
+            let message = hint.map_or_else(|| format!("unknown view {name}"), |(.., message)| message.clone());
+            return Err(error(message, Some(loc)));
         };
         let mut args = Cow::Borrowed(args);
         if kind == NodeKind::List {
@@ -977,7 +977,7 @@ impl Codegen<'_> {
         }
         if let Some(c) = children {
             if kind == NodeKind::Text {
-                let spans = self.spans(c)?;
+                let spans = self.spans(c, scope)?;
                 props.push(Prop::new(PropKey::Spans, self.prop_value(&spans, scope)?));
             } else {
                 let (was, had_panels) = (self.in_3d, self.panel_3d);
@@ -1043,7 +1043,7 @@ impl Codegen<'_> {
             .any(|m| m.key == "background" && matches!(&m.value, Ast::Literal(Value::String(v)) if &**v == "clear"))
     }
 
-    fn spans(&mut self, children: &[View]) -> Result<Ast> {
+    fn spans(&mut self, children: &[View], scope: &Scope) -> Result<Ast> {
         let mut items = Vec::new();
         for child in children {
             let View::Call { name, args, children: None, trailing_action: None, modifiers, loc } = child else {
@@ -1071,6 +1071,7 @@ impl Codegen<'_> {
                 }
                 let value = values.first().map(|v| v.1.clone());
                 let needs = |what: &str| error(format!(".{} needs {what}", m.name), Some(m.loc));
+                let added = fields.len();
                 let mut push = |k: &str, v: Ast| fields.push((k.to_owned(), v));
                 match m.name.as_str() {
                     "bold" => push("weight", super::modifiers::bold_weight(value)),
@@ -1118,6 +1119,11 @@ impl Codegen<'_> {
                     "image" => push("image", value.ok_or_else(|| error(".image needs an image name", Some(m.loc)))?),
                     "link" => push("link", value.ok_or_else(|| error(".link needs a target", Some(m.loc)))?),
                     _ => return Err(error(format!("Span has no modifier .{}", m.name), Some(m.loc))),
+                }
+                if self.lints {
+                    for (_, weight) in fields[added..].iter().filter(|field| field.0 == "weight") {
+                        self.lint_value(PropKey::FontWeight, weight, ".weight", scope, m.loc);
+                    }
                 }
             }
             let mut seen = HashSet::new();
@@ -1436,6 +1442,7 @@ impl Codegen<'_> {
                 | (K::CodeField, "code")
                 | (_, "binding") => {
                     let value = self.binding_slot(e, loc, Some(scope), Some(binding_advice(Some(kind), label)))?;
+                    self.check_bound(kind, &value, e, scope, loc)?;
                     props.push(Prop::new(PropKey::Binding, value));
                 }
                 (K::Vstack | K::Hstack | K::Zstack, "alignment") => {
@@ -1498,6 +1505,7 @@ impl Codegen<'_> {
         }
         if matches!(e, Ast::Binding(..)) {
             let value = self.binding_slot(e, loc, Some(scope), None)?;
+            self.check_bound(kind, &value, e, scope, loc)?;
             props.push(Prop::new(PropKey::Binding, value));
             return Ok(());
         }
@@ -1613,6 +1621,72 @@ impl Codegen<'_> {
             inner.set_param(parameter, argument.clone(), scope.clone());
         }
         self.views(&body, &inner)
+    }
+
+    fn static_repeat_bound(&self, items: &Ast, scope: &Scope) -> Option<bool> {
+        let mut in_func = false;
+        let mut pending: Vec<(&Ast, i32, Option<&[String]>, &[PureBinding])> = vec![(items, scope.module(), None, &[])];
+        for _ in 0..4096 {
+            let Some((items, module, params, lets)) = pending.pop() else { return Some(in_func) };
+            match items {
+                Ast::List(_) | Ast::Record(_) => {}
+                Ast::Ternary(_, yes, no) => pending.extend([(&**yes, module, params, lets), (no, module, params, lets)]),
+                Ast::Ident(name, _) => {
+                    let index = lets.iter().rposition(|binding| binding.name == *name)?;
+                    pending.push((&lets[index].value, module, params, &lets[..index]));
+                }
+                Ast::Call(name, args, loc) => {
+                    let is_closure = match params {
+                        Some(params) => params.contains(name),
+                        None => self.closure(&Ast::Ident(name.clone(), *loc), scope).is_some(),
+                    };
+                    if is_closure {
+                        return None;
+                    }
+                    let symbol = self.symbol(name, module);
+                    if let Some(function) = self.pure_declaration(&symbol) {
+                        let lets = self.file.func_bindings.get(&symbol).map_or(&[][..], |bindings| bindings);
+                        pending.push((&function.body, self.origin(&symbol), Some(&function.params), lets));
+                        in_func = true;
+                        continue;
+                    }
+                    match (name.as_str(), args.len()) {
+                        ("slice", 3)
+                            if matches!(
+                                (&args[1], &args[2]),
+                                (Ast::Literal(Value::Int(_)), Ast::Literal(Value::Int(_)))
+                            ) => {}
+                        ("slice", 3) | ("filter" | "sortBy" | "map", 2) => {
+                            pending.push((&args[0], module, params, lets));
+                        }
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    fn check_bound(&self, kind: NodeKind, value: &PropValue, e: &Ast, scope: &Scope, loc: Location) -> Result<()> {
+        let PropValue::Binding(slot) = value else { return Ok(()) };
+        if scope.has_params() {
+            return Ok(());
+        }
+        let Some(LoomType::Named(name)) = self.file.state.get(*slot as usize)
+            .and_then(|state| self.file.state_types.get(&state.0)).map(LoomType::unwrapped) else { return Ok(()) };
+        let (expected, wrong): (_, &[&str]) = match kind {
+            NodeKind::Toggle | NodeKind::CheckBox => ("bool", &["string", "int", "double", "number"]),
+            NodeKind::TextField | NodeKind::SearchField | NodeKind::TokenField | NodeKind::CodeField => {
+                ("string", &["bool", "int", "double", "number"])
+            }
+            NodeKind::Slider => ("number", &["bool", "string"]),
+            _ => return Ok(()),
+        };
+        if wrong.contains(&name.as_str()) {
+            return Err(error(format!("expected {expected}, got {name}"), location_of(e).or(Some(loc))));
+        }
+        Ok(())
     }
 
     fn bound_type(&self, props: &[Prop]) -> Option<LoomType> {
@@ -1896,7 +1970,7 @@ fn literal_identity(elements: &[Ast]) -> LoopIdentity {
 fn default_loop_key(identity: &LoopIdentity, item: &str, index: &str, loc: Location) -> Ast {
     let element = || Ast::Ident(item.into(), loc);
     let position = || Ast::Ident(index.into(), loc);
-    let field = |name: &str| Ast::Field(Box::new(element()), name.into(), Some(loc));
+    let field = |name: &str| Ast::Field(Box::new(element()), name.into(), None);
     let coalesce = |a: Ast, b: Ast| Ast::Binary(BinaryOp::Coalesce, Box::new(a), Box::new(b));
     match identity {
         LoopIdentity::Field(name) => field(name),

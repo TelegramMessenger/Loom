@@ -48,14 +48,14 @@ final class RustHostedPicksTests: XCTestCase {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rtl)
         screen.host = app
         screen.clock.uptime = { [unowned self] in self.time }
-        screen.painter.glass.keyWindow = { true }
+        screen.painter.keyWindow = { true }
         screen.hear { [unowned self] name, values in self.told.append(([name] + values.map(\.text)).joined(separator: " ")) }
         return screen
     }
 
     private func shot(_ screen: Screen, _ scale: Double = 1, after pause: Double = 0, step: @escaping (Int) -> Bool = { _ in false }) throws -> Data {
         time += pause
-        defer { XCTAssertEqual(screen.drawsRustPage, RustHostedPage.isOn, screen.hostedRefusal?.reason ?? "") }
+        defer { XCTAssertEqual(screen.drawsRustPage, RustHostedPage.isOn) }
         return try captureData(screen.size, scale, frame: { screen.frame(screen.size, scale: $0, time: self.time) }, step: step)
     }
 

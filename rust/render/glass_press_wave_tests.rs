@@ -378,6 +378,8 @@ impl HostPage {
         let cursor_len = u32::from_le_bytes(reply[at..at + 4].try_into().unwrap()) as usize;
         at += 4 + cursor_len;
         at += 8;
+        assert_eq!(reply[at..at + 4], u32::MAX.to_le_bytes(), "no scroll bar under the pointer");
+        at += 4;
         if flags & (1 << 6) != 0 {
             at += 8 + 4;
         }
@@ -443,9 +445,7 @@ impl HostPage {
 
     fn show(&mut self, now: f64) {
         self.frame(now);
-        window::loom_host_page_begin_at(now);
-        window::loom_host_scene_parts(false);
-        window::loom_host_page_part(0, 0);
+        window::loom_host_page_begin_at(now, false, false, 0, true, false);
         let [width, height] = self.size.map(|side| side as f32);
         assert!(window::loom_host_page_place(
             self.id,
@@ -458,7 +458,7 @@ impl HostPage {
             1.,
             false,
             DAY_BG,
-            c"".into(), 0., 0., 0, 0, 0, None));
+            c"".into(), 0., 0., 0, 0, 0).success);
     }
 }
 
@@ -507,7 +507,7 @@ fn capture_page(
         })
     }
     extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
     extern "C" fn key(_: u32, _: u32, _: u32) {}
 
     let [w, h] = page.size.map(|s| s as f32);

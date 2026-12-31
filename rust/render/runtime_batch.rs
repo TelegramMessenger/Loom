@@ -223,6 +223,18 @@ impl DustStep {
         matches!(self.dust, Dust::Hosted(..))
     }
 
+    pub(in super::super) fn bounds(&self) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let place = |area| {
+            let [x, y, w, h] = placement(self.transform.bounds(area));
+            host::rect(x, y, w, h)
+        };
+        match &self.dust {
+            Dust::Hosted(_, frame) => Some(place(*frame)),
+            Dust::Words(words) => words.visible.iter().map(|word| place(*word)).reduce(|a, b| a.union(&b)),
+            Dust::Media(cycle, _) => Some(place(cycle.area())),
+        }
+    }
+
     pub(in super::super) fn play(&self, time: f64, by: gpui::Point<gpui::Pixels>) -> f64 {
         let elapsed = (time - self.start).max(0.);
         let mut batch = Batch::new(DisplayList::default(), false);
@@ -736,7 +748,7 @@ pub(super) fn draw(
                         if batch.old_text_is_drawn {
                             return clipped(batch, new, &|batch| part(batch, new, opacity));
                         }
-                        return super::swap_groups::dissolved(batch, progress, 1., |batch, leaving, strength| {
+                        return super::swap_groups::dissolved(batch, (progress, 0.), 1., |batch, leaving, strength| {
                             let (look, opacity) = (if leaving { old } else { new }, opacity * strength);
                             clipped(batch, look, &|batch| {
                                 if !leaving {
@@ -914,6 +926,14 @@ pub(super) fn draw(
                 Some(origin),
             )
         };
+        let answer = answer.and_then(|()| {
+            if !raised {
+                for &picture in page.resources.departing_pictures() {
+                    batch.picture(picture.transformed(origin), opacity)?;
+                }
+            }
+            Ok(())
+        });
         if let Some(parent) = page_of_parent { parent.leave(batch); }
         batch.bending = bending;
         batch.viewport = viewport;
@@ -950,6 +970,21 @@ pub(super) fn drawing(
         };
     }
     list.validate()?;
+    if let [Command::Picture(i)] = list.commands
+        && list.attached.is_empty()
+        && list.sampling == Default::default()
+        && let Some(&picture) = list.pictures.get(*i as usize)
+        && picture.handle != 0
+    {
+        let picture = exact.map_or(picture, |t| picture.transformed(t));
+        let grouped = batch.grouped_images.get_mut().len();
+        if let Err(error) = batch.picture(picture, opacity) {
+            let images = batch.grouped_images.get_mut();
+            if images.len() != grouped { images.remove(&picture.handle); }
+            return Err(error);
+        }
+        return batch.spend(1);
+    }
     let mut nested = Batch::new(list, batch.effects);
     nested.remaining = batch.remaining;
     nested.depth = batch.depth;
@@ -965,6 +1000,66 @@ pub(super) fn drawing(
     }
     batch.remaining = nested.remaining;
     batch.grouped_images.get_mut().extend(nested.grouped_images.into_inner());
+    batch.masked_images.get_mut().extend(nested.masked_images.into_inner());
     batch.wholes.append(&mut nested.wholes);
     Ok(())
+}
+
+#[test]
+fn a_single_picture_matches_a_grouped_list_and_spends_one_command() {
+    let _guard = crate::desktop::media::tests::exclusive();
+    host::reset();
+    let decoded = super::resources::DecodedPicture::rgba(2, 2, &[255; 16]).unwrap();
+    let handle = decoded.handle().unwrap();
+    let image = super::Frame { x: 4., y: 6., width: 30., height: 24. };
+    let picture = Picture {
+        handle, time: 0., shape: BoxShape { frame: image, ..Default::default() },
+        image, tint: Some(0xffbe27ff), opacity: 0.5, grows: 0.,
+    };
+    let pictures = [Picture { opacity: 0., ..picture }, picture];
+    let draw = |commands: &[Command], transform: Option<Affine>| {
+        let mut batch = Batch::new(DisplayList::default(), false);
+        batch.remaining = commands.len();
+        batch.depth = 1;
+        let frame = super::Frame { x: 12., y: 4., width: 22., height: 36. };
+        batch.clips[0] = RoundedRect::pixels(BoxShape { frame, ..Default::default() }, 1.);
+        let list = DisplayList { commands, pictures: &pictures, ..Default::default() };
+        host::begin(host::rect(0., 0., 80., 80.), 1.);
+        drawing(&mut batch, list, 0.75, transform).unwrap();
+        assert_eq!(batch.remaining, 0);
+        assert!(batch.grouped_images.get_mut().contains(&handle));
+        assert!(matches!(drawing(&mut batch, list, 0.75, transform), Err(Error::Limit)));
+        host::end()
+    };
+    for transform in [None, Some(Affine { tx: 3., ty: 4., a: 1.5, ..Affine::IDENTITY })] {
+        let single = draw(&[Command::Picture(1)], transform);
+        let pair = draw(&[Command::Picture(1), Command::Picture(1)], transform);
+        let [one] = single.items() else { panic!() };
+        let [first, second] = pair.items() else { panic!() };
+        assert!(one == first && one == second);
+    }
+    host::reset();
+}
+
+#[test]
+fn a_missing_picture_does_not_charge_the_parent_or_change_its_images() {
+    let _guard = crate::desktop::media::tests::exclusive();
+    host::reset();
+    let frame = super::Frame { x: 0., y: 0., width: 10., height: 10. };
+    let picture = Picture {
+        handle: u32::MAX, time: 0., shape: BoxShape { frame, ..Default::default() },
+        image: frame, tint: None, opacity: 1., grows: 0.,
+    };
+    let list = DisplayList { commands: &[Command::Picture(0)], pictures: &[picture], ..Default::default() };
+    let mut batch = Batch::new(DisplayList::default(), false);
+    batch.remaining = 1;
+    host::begin(host::rect(0., 0., 80., 80.), 1.);
+    for already_grouped in [false, true] {
+        if already_grouped { batch.grouped_images.get_mut().insert(picture.handle); }
+        assert_eq!(drawing(&mut batch, list, 0.5, None), Err(Error::Resource));
+        assert_eq!(batch.remaining, 1);
+        assert_eq!(batch.grouped_images.get_mut().contains(&picture.handle), already_grouped);
+    }
+    assert!(host::end().items().is_empty());
+    host::reset();
 }

@@ -17,17 +17,6 @@ final class ShaderBlockTests: XCTestCase {
 
     static let metalRed = red.replacingOccurrences(of: "return loom_color(u.args[0]);", with: "return loom_color(u.args[0]) * half(metal::fast::sin(1.5707964));")
 
-    func compileError(_ source: String, trust: LoomTrust = .app) -> String? {
-        do {
-            _ = try LoomCompiler.compile(source, trust: trust)
-            return nil
-        } catch let e as CompileError {
-            return e.message
-        } catch {
-            return "\(error)"
-        }
-    }
-
     func testBlocksAreStoredWithTheirKindArgumentsAndLine() throws {
         let doc = try LoomCompiler.compile(ShaderBlockTests.red + "\nMetalView(\"solid\", \"red\").frame(width: 10, height: 10)")
         let shaders = LoomShaderCode.shaders(in: doc.meta)
@@ -39,26 +28,6 @@ final class ShaderBlockTests: XCTestCase {
         XCTAssertEqual(shaders[0].line, 2)
         let decoded = try Document(data: doc.encoded())
         XCTAssertEqual(LoomShaderCode.shaders(in: decoded.meta), shaders)
-    }
-
-    func testCallSitesAreChecked() {
-        let block = ShaderBlockTests.red + "\n"
-        XCTAssertNotNil(compileError(block + "Text(\"a\").shader(\"solid\")")?.range(of: "MetalView"))
-        XCTAssertNotNil(compileError(block + "MetalView(\"solid\", \"red\", 2)")?.range(of: "reads 1 argument but gets 2"))
-        XCTAssertNotNil(compileError(block + "MetalView(\"solid\", 3)")?.range(of: "is a colour"))
-        let effect = "shader dim \"\"\"\nLOOM_COLOR_EFFECT(dim) { return color * half(loom_arg(u, 0, 0.5)); }\n\"\"\"\n"
-        XCTAssertNil(compileError(effect + "Text(\"a\").colorEffect(\"dim\", 0.3)"))
-        XCTAssertNotNil(compileError(effect + "Text(\"a\").layerEffect(\"dim\")")?.range(of: "needs a layer shader"))
-        XCTAssertNotNil(compileError(effect + "Text(\"a\").colorEffect(\"dim\", \"red\")")?.range(of: "is a number"))
-        XCTAssertNotNil(compileError("shader x \"\"\"\nLOOM_FILL(y) { return half4(1); }\n\"\"\"\nText(\"a\")")?.range(of: "must define"))
-    }
-
-    func testUntrustedDocumentsGetOnlyTheBuiltIns() {
-        XCTAssertNotNil(compileError(ShaderBlockTests.metalRed + "\nText(\"a\")", trust: .untrusted)?.range(of: "needs app trust"))
-        XCTAssertNotNil(compileError(ShaderBlockTests.metalRed + "\nText(\"a\")", trust: .user)?.range(of: "needs app trust"))
-        XCTAssertNil(compileError(ShaderBlockTests.red + "\nMetalView(\"solid\", \"red\")", trust: .untrusted))
-        XCTAssertNotNil(compileError("Text(\"a\").shader(\"mine\")", trust: .untrusted)?.range(of: "built-in"))
-        XCTAssertNil(compileError("Text(\"a\").colorEffect(\"glow\", \"red\")", trust: .untrusted))
     }
 
     func testHeaderMatchesTheMetalFile() throws {
@@ -96,7 +65,7 @@ final class ShaderBlockTests: XCTestCase {
 
     func testEmbeddedLibraryLoadsWithoutCompiling() throws {
         try XCTSkipUnless(LoomShaders.isAvailable, "no Metal device")
-        var doc = try LoomCompiler.compile(ShaderBlockTests.red.replacingOccurrences(of: "solid", with: "solidEmbedded") + "\nMetalView(\"solidEmbedded\", \"red\")")
+        var doc = try LoomCompiler.compile(ShaderBlockTests.red.replacingOccurrences(of: "solid", with: "solidEmbedded") + "\nMetalView(\"solidEmbedded\", \"#ff0000\").frame(width: 4, height: 4).id(\"target\")")
         try LoomShaderBuild.embedLibrary(&doc, file: "embedded.loom")
         XCTAssertNotNil(doc.meta["shaderLibrary"])
         let decoded = try Document(data: doc.encoded())
@@ -104,7 +73,7 @@ final class ShaderBlockTests: XCTestCase {
         let key = try XCTUnwrap(LoomShaders.library(for: decoded.meta, shaders: LoomShaderCode.shaders(in: decoded.meta), portableOnly: false) { called = true })
         XCTAssertNotNil(LoomShaders.shared.pipeline("solidEmbedded", library: key))
         XCTAssertFalse(called)
-        let image = try XCTUnwrap(LoomShaders.renderImage("solidEmbedded", content: nil, size: CGSize(width: 4, height: 4), scale: 1, args: [.string("#ff0000")], library: key))
+        let image = try ShadedPage(decoded, width: 4, height: 4).state.picture()
         let ctx = CGContext(data: nil, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: 4, height: 4))
         let p = ctx.data!.assumingMemoryBound(to: UInt8.self)
@@ -184,13 +153,13 @@ final class ShaderBlockTests: XCTestCase {
 
     func testUntrustedViewsUseOnlyCuratedShadersWithBoundedArguments() throws {
         try XCTSkipUnless(LoomShaders.isAvailable, "no Metal device")
-        let (v, w) = try view("VStack { Text(\"a\").layerEffect(\"pixellate\", 500).id(\"p\"); Text(\"b\").shader(\"identity\").id(\"i\") }", trust: .untrusted)
-        let p = try XCTUnwrap(shaded(v, "p"))
-        XCTAssertEqual(p.args[0], LoomShaderCode.maxUntrustedArgument)
+        let (v, w) = try view("VStack { Text(\"a\").layerEffect(\"pixellate\", 500).id(\"p\"); Text(\"a\").layerEffect(\"pixellate\", 64).id(\"most\"); Text(\"b\").shader(\"identity\").id(\"i\") }", trust: .untrusted)
+        let p = try XCTUnwrap(shaded(v, "p")), most = try XCTUnwrap(shaded(v, "most")?.list)
+        XCTAssertEqual(p.list, most)
         XCTAssertEqual(p.budget, 0.002)
         v.trust = .app
         v.updateNow()
-        XCTAssertEqual(shaded(v, "p")?.args[0], 500)
+        XCTAssertNotEqual(shaded(v, "p")?.list, most)
         w.close()
     }
 

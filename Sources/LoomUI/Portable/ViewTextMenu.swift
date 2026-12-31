@@ -5,7 +5,7 @@ public struct LoomMarkdownLink: Hashable {
     public let target: String
 }
 
-public typealias LoomTextMenuPresenter = (LoomView, LoomTextMenu) -> Void
+public typealias LoomTextMenuPresenter = (any LoomPageView, LoomTextMenu) -> Void
 
 public struct LoomTextMenu {
     public let event: LoomPlatformEvent, text: String, link: String?, attributedText: NSAttributedString?
@@ -43,7 +43,11 @@ extension LoomView {
         activeTextSelection.flatMap { textSelectionPermitted && $0.range.length > 0 ? $0.range : nil }
     }
 
-    public var selectedText: String? { selectedPart.flatMap { LoomShownTextSelection.copy(in: $0.text.string, utf16: $0.range) } }
+    public var selectedPageText: (id: String, range: NSRange, text: String)? {
+        guard let part = selectedPart, let text = LoomShownTextSelection.copy(in: part.text.string, utf16: part.range) else { return nil }
+        return (part.element.style.id, part.range, text)
+    }
+    public var selectedText: String? { selectedPageText?.text }
     public var selectedSpans: LoomRichText? { selectedPart.flatMap { $0.text.spans($0.range) } }
     public var selectedAttributedText: NSAttributedString? { selectedPart.flatMap { attributedText(in: $0.range, of: $0.element, $0.text) } }
     public func hasTextSelection(in element: Element) -> Bool { selectedTextRange != nil && activeTextSelection?.element === element }
@@ -78,14 +82,9 @@ extension LoomView {
         if flags & 1 != 0, let selection { setTextSelection(e, selection) }
         let attributed = range(styled).flatMap { attributedText(in: $0, of: e, text) }
         menuEvent = event; defer { menuEvent = nil }
-        present(self, LoomTextMenu(event: event, text: part, link: link?.target, attributedText: attributed, linkValue: link.map { linkValue($0.target, in: e) },
+        present(self, LoomTextMenu(event: event, text: part, link: link?.target, attributedText: attributed, linkValue: link.map { runtime.linkValue($0.target, spans: e.style.spans) },
                                    linkText: flags & 2 != 0 ? name : nil, selectionRange: selection, selectionOnly: selectionOnly, spans: selection.flatMap(text.spans)))
         return true
-    }
-
-    private func linkValue(_ target: String, in e: Element) -> Any {
-        if let value = runtime.libraries?.linkValue?(target) { return value }
-        return e.style.spans == .null ? LoomMarkdownLink(target: target) : target
     }
 
     private func attributedText(in range: NSRange, of e: Element, _ text: LoomCopiedText) -> NSAttributedString? {
@@ -94,15 +93,21 @@ extension LoomView {
         }
         if let original = originalTextForCopy?(e), original.string.utf8.elementsEqual((text.string as String).utf8) { return part(of: original) }
         if text.isHosted, let source = nativeParagraphText, text.string.isEqual(to: source.string) { return part(of: source.bridged) }
-        return resolvingLinks(text.attributed(range), in: e)
+        return runtime.resolvingLinks(text.attributed(range), spans: e.style.spans)
+    }
+}
+
+extension LoomRustSession {
+    func linkValue(_ target: String, spans: Value) -> Any {
+        libraries?.linkValue?(target) ?? (spans == .null ? LoomMarkdownLink(target: target) : target)
     }
 
-    private func resolvingLinks(_ text: NSAttributedString?, in e: Element) -> NSAttributedString? {
-        guard let text, runtime.libraries?.linkValue != nil || e.style.spans == .null else { return text }
+    func resolvingLinks(_ text: NSAttributedString?, spans: Value) -> NSAttributedString? {
+        guard let text, libraries?.linkValue != nil || spans == .null else { return text }
         let out = NSMutableAttributedString(attributedString: text)
         text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
             guard let target = value as? String else { return }
-            let value = linkValue(target, in: e)
+            let value = linkValue(target, spans: spans)
             #if canImport(CoreText)
             out.addAttribute(.link, value: value, range: range)
             #else

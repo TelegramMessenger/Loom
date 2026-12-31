@@ -2,7 +2,6 @@ import XCTest
 import LoomApp
 @testable import LoomUI
 import LoomCompiler
-import LoomCore
 
 final class PageTests: XCTestCase, PageEvents {
     var readyCount = 0
@@ -241,7 +240,7 @@ final class PageTests: XCTestCase, PageEvents {
             """, libraries: bindings, trust: .app)
         var context = LoomUIContext(theme: .light, localize: { _ in "a" })
         context.libraries = bindings
-        return LoomApplicationPage(id: "test", document: doc, context: context, initialState: ["key": .int(3)], frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, events: self)
+        return LoomApplicationPage(id: "test", document: doc, context: context, initialState: ["key": .int(3)], frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, events: self, mountsPlatformView: false)
     }
 
     func testTypedHostRetainsBindings() throws {
@@ -366,7 +365,23 @@ final class PageTests: XCTestCase, PageEvents {
         XCTAssertEqual(releases.count, 4)
     }
 
+    func testAssetsByNameAndFilledText() {
+        final class Assets: LoomApp.LoomModelAssetSource, LoomApp.LoomAudioAssetSource {
+            let modelAssetScope = "test", audioAssetScope = "test"
+            func modelPayloadData(named name: String) -> Data? { name == "cube" ? Data([1]) : nil }
+            func audioPayloadData(named name: String) -> Data? { name == "chime" ? Data([2]) : nil }
+        }
+        let assets = Assets()
+        var sounds: [Data?] = []
+        for name in ["chime", "cube"] { assets.loadAudioPayload(named: name) { sounds.append($0) } }
+        XCTAssertEqual(sounds, [Data([2]), nil])
+        XCTAssertEqual(["cube", "chime"].map(assets.modelPayloadData), [Data([1]), nil])
+        XCTAssertEqual([["1", "2"], ["1"], ["1", "2", "3"]].map { LoomApp.LoomText.fill("%@ of %@", $0) }, ["1 of 2", "1 of %@", "1 of 2"])
+    }
+
     func testEnvironment() throws {
+        _ = (LoomColor.clear, LoomColorSpace(name: LoomColorSpace.sRGB), LoomFont.named("Helvetica", size: 1), LoomFontWeight.regular, [any LoomHost]())
+        _ = (ColorRef.self, LoomClusterLine.self, LoomListOp.self, LoomLocaleFormatters.self, LoomParsedSpans.self, LoomShapedLine.self, LoomTraceClock.self)
         let page = try start("Text(env.reduceMotion ? \"still\" : \"moving\")")
         defer { page.close() }
         let size = try XCTUnwrap(view.theme.fontSizes.first)

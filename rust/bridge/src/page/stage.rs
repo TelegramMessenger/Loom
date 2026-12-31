@@ -1,3 +1,4 @@
+use loom_runtime::display::{Leaf, Playing};
 use super::{LivePage, Output, PageHandle, frame::Writer, host, interaction, library, motion_tests::compiled, open_hosted, queries::query, step};
 use crate::find;
 use loom_motion::{Curve, CurveKind};
@@ -99,6 +100,8 @@ pub(super) struct Stage {
     pub(super) id: u64,
     pub(super) size: [f64; 2],
     pub(super) reduces_motion: bool,
+    pub(super) right_to_left: bool,
+    pub(super) is_fixture: bool,
     pub(super) time: f64,
     pub(super) slots: Vec<String>,
     asked: Option<Curve>,
@@ -153,6 +156,13 @@ impl Stage {
                 let size = packet(b"LPI1", &[Input::Double(40.), Input::Double(16.)]);
                 assert!(host::answer(request, Some(&size)));
             }
+            if kind == host::LETTER_FRAMES {
+                let question = find::<Vec<u8>>(request).unwrap();
+                let count = u32::from_le_bytes(question[32..36].try_into().unwrap()) / 2;
+                let frames: Vec<_> = (0..count).map(|at| [Input::Int(0), Input::Double(f64::from(at) * 10.), Input::Double(0.), Input::Double(9.), Input::Double(16.)]).collect();
+                let frames: Vec<_> = frames.iter().map(|frame| Input::List(frame)).collect();
+                assert!(host::answer(request, Some(&packet(b"LPI1", &frames))));
+            }
         }
         let slots = document.state.iter().map(|slot| slot.name.to_string()).collect();
         let bytes = document.encoded().unwrap();
@@ -162,7 +172,7 @@ impl Stage {
         ]);
         let page = open_hosted(Some(&bytes), access, Some(&config), host::Asker::new(0, measure));
         assert_eq!(page.state, crate::DONE, "{source}");
-        Self { id: page.id, size: [200.; 2], reduces_motion: false, time: 0., slots, asked: None, scrolls: Vec::new() }
+        Self { id: page.id, size: [200.; 2], reduces_motion: false, right_to_left: false, is_fixture: false, time: 0., slots, asked: None, scrolls: Vec::new() }
     }
 
     pub(super) fn ready(source: &str) -> Self {
@@ -184,7 +194,7 @@ impl Stage {
     }
 
     pub(super) fn surface(&self) -> [Input<'static>; 8] {
-        let flags = 16 | 512 | 4096 | if self.reduces_motion { 4 } else { 0 };
+        let flags = 16 | 512 | 4096 | if self.right_to_left { 2 } else { 0 } | if self.reduces_motion { 4 } else { 0 } | if self.is_fixture { 256 } else { 0 };
         let [width, height] = self.size.map(Input::Double);
         [width, height, Input::Double(self.time), Input::Int(1), Input::Int(1), Input::Int(flags), Input::Null, Input::Int(0)]
     }
@@ -275,6 +285,27 @@ impl Stage {
     pub(super) fn wake(&self) -> Option<f64> {
         let wake = query(self.id, &[Input::Text("frameWake"), Input::Double(self.time)]).unwrap();
         (!wake.is_empty()).then(|| Reply(&wake).number())
+    }
+
+    pub(super) fn due(&self) -> Option<f64> {
+        let wake = query(self.id, &[Input::Text("nextWake"), Input::Double(self.time)]).unwrap();
+        (!wake.is_empty()).then(|| Reply(&wake).number())
+    }
+
+    pub(super) fn drawn_until(&mut self, time: f64, changes: &[(&str, Input<'_>)]) -> Option<f64> {
+        self.draw(time, changes);
+        self.due()
+    }
+
+    /// The first loop that the renderer plays by itself, as it paints it at this time.
+    pub(super) fn played(&self, time: f64) -> Option<Leaf> {
+        self.page(|live| {
+            let scene = live.page.snapshot().unwrap().display.drawing().unwrap();
+            (0..scene.commands.len()).find_map(|at| match scene.playing_at(at) {
+                Some((_, start, Playing::Leaf(leaf))) => leaf.sample(time - start),
+                _ => None,
+            })
+        })
     }
 
     pub(super) fn instance(&self, name: &str) -> u32 {

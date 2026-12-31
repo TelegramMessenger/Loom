@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use super::{page::PageLayout, style::flag, tree::{Kind as Element, bit}};
+use super::{drafts::DraftField, page::PageLayout, style::flag, tree::{Kind as Element, bit}};
 use crate::controls::{
     Point,
     code_entry::{CodeEntry, TypedCode},
@@ -501,6 +501,7 @@ impl PageLayout {
             .rev()
             .find(|p| p.key == 63 && p.action.is_none())
             .is_some_and(|p| values.truth(p.value).unwrap_or(true));
+        let secret = secure || DraftField::secret_name(values, props).is_some();
         let typed = self.content(session, instance)?.0;
         let identity = node.identity;
         let old = match self.outline.as_ref() {
@@ -510,12 +511,16 @@ impl PageLayout {
         let update = update.filter(|u| u.identity == identity);
         let key_window = window.unwrap_or_else(|| update.map_or_else(|| old.is_none_or(|f| f.key_window), |u| u.key_window));
         let search = !secure && node.kind == Element::SearchField as u8;
+        let composes = typing.as_ref().is_some_and(|(typing, _)| {
+            typing.identity == identity && typing.editor.edit.marked().is_some() && typing.synced.text == typed
+        });
         let holds = |edit: &TextEdit| {
-            edit.committed_text() == typed || edit.text() == typed
+            edit.committed_text() == typed || edit.text() == typed || composes && edit.marked().is_some()
                 || search && crate::controls::search::query(edit.text()) == typed
         };
         let source = update.map(|u| u.edit).filter(|edit| holds(edit));
-        let shown = old.map(|f| &f.edit);
+        let ended = update.is_some_and(|u| u.edit.marked().is_none());
+        let shown = old.map(|f| &f.edit).filter(|edit| !ended || edit.marked().is_none());
         let known = source.or(shown.filter(|edit| holds(edit)));
         let hidden = shown.filter(|edit| {
             let dots = edit.committed_text();
@@ -550,9 +555,10 @@ impl PageLayout {
                 && takes_removal(session, instance)
         };
         if let Some((typing, system)) = typing
-            && (waiting.is_some() || typing.identity == identity && (typing.secure() != secure || refilled(typing)))
+            && (waiting.is_some() || typing.identity == identity && (typing.secure() != secure || typing.secret != secret || refilled(typing)))
         {
             *typing = Typing::field(identity, &typed, edit.multiline, typing.editor.edit.limit, system, secure);
+            typing.secret = secret;
             let (anchor, caret) = if secure { edit.unmasked_selection(&typed) } else { (edit.anchor(), edit.caret()) };
             typing.editor.edit.select(anchor, caret);
         }

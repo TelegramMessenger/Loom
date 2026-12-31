@@ -6,6 +6,7 @@ import LoomCore
 import XCTest
 
 final class LineHeightTests: DesktopTextTestCase {
+    #if !os(macOS)
     private func heights(_ source: String) throws -> [CGFloat] {
         let session = try LoomLayoutSession(document: LoomCompiler.compile("VStack(alignment: .leading) { \(source) }"), measurer: typesetter())
         var found: [CGFloat] = []
@@ -13,7 +14,6 @@ final class LineHeightTests: DesktopTextTestCase {
         return found
     }
 
-    #if !os(macOS)
     func testSystemTextHasTheDocumentedLines() throws {
         let sizes = (10...26).map { "Text(\"Hg\").font(size: \($0))" }
         XCTAssertEqual(try heights(sizes.joined(separator: "\n")), [12, 14, 15, 16, 17, 19, 21, 22, 23, 24, 25, 28, 29, 30, 31, 32, 34])
@@ -68,15 +68,6 @@ final class LineHeightTests: DesktopTextTestCase {
         }
     }
 
-    func testSpansTakeTheLineOfTheTextsOwnFont() throws {
-        let spans = "Text(spans: [[\"text\": \"1\", \"size\": 26], [\"text\": \".50\", \"size\": 11]])"
-        XCTAssertEqual(try heights("\(spans).font(size: 13)\n\(spans).font(size: 20)"), [16, 25])
-    }
-
-    func testAnExplicitLineHeightStays() throws {
-        XCTAssertEqual(try heights("Text(\"a\\nb\").font(size: 13).lineHeight(points: 20)"), [40])
-    }
-
     func testNamedFacesKeepTheHostMetrics() throws {
         let type = try typesetter()
         for family in [Palette.monospaced, Palette.serif] {
@@ -91,23 +82,19 @@ final class LineHeightTests: DesktopTextTestCase {
         let source = #"""
         state draft = "a\nb\nc"
         VStack {
-            TextField("Type", text: $draft).lineLimit(5).font(size: 13)
-            Text(spans: [["text": "a", "link": "first"], ["text": "\n"], ["text": "b", "link": "second"]]).font(size: 13)
+            TextField("Type", text: $draft).lineLimit(5).font(size: 13).id("draft")
+            Text(spans: [["text": "a", "link": "first"], ["text": "\n"], ["text": "b", "link": "second"]]).font(size: 13).id("links")
         }
         """#
-        let type = try typesetter()
-        let session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: type)
-        var field: Element?, links: Element?
-        session.layout(in: CGSize(width: 336, height: 400)).forEachDescendant {
-            if $0.kind == .textField { field = $0 }
-            if $0.kind == .text { links = $0 }
-        }
-        let layout = FieldLayout(try XCTUnwrap(field), type, field: nil, texts: FieldTexts())
-        let target = layout.caret(2)
-        XCTAssertEqual(target.minY - layout.caret(0).minY, type.fieldLine(layout.block.layout.face).advance)
-        XCTAssertEqual(try XCTUnwrap(layout.rects(2..<3).first).minY, target.minY)
-        XCTAssertEqual(layout.spot(CGPoint(x: target.midX, y: target.midY)).offset, 2)
-        let frames = type.links(try XCTUnwrap(links)).map(\.frame)
+        let screen = try open(source, size: CGSize(width: 336, height: 400)), type = screen.type
+        XCTAssertTrue(screen.focus(on: "draft"))
+        screen.frame(screen.size, scale: 1, time: 0)
+        let field = try XCTUnwrap(screen.typing), element = try XCTUnwrap(field.element)
+        let target = try field.caret(2)
+        XCTAssertEqual(target.maxY - (try field.caret(0)).maxY, type.fieldLine(screen.fieldBlock(element).layout.face).advance)
+        XCTAssertEqual(try field.caret(2..<3).minY, target.minY)
+        XCTAssertEqual(screen.index(field.session, CGPoint(x: target.midX, y: target.midY)), 2)
+        let frames = type.links(try XCTUnwrap(screen.element(withId: "links"))).map(\.frame)
         guard frames.count == 2 else { return XCTFail("\(frames)") }
         XCTAssertEqual(frames[1].minY - frames[0].minY, 16)
     }

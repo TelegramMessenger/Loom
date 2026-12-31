@@ -37,23 +37,27 @@ mod tool_catalog;
 #[cfg(feature = "language-server")]
 use loom_tools::agent::catalog as tool_catalog;
 #[cfg(not(feature = "language-server"))]
-#[path = "../../tools/src/agent/task/goal.rs"]
-mod goal;
+#[allow(dead_code)]
+#[path = "../../tools/src/theme_export.rs"]
+mod theme_export;
 #[cfg(feature = "language-server")]
-use loom_tools::agent::task::goal;
+use loom_tools::theme_export;
+mod themes;
 pub(crate) mod clock;
 #[cfg(not(feature = "language-server"))]
 #[path = "../../tools/src/runner/deliveries.rs"]
 mod deliveries;
 mod scenarios;
+#[cfg(feature = "page-tests")]
 pub(crate) mod live;
+#[cfg(not(feature = "page-tests"))]
+pub(crate) mod live {
+    pub(crate) fn open(_: f64, _: f64) -> crate::LoomBridgeAnswer {
+        crate::FAILED_ANSWER
+    }
+}
 mod mockups;
-pub(crate) mod manifest;
-#[cfg(not(feature = "language-server"))]
-#[path = "../../tools/src/profile/manifest.rs"]
-mod schema;
-#[cfg(feature = "language-server")]
-use loom_tools::profile::manifest as schema;
+mod manifest;
 mod sheets;
 #[cfg(feature = "language-server")]
 use loom_tools::budget;
@@ -69,6 +73,8 @@ use loom_tools::find as matching;
 #[cfg(all(test, feature = "page-tests"))]
 #[path = "../../tools/tests/support/mod.rs"]
 mod support;
+#[cfg(feature = "page-tests")]
+mod profiles;
 #[cfg(feature = "page-tests")]
 mod runs;
 
@@ -144,35 +150,6 @@ fn screens(root: &str) -> String {
     text
 }
 
-fn paths(files: Vec<std::path::PathBuf>) -> String {
-    use loom_compiler::Value;
-    let values = files
-        .into_iter()
-        .map(|p| Value::string(&p.to_string_lossy()))
-        .collect();
-    let mut text = String::new();
-    loom_compiler::json::write_value(&Value::list(values), &mut text);
-    text
-}
-
-pub(crate) fn plan_move(id: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
-    crate::bytes(|| {
-        let (to, name) = str::from_utf8(input).ok()?.split_once('\n')?;
-        let to = to.parse::<i64>().ok()?;
-        crate::with_page_snapshot(id, |snapshot| {
-            let rows = steps::Rows { runtime: snapshot.session, page: snapshot.layout };
-            let [Some(at), None] = snapshot.layout.unique_instance(snapshot.session, name, None).ok()? else {
-                return None;
-            };
-            Some(match rows.plan(at as usize, to) {
-                Ok(Some((owner, from))) => format!("[6,{owner},{from},{to}]").into_bytes(),
-                Ok(None) => b"[]".to_vec(),
-                Err(reason) => reason.into_bytes(),
-            })
-        })?
-    })
-}
-
 pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
     use loom_compiler::language::Fields;
     use std::sync::Mutex;
@@ -193,24 +170,23 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
             let (path, bytes) = body.split_at_checked(body.iter().position(|b| *b == 0)?)?;
             return transfer.lock().ok()?.next(std::str::from_utf8(path).ok()?, &bytes[1..]);
         }
+        #[cfg(feature = "page-tests")]
         if kind == 4 {
             return live::input(input);
         }
         if kind == 2 {
-            return Some(manifest::read(input).unwrap_or_else(|message| {
-                let mut bytes = vec![1];
-                bytes.extend_from_slice(message.as_bytes());
-                bytes
-            }));
+            return manifest::standard();
         }
         let result = if kind == 3 {
             fixtures::plan(input)?
+        } else if kind == 7 {
+            fixtures::on_page(input)?
         } else if kind == 1 {
             use loom_compiler::language::Fields;
             let request = loom_compiler::json::read(input, 2_000_032, 12, true)?;
             match request.string("operation")? {
                 "toolSpecs" => tool_catalog::bind(&request),
-                "layoutTask" => goal::hosted(&request),
+                #[cfg(feature = "page-tests")]
                 "live" => live::call(&request),
                 "mockup" => mockups::call(&request),
                 "step" => fixtures::call(&request),
@@ -243,18 +219,21 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
                         if request.string("operation") == Some("screens") {
                             return Some(Ok(screens(request.string("root")?)));
                         }
-                        if request.string("operation") == Some("testFiles") {
-                            let path = std::path::Path::new(request.string("path")?);
-                            return Some(discovery::test_files(path, path).map(paths));
-                        }
                         if request.string("operation") == Some("budget") {
                             return Some(budgets::call(&request));
                         }
                         if request.string("operation") == Some("scenario") {
                             return Some(scenarios::call(&request));
                         }
+                        if let Some(result) = themes::call(&request) {
+                            return Some(result);
+                        }
                         if request.string("operation") == Some("matches") {
                             return Some(matches(&request));
+                        }
+                        #[cfg(feature = "page-tests")]
+                        if let Some(result) = profiles::call(&request) {
+                            return Some(result);
                         }
                         #[cfg(feature = "page-tests")]
                         if let Some(result) = runs::call(&request, &questions) {
@@ -337,39 +316,6 @@ mod hosted {
                             .ok_or("invalid graph environment")?;
                         environment(&request)
                     },
-                )?;
-                Ok(encode(&report))
-            }
-            "checkFiles" => check_files(request, directory()?).map(super::paths),
-            "benchTargets" => {
-                let folder = directory()?;
-                let root = request.string("root").map(Path::new);
-                let words = words(request, "targets")?;
-                let arguments = words.iter().map(String::as_str).collect::<Vec<_>>();
-                let mut screens = None;
-                let (runs, targets) = loom_tools::runner::bench::targets(
-                    &arguments,
-                    request.string("runs"),
-                    |name| {
-                        let path = folder.join(name);
-                        if path.exists() {
-                            return Some(path);
-                        }
-                        let root = root?;
-                        screens
-                            .get_or_insert_with(|| loom_tools::files::screens(root, true))
-                            .get(name)
-                            .cloned()
-                    },
-                )?;
-                let fixture = request
-                    .string("fixture")
-                    .map(|path| Path::new(path).with_extension("").with_extension("loom"));
-                let report = loom_tools::runner::bench::hosted(
-                    &environment(request)?,
-                    &targets,
-                    fixture.as_deref(),
-                    runs,
                 )?;
                 Ok(encode(&report))
             }
@@ -475,39 +421,6 @@ mod hosted {
             ).unwrap_or_else(|| "null".to_owned())),
             _ => Err("unknown tool operation".into()),
         }
-    }
-
-    #[test]
-    fn bench_measures_only_ready_scenarios_and_offers_their_snapshots() {
-        let folder = super::support::Folder::new();
-        std::fs::write(folder.join("card.loom"), r#"Text("hello")"#).unwrap();
-        std::fs::write(folder.join("bad.loom"), "Text(").unwrap();
-        let request = object([
-            ("operation", Value::string("benchTargets")),
-            ("directory", Value::string(folder.to_str().unwrap())),
-            ("runs", Value::string("2")),
-            (
-                "targets",
-                Value::list(vec![
-                    Value::string("card.loom@default"),
-                    Value::string("bad.loom"),
-                ]),
-            ),
-        ]);
-        let response = call(&request, encode(&request).as_bytes()).unwrap();
-        let report = loom_compiler::json::parse(&response).unwrap();
-        assert_eq!(report.string("backend"), Some("rust"));
-        let runs = report
-            .field("screens")
-            .field("card@default")
-            .as_list()
-            .unwrap();
-        assert_eq!(runs.len(), 2);
-        assert!(report.field("failed").contains("bad"));
-        let snapshots = report.field("targets").as_list().unwrap();
-        assert_eq!(snapshots.len(), 1);
-        assert_eq!(snapshots[0].string("id"), Some("card@default"));
-        assert_eq!(snapshots[0].string("scenario"), Some("default"));
     }
 
     #[test]

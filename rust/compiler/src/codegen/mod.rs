@@ -51,7 +51,7 @@ use modules::PRELUDE_MODULE;
 
 pub(crate) type Result<T> = std::result::Result<T, CompileError>;
 
-pub(crate) fn loads_only_modules(source: &str, resolver: Resolver, id: Option<&str>) -> Result<bool> {
+pub fn loads_only_modules(source: &str, resolver: Resolver, id: Option<&str>) -> Result<bool> {
     let (file, ..) = crate::parser::document(source, false, false)?;
     if !file.game_assets.is_empty() {
         return Ok(false);
@@ -69,6 +69,7 @@ const CODE_LIMIT: usize = 4096;
 enum LocalBinding {
     Let,
     Var,
+    Typed,
 }
 
 #[derive(Clone)]
@@ -88,6 +89,7 @@ pub(crate) struct ScopeData {
     local_count: Cell<i32>,
     lifted: Cell<Option<(i32, i32)>>,
     local_bindings: RefCell<BTreeMap<String, LocalBinding>>,
+    loose_locals: RefCell<BTreeSet<String>>,
     depth: usize,
     module: i32,
     call: Option<(Rc<Component>, Location)>,
@@ -109,6 +111,7 @@ impl Scope {
             local_count: Cell::new(parent.map_or(0, Scope::local_count)),
             lifted: Cell::new(None),
             local_bindings: RefCell::default(),
+            loose_locals: RefCell::default(),
             depth: parent.map_or(0, |p| p.0.depth) + 1,
             module: parent.map_or(module, |p| p.0.module),
             call,
@@ -167,6 +170,16 @@ impl Scope {
 
     pub(crate) fn params(&self) -> BTreeMap<String, (Rc<Ast>, Scope)> {
         self.0.params.borrow().clone()
+    }
+
+    pub(crate) fn has_params(&self) -> bool {
+        !self.0.params.borrow().is_empty() || self.0.parent.as_ref().is_some_and(Scope::has_params)
+    }
+
+    pub(crate) fn has_certain_type(&self, e: &Ast) -> bool {
+        !self.has_params()
+            || matches!(e, Ast::Ident(name, _) if self.lookup_param(name).is_some()
+                && self.component_call().is_some_and(|(component, _)| component.param_types.contains_key(name)))
     }
 
     pub(crate) fn set_params(&self, params: BTreeMap<String, (Rc<Ast>, Scope)>) {
@@ -257,6 +270,20 @@ impl Scope {
         self.0.parent.as_ref().is_some_and(|p| p.declares_own(name))
     }
 
+    pub(crate) fn declares(&self, name: &str) -> bool {
+        let mut scope = self.clone();
+        loop {
+            if scope.declares_own(name) {
+                return true;
+            }
+            while let Some(parent) = scope.0.parent.clone() {
+                scope = parent;
+            }
+            let Some(caller) = scope.0.caller.borrow().clone() else { return false };
+            scope = caller;
+        }
+    }
+
     pub(crate) fn lookup_param(&self, name: &str) -> Option<(Rc<Ast>, Scope)> {
         let name = &*loom_strings::canonical(name);
         if self.0.locals.borrow().contains_key(name) {
@@ -317,10 +344,23 @@ impl Scope {
         self.0.parent.as_ref().is_some_and(|parent| parent.declares_let(name))
     }
 
+    fn mark_loose(&self, name: &str) {
+        self.0.loose_locals.borrow_mut().insert(loom_strings::canonical(name).into_owned());
+    }
+
+    fn is_loose(&self, name: &str) -> bool {
+        let name = &*loom_strings::canonical(name);
+        if self.0.locals.borrow().contains_key(name) {
+            return self.0.local_bindings.borrow().get(name) == Some(&LocalBinding::Var)
+                || self.0.loose_locals.borrow().contains(name);
+        }
+        self.0.parent.as_ref().is_some_and(|parent| parent.is_loose(name))
+    }
+
     pub(crate) fn lookup_mutable(&self, name: &str) -> Option<i32> {
         let name = &*loom_strings::canonical(name);
         if let Some(&l) = self.0.locals.borrow().get(name) {
-            return (self.0.local_bindings.borrow().get(name) == Some(&LocalBinding::Var)).then_some(l);
+            return matches!(self.0.local_bindings.borrow().get(name), Some(LocalBinding::Var | LocalBinding::Typed)).then_some(l);
         }
         if self.0.params.borrow().contains_key(name) {
             return None;
@@ -339,6 +379,26 @@ impl Scope {
         } else {
             self.0.local_bindings.borrow_mut().remove(name);
         }
+    }
+
+    fn declare_local(&self, name: &str, ty: LoomType) {
+        self.set_type(name, Some(ty));
+        let name = &*loom_strings::canonical(name);
+        if let Some(binding @ LocalBinding::Var) = self.0.local_bindings.borrow_mut().get_mut(name) {
+            *binding = LocalBinding::Typed;
+        }
+    }
+
+    fn declared_local(&self, name: &str) -> Option<LoomType> {
+        let key = &*loom_strings::canonical(name);
+        if self.0.locals.borrow().contains_key(key) {
+            let is_typed = self.0.local_bindings.borrow().get(key) == Some(&LocalBinding::Typed);
+            return self.lookup_type(name).filter(|_| is_typed);
+        }
+        if self.0.params.borrow().contains_key(key) {
+            return None;
+        }
+        self.0.parent.as_ref()?.declared_local(name)
     }
 
     pub(crate) fn bind_constant(&self, name: &str, value: Value, constants: &Scope) {
@@ -378,6 +438,7 @@ pub(crate) struct CpsContext {
     return_target: i32,
     return_local: i32,
     helper_depth: usize,
+    in_function: bool,
     in_timer: bool,
     mutation_checked: bool,
 }
@@ -392,6 +453,7 @@ impl CpsContext {
             return_target: -1,
             return_local: -1,
             helper_depth: 0,
+            in_function: false,
             in_timer: false,
             mutation_checked: false,
         }
@@ -473,6 +535,7 @@ pub(crate) struct Codegen<'a> {
     unscrolled_lists: HashMap<i32, CompileError>,
     dynamic_repeat_warnings: HashMap<i32, CompileError>,
     constant_repeat_slots: HashMap<i32, i32>,
+    func_bounded_repeats: HashSet<i32>,
     linted_padding: HashSet<(i32, u64)>,
     linted_transparent: HashSet<String>,
     theme: Option<&'a crate::ThemeVocabulary>,
@@ -954,6 +1017,7 @@ impl<'a> Codegen<'a> {
             unscrolled_lists: HashMap::new(),
             dynamic_repeat_warnings: HashMap::new(),
             constant_repeat_slots: HashMap::new(),
+            func_bounded_repeats: HashSet::new(),
             linted_padding: HashSet::new(),
             linted_transparent: HashSet::new(),
             theme: None,

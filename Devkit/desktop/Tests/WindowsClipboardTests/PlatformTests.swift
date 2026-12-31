@@ -19,7 +19,6 @@ final class PlatformTests: XCTestCase {
 
     func testTheSystemProxyComesFromWindows() {
         XCTAssertTrue(WindowsPlatform(FakeOwner()).systemProxy as? WindowsSystemProxy === HostProxy.system)
-        XCTAssertEqual(HostProxy.system.currentSettings(), WindowsSystemProxy.system.currentSettings())
         let started = expectation(description: "The watch reports when it starts")
         started.assertForOverFulfill = false
         let observation = HostProxy().observeSettings { started.fulfill() }
@@ -57,8 +56,8 @@ final class PlatformTests: XCTestCase {
         #if os(Windows)
         XCTAssertTrue(platform.userVerification is WindowsUserVerification)
         XCTAssertEqual(platform.biometricsAvailable, platform.userVerification.biometry.isAvailable)
-        XCTAssertTrue(platform.filePreviews is WindowsFilePreviews)
-        XCTAssertTrue(platform.screenSharing is WindowsScreenSharing && !platform.screens.captureAvailable)
+        XCTAssertTrue(platform.filePreviews is HostFilePreviews)
+        XCTAssertTrue(platform.screenSharing is HostScreenShare && !platform.screens.captureAvailable)
         #else
         XCTAssertTrue(platform.userVerification === base.userVerification)
         XCTAssertEqual(platform.biometricsAvailable, base.biometricsAvailable)

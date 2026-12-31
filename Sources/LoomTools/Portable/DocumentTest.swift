@@ -21,11 +21,9 @@ import LoomCompiler
     func press(_ key: String) throws -> Bool
     func scroll(_ element: Element, by distance: Double)
     func select(_ index: Int, in element: Element) throws -> Bool
-    func move(_ element: Element, to index: Int) throws -> String?
 }
 
 @_spi(LoomDesktop) public final class LoomTestState {
-    @_spi(LoomDesktop) public var observeCommand: ((String, [Value], [String: Value]) -> Void)?
     let scenario: LoomScenario
     let mocks: LoomMockSession
     private(set) var events: [LoomMockSession.Call] = []
@@ -34,12 +32,6 @@ import LoomCompiler
         self.scenario = scenario
         mocks = LoomMockSession(recordCalls: recordCalls)
         try scenario.validate(document: document, registry: registry)
-    }
-
-    @_spi(LoomDesktop) public var recordedCalls: [LoomMockSession.Call] { mocks.calls }
-
-    @_spi(LoomDesktop) public func recorded(since call: Int, event: Int) -> (calls: [(String, [Value], Value?)], events: [(String, [Value], Value?)]) {
-        (mocks.calls.dropFirst(call).map { ($0.name, $0.arguments, $0.answer) }, events.dropFirst(event).map { ($0.name, $0.arguments, $0.answer) })
     }
 
     public var seconds: Double { mocks.time / 1000 }
@@ -68,7 +60,6 @@ import LoomCompiler
 
     public static let inspectLimit = 5000
     public static let inspectTokens = 8000
-    public static let queryTokens = 2000
 
     public static func disableTimers(on runtime: LoomRustSession) {
         runtime.developerTimerClock = { _, _, _ in nil }
@@ -105,18 +96,6 @@ struct FixtureArgs {
         self.name = name
         self.positional = positional
         self.named = named
-    }
-
-    init(_ step: LoomFixtureStep, functions: Set<String> = [], resolve: (String, [Value]) throws -> Value = { name, _ in
-        throw LoomToolError("expected a constant, got \(name)")
-    }) throws {
-        var positional: [Value] = []
-        var named: [String: Value] = [:]
-        for arg in step.arguments {
-            let value = try arg.expression.evaluate(functions: functions, resolve: resolve)
-            if let label = arg.label { named[label] = value } else { positional.append(value) }
-        }
-        self.init(step.name, positional, named: named)
     }
 
     func identifier(setup: Bool = false) throws -> String {
@@ -169,14 +148,6 @@ extension LoomTestScreen {
         try execute(args)
     }
 
-    @_spi(LoomDesktop) public func execute(_ step: LoomFixtureStep) throws {
-        if step.name == "expect", step.arguments.count == 1, let argument = step.arguments.first, argument.label == nil {
-            try execute(FixtureArgs(step.name, [expectationValue(argument.expression)]))
-        } else {
-            try execute(FixtureArgs(step, functions: functionNames, resolve: resolve))
-        }
-    }
-
     private var functionNames: Set<String> {
         Set((runtime.document.symbols?.documentFunctions ?? [:]).keys)
     }
@@ -191,19 +162,18 @@ extension LoomTestScreen {
         return value
     }
 
-    func execute(_ args: FixtureArgs, target: Element? = nil) throws {
-        test.observeCommand?(args.name, args.positional, args.named)
+    func execute(_ args: FixtureArgs) throws {
         let plan = try args.plan()
         let id = plan.id
         func existing() throws -> Element {
-            let view = target ?? element(id)
+            let view = element(id)
             let reason: String?
             switch args.name {
             case "tap": reason = view.flatMap(tapProblem)
             case "type", "menu", "focus", "select": reason = view.flatMap(hiddenReason)
             default: reason = nil
             }
-            let repeats = reason != nil && (args.name == "tap" || args.name == "type") ? matches(id).count : 0
+            let repeats = reason != nil && (args.name == "tap" || args.name == "type") ? try listed(id).count : 0
             let packet = LoomRustPacket(.list([
                 .string(args.name), .string(id), .int(view.map { Int($0.kind.rawValue) } ?? -1),
                 .bool(view?.style.secretField.isEmpty == false), .bool(view?.style.disabled == true),
@@ -234,36 +204,24 @@ extension LoomTestScreen {
         case "key":
             guard try press(id) else { throw LoomToolError("unsupported key \(id)") }
         case "scroll":
-            guard let scroll = plan.first ? firstScroll : element(id), scroll.kind.isScroll else {
+            guard let scroll = try plan.first ? listed().first : element(id), scroll.kind.isScroll else {
                 throw LoomToolError("no matching scroll element")
             }
             try plan.checkTarget()
             self.scroll(scroll, by: plan.number - (plan.absolute ? Double(scroll.scrollPosition) : 0))
         case "swipe":
             let option = plan.text
-            var row: Element? = try existing()
-            while let candidate = row, candidate.style.onReveal == nil { row = candidate.parent }
-            let packet = LoomRustPacket(.list([.string("reveal"), .string(id), .string(option), row?.style.reveal ?? .null, .bool(row?.style.disabled == true)]))
-            _ = try LoomToolRequest.send(3, packet.bytes)
-            guard let row, let action = row.style.onReveal else { throw LoomBridgeError.failed }
+            let element = try existing()
+            let rows: [UInt64] = try planned(id, .string(option), on: element)
+            let row = rows.first.flatMap { runtime.projectedElement(instance: $0) } ?? element
+            guard let action = row.style.onReveal else { throw LoomBridgeError.failed }
             runtime.perform(action: action, on: row, arguments: [.string(option)])
         case "select":
             let element = try existing()
             guard try select(Int(plan.number), in: element) else { throw LoomToolError("cannot select in #\(id): it is disabled or busy") }
         case "move":
-            let index = Int(plan.number)
-            let found = try existing()
-            if found.parent == nil, found !== runtime.root, !id.isEmpty, let page = runtime.handle {
-                let bytes = Array("\(index)\n\(id)".utf8)
-                if let plan = try? page.use({ try loom_cli_move($0, bytes, bytes.count).bytes() }) {
-                    guard let event = try? JSONDecoder().decode([Int].self, from: Data(plan)) else {
-                        throw LoomToolError("cannot move #\(id): \(String(decoding: plan, as: UTF8.self))")
-                    }
-                    if !event.isEmpty, runtime.deliver(event.map(Value.int)) == nil { throw LoomToolError("cannot move #\(id): the loop refused the move") }
-                    break
-                }
-            }
-            if let reason = try move(found, to: index) { throw LoomToolError("cannot move #\(id): \(reason)") }
+            let event: [Int] = try planned(id, .int(Int(plan.number)), on: existing())
+            if !event.isEmpty, runtime.deliver(event.map(Value.int)) == nil { throw LoomToolError("cannot move #\(id): the loop refused the move") }
         case "handle":
             guard runtime.handle(id, args.named["args"]?.asList ?? []) else { throw LoomToolError("unknown handler \(id)") }
         case "advance":
@@ -285,6 +243,13 @@ extension LoomTestScreen {
         try checkRuntime()
     }
 
+    private func planned<Reply: Decodable>(_ id: String, _ argument: Value, on element: Element?) throws -> [Reply] {
+        guard let page = runtime.handle else { throw LoomBridgeError.failed }
+        let instance = element.flatMap(runtime.projectedInstance).map { Value.int(Int(truncatingIfNeeded: $0)) } ?? .null
+        let reply = try page.use { try LoomToolRequest.send(7, LoomRustPacket(.list([.int(Int(truncatingIfNeeded: $0)), .string(id), instance, argument])).bytes) }
+        return try JSONDecoder().decode([Reply].self, from: reply)
+    }
+
     public func set(_ values: [String: Value]) throws {
         for (name, value) in values.sorted(by: { $0.key < $1.key }) {
             guard let slot = runtime.document.slot(named: name) else { throw LoomToolError("unknown state slot \(name)") }
@@ -298,44 +263,17 @@ extension LoomTestScreen {
         if let exceeded = runtime.exceeded { throw LoomToolError(exceeded) }
     }
 
-    private func matches(_ id: String) -> [Element] {
-        guard let root = runtime.root else { return [] }
-        var found: [Element] = root.style.id == id ? [root] : []
-        root.forEachDescendant { if $0.style.id == id && !$0.isInactiveAlternative { found.append($0) } }
-        return found
+    private func listed(_ id: String? = nil) throws -> [Element] {
+        let instances: [UInt64] = try planned(id ?? "", .bool(id == nil), on: nil)
+        return instances.compactMap { runtime.projectedElement(instance: $0) }
     }
 
     @_spi(LoomDesktop) public func firstScrollable(includeHorizontal: Bool) -> Element? {
-        guard let root = runtime.root else { return nil }
-        func visit(_ element: Element) -> Element? {
-            if element.kind == .scroll || includeHorizontal && element.kind == .hscroll, element.furthestScrollOffset > 0, isVisible(element) { return element }
-            for child in element.children where element.hostsChosenAlternative(child) {
-                if let match = visit(child) { return match }
-            }
-            return nil
-        }
-        return visit(root)
-    }
-
-    @_spi(LoomDesktop) public func element(_ id: String) -> Element? {
-        guard let root = runtime.root, let first = LoomInputLookup.element(id: id, in: root) else { return nil }
-        return first.frame.isEmpty ? matches(id).first { !$0.frame.isEmpty } ?? first : first
+        (try? listed())?.first { (includeHorizontal || $0.kind == .scroll) && $0.furthestScrollOffset > 0 && isVisible($0) }
     }
 
     private func frame(of element: Element) -> CGRect {
         LoomFocusTraversal.absoluteFrame(element).offsetBy(dx: 0, dy: pinShift(element))
-    }
-
-    private var firstScroll: Element? {
-        func visit(_ element: Element) -> Element? {
-            guard !element.style.hidden else { return nil }
-            if element.kind.isScroll { return element }
-            for child in element.children where element.hostsChosenAlternative(child) {
-                if let found = visit(child) { return found }
-            }
-            return nil
-        }
-        return visit(runtime.root)
     }
 
     private func call(_ name: String, _ values: [Value]) throws -> Value {

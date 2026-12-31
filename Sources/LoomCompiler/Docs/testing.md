@@ -100,7 +100,7 @@ A lambda or a lambda function is reported at its line and column with `count(whe
 
 ## Lazy rows and scrolling
 
-- A `List` creates rows that come within 1.5 viewports of the visible area and releases rows more than 4 viewports away (a `LazyGrid` keeps 1.5). A row that is not created does not exist: `element("row-1000").exists` is false until you scroll near it.
+- In a test, a `List` or `LazyGrid` creates rows within half a viewport of the visible area and releases rows more than 1.5 viewports away. A row that is not created does not exist: `element("row-1000").exists` is false until you scroll near it.
 - `!element("row-300").exists` at the start is how a test shows the list is lazy; assert it at the far end, not on a row just past the viewport.
 - `scroll(n)` scrolls by n points as far as the content allows. Rows not yet measured are estimated, so after a long scroll read `element("list").scrollOffset` or check the row you want instead of assuming the offset is n.
 - `scroll(n)` stops at the end of the content, so a large `n` reaches the last rows; a row a few rows before the end then exists too. `scroll.to(…)` from an action creates a lazy row first; a test can press a key or a button that calls it.
@@ -185,7 +185,7 @@ scenario "dark" {
 
 A Debug host with live reload can serve the same `"libraries"` mocks to a running screen, so a screen that calls a host function nobody has implemented yet can be built before the host code exists.
 
-- **Declarations.** The host gives `LoomLiveRegistry` the path of its declarations file (`librariesPath`, `readLibraries`). A save republishes the declarations, and the registry recompiles the open documents against them. While the declarations differ from the ones the host was built with, documents compile in-process.
+- **Declarations.** The host gives `LoomLiveRegistry` the path of its declarations file (`librariesPath`, `readLibraries`). A save republishes the declarations, and the registry recompiles the open documents against them.
 - **Stubs.** `LoomLiveStubs` builds an implementation for every declared host function, and the host sets `libraries.stubs = { stubs.libraries }`. The runtime uses a stub only when nothing implements the function, and only at `app` trust; `granted(_:)` drops stubs. A real implementation always wins.
 - **Data.** A stub reads the calling screen's mock file. Its `default` scenario is used, with the same response forms as a test:
   - a source gets the value and then each `publish` entry;

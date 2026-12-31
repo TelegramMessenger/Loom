@@ -344,7 +344,7 @@ pub fn no_reveal(id: &str) -> String {
     format!("cannot swipe #{id}: neither it nor a view around it has .reveal(…) {{ … }}")
 }
 
-pub fn swipe(id: &str, option: &str, options: Vec<&str>, disabled: bool) -> Result<(), String> {
+fn swipe(id: &str, option: &str, options: Vec<&str>, disabled: bool) -> Result<(), String> {
     if !options.iter().any(|id| loom_strings::equal(id, option)) {
         return Err(format!(
             "#{id} has no swipe action \"{option}\"; its actions: {}",
@@ -384,9 +384,61 @@ pub fn select_index(
 use loom_compiler::PropKey;
 use loom_runtime::{
     controls::reorder,
-    layout::{page::PageLayout, tree::NIL},
+    layout::{page::PageLayout, tree::{Kind, NIL}},
+    model::Value as Runtime,
     session::{EvaluatedProperty, Session},
 };
+
+pub fn reveal(runtime: &Session<'_>, at: usize, id: &str, option: &str) -> Result<usize, String> {
+    let instances = runtime.instances();
+    let row = std::iter::successors(Some(at), |&i| instances[i].parent.map(|parent| parent as usize))
+        .find(|&i| property(runtime, i, PropKey::OnReveal).is_some_and(|p| p.action.is_some()))
+        .ok_or_else(|| no_reveal(id))?;
+    let values = runtime.values();
+    let field = |value, name: &str| {
+        let Runtime::Record(id) = value else { return None };
+        let (keys, items) = values.record(id).ok()?;
+        let at = keys.iter().position(|&key| values.string(key) == Ok(name))?;
+        items.get(at).copied()
+    };
+    let reveal = property(runtime, row, PropKey::Reveal).map_or(Runtime::Null, |p| p.value);
+    let options = ["leading", "trailing"]
+        .iter()
+        .filter_map(|side| match field(reveal, side)? {
+            Runtime::List(range) => values.list(range).ok(),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|&item| match field(item, "id")? {
+            Runtime::String(id) => values.string(id).ok(),
+            _ => None,
+        })
+        .collect();
+    let disabled = property(runtime, row, PropKey::Disabled)
+        .is_some_and(|p| runtime.values().truth(p.value).unwrap_or(false));
+    swipe(id, option, options, disabled)?;
+    Ok(row)
+}
+
+pub fn active(page: &PageLayout, i: usize) -> bool {
+    let Some(mut element) = page.element(i) else {
+        return false;
+    };
+    let tree = &page.layout.tree;
+    while let Some(parent) = tree.host(element) {
+        if tree.n(parent).kind == Kind::Fits {
+            let mut chosen = tree.chosen(parent);
+            while chosen != element && chosen != NIL && chosen != parent {
+                chosen = tree.n(chosen).parent;
+            }
+            if chosen != element {
+                return false;
+            }
+        }
+        element = parent;
+    }
+    true
+}
 
 pub struct Rows<'a, 'doc> {
     pub runtime: &'a Session<'doc>,
@@ -411,6 +463,31 @@ impl Rows<'_, '_> {
     fn flag(&self, index: usize, key: PropKey) -> bool {
         property(self.runtime, index, key)
             .is_some_and(|p| self.runtime.values().truth(p.value).unwrap_or(false))
+    }
+    pub fn listed(&self, id: Option<&str>) -> Vec<u64> {
+        use loom_compiler::NodeKind;
+        let instances = self.runtime.instances();
+        let named = |i: usize, id: &str| {
+            property(self.runtime, i, PropKey::Id).map_or_else(
+                || id.is_empty(),
+                |p| loom_strings::equal(&self.runtime.values().text(p.value).unwrap_or_default(), id),
+            )
+        };
+        let shown = |i: usize| {
+            !std::iter::successors(Some(i), |&i| instances[i].parent.map(|p| p as usize))
+                .any(|i| self.flag(i, PropKey::Hidden))
+        };
+        (0..instances.len())
+            .filter(|&i| match id {
+                Some(id) => named(i, id),
+                None => {
+                    let kind = instances[i].kind;
+                    (kind == NodeKind::Scroll as u8 || kind == NodeKind::Hscroll as u8) && shown(i)
+                }
+            })
+            .filter(|&i| self.page.element(i).is_none() || active(self.page, i))
+            .map(|i| instances[i].identity.0)
+            .collect()
     }
     pub fn reorderable_row(&self, i: usize) -> Option<(usize, usize)> {
         let instances = self.runtime.instances();

@@ -28,6 +28,10 @@ private func sanitizeViewFrame(_ frame: NSRect) -> NSRect {
     return NSMakeRect(x, y, w, h)
 }
 
+public protocol LoomBackgroundColorView: AnyObject {
+    var backgroundColor: CGColor { get set }
+}
+
 open class LoomHostView: NSView, LoomAppearanceView, LoomBackgroundColorView, LoomEventTransparentView {
     open override var wantsUpdateLayer: Bool { true }
     open var userInteractionEnabled = true
@@ -153,7 +157,6 @@ extension NSView {
 
 extension NSWindow {
     var hasOwnSheetOrMenu: Bool { !sheets.isEmpty }
-    public var coveredHeight: CGFloat { 0 }
 }
 
 enum LoomSwipeInput {
@@ -203,5 +206,21 @@ extension LoomView {
             guard !bar.isHidden, let window = bar.window, !header.isEmpty else { return header + children }
             return LoomView.readingOrder(children, (header, window.convertToScreen(bar.convert(bar.bounds, to: nil))))
         }
+    }
+}
+
+extension LoomPlatformView {
+    func isCoveredByViewAbove(at windowPoint: CGPoint) -> Bool {
+        let content = window?.contentView
+        var child: LoomPlatformView = self
+        while child !== content, let parent = child.superview {
+            let siblings = parent.subviews
+            if let index = siblings.lastIndex(where: { $0 === child }), index + 1 < siblings.count {
+                let pointInParent = parent.convert(windowPoint, from: nil)
+                for sibling in siblings[(index + 1)...] where sibling.hitTest(pointInParent) != nil { return true }
+            }
+            child = parent
+        }
+        return false
     }
 }

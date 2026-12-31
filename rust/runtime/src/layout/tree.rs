@@ -492,6 +492,10 @@ impl Tree {
         self.nodes.get(e as usize).is_some_and(|n| n.has(bit::LIVE))
     }
 
+    pub(super) fn free_count(&self) -> usize {
+        self.free.len()
+    }
+
     pub fn live_count(&self) -> usize {
         self.nodes.len() - self.free.len() - self.retired.len()
     }
@@ -1401,6 +1405,13 @@ impl Tree {
     pub fn has_unbuilt_rows(&self, e: u32) -> bool {
         self.is_lazy(e) && self.n(e).kids.len() < self.rows(e).count()
             || self.children(e).iter().any(|&c| self.has_unbuilt_rows(c))
+    }
+
+    pub(super) fn waits_for_rows(&self, row: u32) -> bool {
+        self.children(row).iter().any(|&c| {
+            self.n(c).kind.transparent() && !self.style(c).has(flag::HIDDEN)
+                && (self.is_lazy(c) && self.children(c).is_empty() && self.rows(c).count() > 0 || self.waits_for_rows(c))
+        })
     }
 }
 

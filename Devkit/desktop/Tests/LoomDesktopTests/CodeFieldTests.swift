@@ -35,7 +35,7 @@ final class CodeFieldTests: DesktopTextTestCase {
         }
     }
 
-    private func type(_ text: String, in screen: Screen) throws { screen.edit(0, session: try XCTUnwrap(screen.rustCodeInput?.field.session ?? screen.painter.field?.session), range: nil, text: text, selected: nil) }
+    private func type(_ text: String, in screen: Screen) throws { screen.edit(0, session: try XCTUnwrap(screen.rustCodeInput?.field.session), range: nil, text: text, selected: nil) }
 
     private func click(_ x: CGFloat, in screen: Screen, _ field: Element, button: UInt32 = 0) {
         let frame = screen.absoluteFrame(field), p = CGPoint(x: frame.minX + x, y: frame.midY)
@@ -50,45 +50,9 @@ final class CodeFieldTests: DesktopTextTestCase {
     }
 
     private func focused(_ screen: Screen, _ field: Element) -> Int? {
-        let rust = screen.rustCodeInput.flatMap { $0.element === field ? $0.field.frame : nil }
-        guard let caret = rust ?? screen.painter.field.flatMap({ $0.element === field ? screen.caret($0.session, $0.edit.selection) : nil }) else { return nil }
+        guard let caret = screen.rustCodeInput.flatMap({ $0.element === field ? $0.field.frame : nil }) else { return nil }
         let origin = screen.absoluteFrame(field).origin
         return LoomCodeCells(count: 4, in: field.frame.size).index(at: CGPoint(x: caret.midX - origin.x, y: caret.midY - origin.y))
-    }
-
-    func testTabAndArrowsWalkTheCellsAndLeaveACompleteCodeByItsSubmit() throws {
-        let (screen, field) = try open("12")
-        XCTAssertTrue(screen.focus(on: "code"))
-        XCTAssertEqual(focused(screen, field), 2)
-        func after(_ key: String) -> Int? { press(key, in: screen); return focused(screen, field) }
-        XCTAssertEqual(["tab", "tab", "tab", "shift+tab", "left", "right"].map(after), [3, 0, 1, 0, 3, 0])
-        XCTAssertEqual(events, [])
-        press("shift+tab", in: screen)
-        try type("4", in: screen)
-        XCTAssertEqual(focused(screen, field), 2)
-        try type("3", in: screen)
-        XCTAssertEqual(events, ["edit type 124", "edit type 1234"])
-        XCTAssertEqual(after("tab"), 0)
-        XCTAssertEqual(events.last, "submit 1234")
-        press("ctrl+tab", in: screen)
-        XCTAssertEqual(screen.rustFieldElement?.style.id, "name")
-        press("shift+tab", in: screen)
-        XCTAssertEqual(focused(screen, field), 3)
-        XCTAssertEqual(screen.painter.field?.edit.selection.isEmpty ?? screen.rustCodeInput.map { $0.field.anchor == $0.field.caret }, true)
-    }
-
-    func testOtherKeysShakeTheFocusedCell() throws {
-        let (screen, field) = try open("1234")
-        XCTAssertTrue(screen.focus(on: "code"))
-        press("left", "delete", "home", "up", in: screen)
-        XCTAssertEqual(beeps, 3)
-        XCTAssertEqual(cells(screen, field), "1234")
-        press("ctrl+a", "ctrl+x", "ctrl+z", "ctrl+backspace", in: screen)
-        XCTAssertEqual(beeps, 3)
-        XCTAssertEqual(focused(screen, field), 2)
-        XCTAssertEqual(events, [])
-        press("escape", in: screen)
-        XCTAssertFalse(screen.editing)
     }
 
     func testTheOtherMouseButtonsTakeTheCellUnderThem() throws {

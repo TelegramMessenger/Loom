@@ -40,7 +40,6 @@ public struct Affine: Equatable {
         return CGPoint(x: q.x, y: q.y)
     }
 
-    var isStraight: Bool { abs(b) < 1e-9 && abs(c) < 1e-9 && a > 0 && d > 0 }
     var isEven: Bool { abs(b) < 1e-9 && abs(c) < 1e-9 && a > 0 && abs(a - d) <= a * 1e-4 }
     var isMirrored: Bool { a * d < b * c }
     var magnitude: Double { abs(a * d - b * c).squareRoot() }
@@ -48,16 +47,6 @@ public struct Affine: Equatable {
     var zoom: Double? {
         guard a > 1e-3, abs(a - d) < 1e-6, abs(b) < 1e-6, abs(c) < 1e-6 else { return nil }
         return abs(a - 1) < 1e-6 ? 1 : a
-    }
-
-    func line(_ x: Double, _ y: Double, width: Double, rise: Double) -> (x: Double, y: Double, scale: Double) {
-        let across = hypot(a, b), down = hypot(c, d)
-        guard isMirrored || abs(across - down) > 1e-9 * max(across, down) else {
-            let p = apply(x, y)
-            return (p.x, p.y, magnitude)
-        }
-        let scale = min(across, down), middle = apply(x + width / 2, y - rise)
-        return (middle.x - scale * width / 2, middle.y + scale * rise, scale)
     }
 
     public var inverse: Affine? {

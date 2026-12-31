@@ -98,7 +98,7 @@ pub(super) fn flush() {
     if matches!(source, Source::Glide | Source::Fling) {
         step(at.x.into(), at.y.into(), 0., dy);
     } else {
-        input(|h| (h.scroll)(at.x.into(), at.y.into(), 0., dy, true));
+        input(|h| (h.scroll)(at.x.into(), at.y.into(), 0., dy, true, 0));
     }
 }
 
@@ -130,7 +130,7 @@ pub(in crate::desktop) fn drag_sheet(event: &gpui::TouchDragEvent, window: &mut 
     if STAGING.get() { return false; }
     let queued = NEXT.with_borrow(Option::clone);
     let Some(mut shown) = queued.clone().or_else(|| SHOWN.with_borrow(Option::clone))
-        .filter(|s| s.window == window.window_handle() && s.scene.handing_over() && s.paint == super::PaintState::Current && !s.private_scene && s.private_page.is_none())
+        .filter(|s| s.window == window.window_handle() && s.scene.handing_over() && s.paint == super::PaintState::Current && s.is_open())
     else { return false; };
     let time = frame_time(cx);
     let at = event.position;
@@ -173,7 +173,7 @@ pub(super) fn travel(event: &MouseMoveEvent, window: &Window, cx: &mut App) -> b
 }
 
 fn eligible(shown: &Shown, window: &Window) -> bool {
-    shown.paint == super::PaintState::Current && !shown.private_scene && shown.private_page.is_none() && shown.window == window.window_handle()
+    shown.paint == super::PaintState::Current && shown.is_open() && shown.window == window.window_handle()
         && shown.viewport == page_size(window) && shown.scale == window.scale_factor()
 }
 
@@ -332,7 +332,7 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
     use super::{TEST_TIME, capture_context, forget, install_hooks, screen};
     use gpui::{AnyWindowHandle, AppContext, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase, point, px, size};
     extern "C" fn glided(_: f32, _: f32, _: f32, dy: f32) -> bool {
-        scroll(0., 0., 0., dy, true);
+        scroll(0., 0., 0., dy, true, 0);
         dy != 0.
     }
     thread_local! { static MOVES: Cell<(usize, f32)> = const { Cell::new((0, 0.)) }; }
@@ -346,7 +346,7 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
         if kind == 1 || kind == 2 { PRESSES.set(PRESSES.get() + 1); }
         called();
     }
-    extern "C" fn scroll(_: f32, _: f32, _: f32, dy: f32, precise: bool) {
+    extern "C" fn scroll(_: f32, _: f32, _: f32, dy: f32, precise: bool, _: u32) {
         called();
         WHEEL_KIND.set(Some(precise));
         let (count, delta) = MOVES.get();
@@ -462,7 +462,7 @@ pub(in crate::desktop) fn move_scene(scene: stage::Scene, at: Point<Pixels>) -> 
     assert_eq!(MOVES.get(), (2, 5.));
     super::GLIDES_AFTER_LIFT.set(None);
     thread_local! { static LIFTS: Cell<usize> = const { Cell::new(0) }; }
-    extern "C" fn lifted(_: f64, _: f64) -> bool {
+    extern "C" fn lifted(_: f64, _: f64, _: super::LoomScrollState) -> bool {
         LIFTS.set(LIFTS.get() + 1);
         false
     }
@@ -594,7 +594,7 @@ fn pointer_travel_across_a_hosted_page_only_reports_an_action() {
     extern "C" fn mouse(kind: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
         if kind == 6 { ANSWERED.set(ANSWERED.get() + 1); } else { called(); }
     }
-    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) { called(); }
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) { called(); }
     extern "C" fn key(_: u32, _: u32, _: u32) { called(); }
     extern "C" fn draw(_: f32, _: f32, scale: f32, _: f64) {
         called();
@@ -602,7 +602,7 @@ fn pointer_travel_across_a_hosted_page_only_reports_an_action() {
         loom_host_page_begin();
         loom_host_page_child(c"body".into(), child, 0, false);
         loom_host_page_child(c"empty".into(), 0, 0, false);
-        loom_host_page_place(root, 200., 100., scale, 20., 10., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None);
+        loom_host_page_place(root, 200., 100., scale, 20., 10., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0);
     }
     let _guard = crate::desktop::media::tests::exclusive();
     forget();
@@ -726,7 +726,14 @@ fn a_page_with_an_empty_slot_keeps_its_child_bindings_through_refills() {
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[derive(Clone, Copy, PartialEq)]
-enum RowBinding { Plain, Reserved, Photo, Resized, Hosted, Icon, Vector, Button, Ring, Frames(bool), Redraw { night: bool, refresh: bool } }
+enum RowBinding { Plain, Linked, Reserved, Photo, Resized, Hosted, Icon, Vector, Button, Ring, Frames(bool), Cold, Redraw { night: bool, refresh: bool } }
+
+#[cfg(all(test, feature = "capture", feature = "desktop"))]
+#[test]
+fn a_scroll_refill_leaves_a_future_display_link_asleep_until_due() {
+    let linked = scroll_rows(Source::Wheel, false, false, false, false, RowBinding::Linked);
+    assert!(linked == check_rows(Source::Wheel, false, false));
+}
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[test]
@@ -738,6 +745,15 @@ fn decoded_frames_enter_new_rows_without_hosting_the_page_again() {
         assert_eq!(actual.len(), 5);
         assert!(expected == actual);
     }
+}
+
+#[cfg(all(test, feature = "capture", feature = "desktop"))]
+#[test]
+fn frames_that_are_not_decoded_yet_enter_new_rows_without_hosting_the_page_again() {
+    let expected = scroll_rows(Source::Drag, false, false, true, false, RowBinding::Cold);
+    let actual = scroll_rows(Source::Drag, false, false, false, false, RowBinding::Cold);
+    assert_eq!(actual.len(), 5);
+    assert!(expected == actual);
 }
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
@@ -824,7 +840,7 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
         static WHEELS: Cell<usize> = const { Cell::new(0) };
     }
     extern "C" fn version(_: char_p::Raw) -> RegisteredAsset { RegisteredAsset { version: 1, handle: 0 } }
-    extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32) -> HostPicture {
+    extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
         LOOKUPS.set(LOOKUPS.get() + 1);
         HostPicture { id: BADGE.get(), registered: true, width: 24., height: 24., ..HostPicture::default() }
     }
@@ -852,7 +868,7 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
         } else { Vec::new() };
         [b"LPI1".to_vec(), list(vec![settings, list(sizes), list(vec![]), list(moves)])].concat()
     }
-    extern "C" fn wheel(_: f32, _: f32, _: f32, dy: f32, _: bool) {
+    extern "C" fn wheel(_: f32, _: f32, _: f32, dy: f32, _: bool, _: u32) {
         called();
         let change = packet(dy, 360., 800., false);
         let answer = loom_bridge::loom_page_advance(PAGE.get(), change.as_ptr(), change.len());
@@ -877,7 +893,7 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
         if RESERVED.get() {
             assert!(super::loom_host_page_child(c"reserved".into(), 0, 0, false));
         }
-        loom_host_page_place(ROOT.get(), w, h, scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None);
+        loom_host_page_place(ROOT.get(), w, h, scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0);
         if PHOTO.get() != 0 {
             let (x, y, side) = (200. + INSET.get(), 3. + INSET.get(), 24. - 2. * INSET.get());
             media::loom_image_paint(PHOTO.get(), 0., x, y, side, side, x, y, side, side, 12., 12., 12., 12., 0, 1., 1., None);
@@ -911,6 +927,8 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
     } else if let RowBinding::Frames(dark) = binding {
         let rows = source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40, height: 24)"##, &format!(r#"Media("frames:badge{full}{dark}:loop:rate=30:tint").frame(width: 40, height: 24)"#));
         if dark { rows.replace("#ffffff", "#101820").replace("#eeeeee", "#212933") } else { rows }
+    } else if binding == RowBinding::Cold {
+        source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40, height: 24)"##, r#"Media("frames:cold:loop:rate=30:tint").frame(width: 40, height: 24)"#)
     } else if binding == RowBinding::Vector {
         source_text.replace(r##"Rect().fill("#0000ff")"##,
             r##"Svg("""<svg width="40" height="24"><path d="M0 0 H20 V24 H0Z" fill="#076d42"/></svg>""")"##)
@@ -966,6 +984,10 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
     cx.update_window(handle, |_, window, cx| {
         window.refresh();
         window.draw(cx).clear(cx);
+        if binding == RowBinding::Linked {
+            super::loom_host_link(1.);
+            super::settle(window, cx);
+        }
     }).unwrap();
     if photo { assert!(LOOKUPS.take() > 0); }
     if matches!(binding, RowBinding::Frames(_)) {
@@ -979,7 +1001,7 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
     }
     extern "C" fn glide(x: f32, y: f32, dx: f32, dy: f32) -> bool {
         if dy != 0. {
-            wheel(x, y, dx, dy, true);
+            wheel(x, y, dx, dy, true, 0);
             if FULL.get() { loom_host_page_begin(); }
             if ECHO.get() {
                 super::redraw_from_host(51);
@@ -988,7 +1010,7 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
         }
         dy != 0.
     }
-    extern "C" fn lift(_: f64, _: f64) -> bool {
+    extern "C" fn lift(_: f64, _: f64, _: super::LoomScrollState) -> bool {
         if BUSY.get() { super::redraw_from_host(51); }
         false
     }
@@ -1051,6 +1073,20 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
             assert_eq!(total(Work::Placed), total(Work::Refill));
             assert_eq!(total(Work::Gathered), if busy { 100 } else { 0 });
             assert_eq!(total(Work::Refill), 4);
+            if binding == RowBinding::Linked {
+                assert_eq!(super::LINKED.get(), Some(2. - super::EARLY));
+                assert!(super::LINK_TASK.with_borrow(Option::is_some));
+                assert_eq!(total(Work::Wake), 0);
+                assert_eq!(total(Work::Pace), 0);
+                continue;
+            }
+            frame_log::rested();
+            frame_log::system::open(false);
+        }
+        if binding == RowBinding::Linked && n == 200 {
+            assert_eq!(frame_log::total(frame_log::Work::Frame), 1);
+            assert_eq!(super::LINKED.get(), None);
+            assert!(super::LINK_TASK.with_borrow(Option::is_none));
             frame_log::rested();
             frame_log::system::open(false);
         }
@@ -1184,7 +1220,7 @@ fn applying_a_held_drag_in_a_frame_does_not_ask_for_a_second_frame() {
     extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {
         CALLS.set((CALLS.get().0 + 1, CALLS.get().1));
     }
-    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {
         CALLS.set((CALLS.get().0, CALLS.get().1 + 1));
         loom_host_redraw();
     }
@@ -1220,7 +1256,7 @@ fn a_press_stops_the_held_glide_and_its_late_trackpad_steps() {
     extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {}
     extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
     extern "C" fn key(_: u32, _: u32, _: u32) {}
-    extern "C" fn scroll(_: f32, _: f32, _: f32, dy: f32, _: bool) { MOVES.with_borrow_mut(|m| m.push((false, dy))); }
+    extern "C" fn scroll(_: f32, _: f32, _: f32, dy: f32, _: bool, _: u32) { MOVES.with_borrow_mut(|m| m.push((false, dy))); }
     extern "C" fn glide(_: f32, _: f32, _: f32, dy: f32) -> bool {
         MOVES.with_borrow_mut(|m| m.push((true, dy)));
         dy != 0.

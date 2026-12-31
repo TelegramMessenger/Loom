@@ -29,9 +29,9 @@ impl Screen {
         assert!(self.0.page.with_session(|session| session.apply_list_ops(ROWS, None, ops)).unwrap());
     }
 
-    fn drag(&mut self, from: i64, to: i64, profile: bool) {
+    fn drag(&mut self, from: i64, to: i64) {
         let list = Input::Int(self.list().0 as i64);
-        let query = [Input::Text("moveDisplayRow"), list, Input::Int(from), Input::Int(to), Input::Bool(false), Input::Bool(profile)];
+        let query = [Input::Text("moveDisplayRow"), list, Input::Int(from), Input::Int(to), Input::Bool(false)];
         assert_eq!(self.ask(&query)[0], 1);
     }
 
@@ -104,14 +104,14 @@ fn reordering_keeps_the_row_and_the_headers_and_heights_offscreen() {
     "#, &records(&rows));
     let row = view.row(2);
     let before = view.work();
-    view.drag(2, 5, false);
+    view.drag(2, 5);
     assert!(view.work() - before < 4096);
     view.layout();
     assert_eq!((view.row(5), view.words("item2").as_str()), (row, "5"));
     view.check(&[0, 3000, 4000], &[0, 3000, 4000], true);
     assert_eq!(view.heights()[3001], 41.);
     for (from, to, headers, heights) in [(3000, 4001, [0, 3999, 4001], [41., 40.]), (4001, 3000, [0, 3000, 4000], [40., 42.])] {
-        view.drag(from, to, false);
+        view.drag(from, to);
         view.layout();
         view.check(&headers, &headers, true);
         assert_eq!([3000, 4001].map(|row| view.heights()[row]), heights);
@@ -135,7 +135,11 @@ fn header_and_height_reads_are_metered_for_restricted_and_profiled_pages() {
         for profile in [false, cfg!(feature = "language-server")] {
             let mut view = Screen::host(&document, trust, &[(ROWS, Input::List(&records(&rows)))]);
             let before = view.work();
-            view.drag(20, 23, profile);
+            #[cfg(feature = "language-server")]
+            let probe = profile.then(loom_runtime::probe::Probe::start);
+            view.drag(20, 23);
+            #[cfg(feature = "language-server")]
+            drop(probe);
             let work = view.work() - before;
             if trust == Trust::App && !profile {
                 assert!(work < 80, "{work}");
@@ -241,4 +245,48 @@ fn a_header_condition_on_the_index_uses_the_new_positions() {
         view.layout();
         assert_eq!(view.current().sticky, sticky);
     }
+}
+
+#[test]
+fn a_row_held_over_a_taller_row_of_a_list_trades_places_once() {
+    let open = |heights: [i64; 3], at: f64| {
+        let mut stage = super::stage::Stage::open(r#"
+            state rows = []
+            ScrollView {
+                List(spacing: 0) {
+                    for r in rows key r.id {
+                        Image("p\(r.id)").fillWidth().frame(height: r.h)
+                    }.onMove { emit("moved", from, to) }
+                }
+            }.fillWidth().fillHeight()
+        "#);
+        let rows: Vec<_> = heights.iter().enumerate().map(|(id, &h)| [("id", Input::Int(id as i64)), ("h", Input::Int(h))]).collect();
+        let records: Vec<_> = rows.iter().map(|row| Input::Record(row)).collect();
+        stage.draw(0., &[("rows", Input::List(&records))]);
+        stage.press([50., at]);
+        stage
+    };
+    let drag = |stage: &mut super::stage::Stage, y: i64, row: &str| {
+        stage.touch(6, [50., y as f64], &[Input::Double(4.)]);
+        for _ in 0..2 {
+            stage.draw(stage.time + 0.5, &[]);
+        }
+        stage.pictures()[row].y
+    };
+    let mut down = open([57, 70, 57], 5.);
+    for y in 40..90 {
+        assert_eq!(drag(&mut down, y, "p1"), if y < 70 { 57. } else { 0. }, "down to {y}");
+    }
+    drag(&mut down, 75, "p1");
+    assert_eq!(down.release([50., 75.]), ["moved 0 1"]);
+    let mut up = open([70, 57, 57], 75.);
+    for y in (40..72).rev() {
+        assert_eq!(drag(&mut up, y, "p0"), if y >= 57 { 0. } else { 57. }, "up to {y}");
+    }
+    drag(&mut up, 5, "p0");
+    assert_eq!(up.release([50., 5.]), ["moved 1 0"]);
+    let mut past = open([57, 57, 70], 5.);
+    assert_eq!((drag(&mut past, 120, "p1"), drag(&mut past, 121, "p2")), (0., 114.));
+    drag(&mut past, 62, "p2");
+    assert_eq!(past.release([50., 62.]), ["moved 0 1"]);
 }

@@ -159,6 +159,39 @@ fn a_moved_row_rounds_the_corners_of_its_new_place_in_time() {
 }
 
 #[test]
+fn a_row_that_turns_back_rounds_its_corners_from_where_they_are() {
+    let mut rows = Rows::lift(&rows("VStack", false, ".clip().cornerRadius(9)").replace("[1, 2]", "[1, 2, 3, 4]"), false);
+    let top = |rows: &Rows| rows.row(1).card.unwrap().0.y - rows.row(1).frame.y;
+    rows.drag(at(50., 60.));
+    rows.view.frame_at(1.);
+    assert!(near(top(&rows), 0.));
+    rows.view.frame_at(1.1);
+    let shown = top(&rows);
+    assert!(shown < -20. && shown > -40., "{shown}");
+    rows.drag(at(50., 140.));
+    for (y, time, wanted) in [(140., 1.1, shown), (140., 1.28, -120.), (20., 1.28, -120.), (20., 1.46, 0.)] {
+        rows.drag(at(50., y));
+        rows.view.frame_at(time);
+        assert!(near(top(&rows), wanted), "{y} {time}: {}", top(&rows));
+    }
+}
+
+#[test]
+fn a_dragged_row_has_the_corners_of_its_card_where_a_path_put_it() {
+    let list = rows("VStack", false, ".offset(y: 200).scrollPath(offset: 0, at: [0, 200], y: [200, 0])");
+    let mut rows = Rows::open(&format!(r#"
+        ScrollView {{ Rect().frame(width: 10, height: 2000) }}.fillWidth().fillHeight()
+        VStack(spacing: 0) {{ {list} }}.clip().cornerRadius(10).offset(x: 50).scrollPath(offset: 0, at: [0, 200], x: [50, 0])
+    "#));
+    rows.view.scroll(at(250., 100.), 0., -200., true);
+    rows.view.frame_at(1.);
+    rows.press(at(50., 10.));
+    rows.drag(at(50., 50.));
+    rows.view.frame_at(3.);
+    assert_eq!(rows.row(1).card, Some((Frame { x: 0., y: 0., width: 100., height: 80. }, [10.; 4])));
+}
+
+#[test]
 fn a_control_that_follows_the_pointer_itself_keeps_the_press() {
     let kept = [
         (Kind::Toggle, "Toggle($on)"),
@@ -287,5 +320,36 @@ fn the_movable_range_stops_at_its_reach() {
     view.page.step(&[], &[], view.surface, &mut Host).unwrap();
     for (index, reach, range) in [(3, usize::MAX, Some(0..=5)), (3, 1, Some(2..=4)), (5, 1, Some(4..=5)), (6, 1, None)] {
         assert_eq!(view.page.movable_range_for_loop(list, index, reach).unwrap(), range, "{index} {reach}");
+    }
+}
+
+#[test]
+fn a_row_dragged_on_takes_the_corners_of_its_card_along_from_where_they_are() {
+    let card = rows("VStack", false, ".clip().cornerRadius(10).background(.surface)").replace("[1, 2]", "[1, 2, 3, 4]");
+    let curve = Curve::named("easeOut", 0.18, 0.);
+    let mut rows = Rows::lift(&card, false);
+    let mut top = |to: Option<f64>, time: f64| {
+        if let Some(y) = to { rows.drag(at(50., y)) }
+        rows.view.frame_at(1. + time);
+        let shown = rows.row(1);
+        shown.card.unwrap().0.y - shown.frame.y
+    };
+    assert!(near(top(Some(60.), 0.), 0.));
+    assert!(near(top(None, 0.09), -40. * curve.progress(0.09)));
+    let shown = top(None, 0.1);
+    assert!((-40. ..-20.).contains(&shown), "{shown}");
+    assert!(near(top(Some(140.), 0.1), shown));
+    assert!(near(top(None, 0.28), -120.));
+    assert!(near(top(Some(20.), 0.28), -120.));
+    assert!(near(top(None, 0.46), 0.));
+}
+
+#[test]
+fn a_held_row_is_not_cut_at_the_corners_of_its_card() {
+    for hold in [false, true] {
+        let mut rows = Rows::lift(&rows("VStack", hold, ".clip().cornerRadius(20).background(.surface)"), hold);
+        rows.drag(at(50., 50.));
+        rows.view.frame_at(3.);
+        assert_eq!(rows.row(1).card.is_none(), hold);
     }
 }

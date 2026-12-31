@@ -16,10 +16,6 @@ final class HostShell: WindowsBrowserShell {
 
     func openBrowserItem(_ uri: String, progID: String) { _ = loom_workspace_visit(uri, progID) }
 
-    func revealItems(_ paths: [String], inFolder folder: String) -> Bool {
-        loom_workspace_reveal(paths.map { URL(fileURLWithPath: $0, isDirectory: false).absoluteString }.joined(separator: "\n"))
-    }
-
     func openFolder(_ folder: String) { _ = openFile(folder) }
 
     func defaultProgID(forURLScheme scheme: String) -> String? {
@@ -38,12 +34,22 @@ final class HostShell: WindowsBrowserShell {
 }
 
 final class HostWorkspace: DesktopWorkspace {
-    private let windows: WindowsWorkspace
+    private let windows: WindowsWorkspace, program: String?
     private static let recycling = HostReplies<Result<[URL], Error>>()
 
-    init(_ windows: WindowsWorkspace) {
-        self.windows = windows
+    init(_ windows: WindowsWorkspace, program: String? = nil) {
+        (self.windows, self.program) = (windows, program)
         super.init(base: windows, browserScheme: "windows-browser", deliver: windows.deliver)
+    }
+
+    override func runningApplication(processIdentifier: Int32) -> PlatformRunningApplication? {
+        UInt32(exactly: processIdentifier).flatMap { HostRunningApplication(loom_process_find($0)) }
+    }
+    override var frontmostApplication: PlatformRunningApplication? { HostRunningApplication(loom_process_foreground()) }
+
+    override func becomeDefaultApplication(toOpenURLsWithScheme scheme: String) {
+        guard let program else { return super.becomeDefaultApplication(toOpenURLsWithScheme: scheme) }
+        HostDesktopEntries.register(executable: program, scheme: scheme, handlerFile: "org.telegram.LinkHandler." + scheme, handlerTitle: "Telegram")
     }
 
     override func openURI(_ uri: String) -> Bool { windows.openURI(uri) }
@@ -53,6 +59,12 @@ final class HostWorkspace: DesktopWorkspace {
         DispatchQueue.global(qos: .userInitiated).async { super.openDocumentOrReveal(file) }
     }
 
+    override func iconImage(forFile path: String, pixelSize: CGSize) -> PlatformImage? {
+        path.utf8.contains(0) ? nil : shellImage(loom_shell_file_icon(path, Double(pixelSize.width), Double(pixelSize.height)))
+    }
+    override func iconImage(forFileExtension ext: String, pixelSize: CGSize) -> PlatformImage? {
+        ext.utf8.contains(0) ? nil : shellImage(loom_shell_type_icon(ext, Double(pixelSize.width), Double(pixelSize.height)))
+    }
     override func openLocalFile(_ url: URL) -> Bool { loom_workspace_open(url.absoluteString, true) }
     override func openFile(_ path: String) -> Bool { !path.utf8.contains(0) && loom_workspace_open(path, false) }
     override func activateFileViewerSelecting(_ urls: [URL]) {

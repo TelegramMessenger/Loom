@@ -271,6 +271,7 @@ pub struct FieldLabel {
     pub color: Rgba,
     pub suffix: Option<(usize, Rgba)>,
     pub align: Align,
+    pub hint: bool,
 }
 
 impl FieldLabel {
@@ -418,11 +419,11 @@ impl FieldLabel {
             Align::Start
         };
         if populated {
-            area = Frame {
-                width: layer.frame.width,
-                height: layer.frame.height,
-                ..Default::default()
-            };
+            let (width, height) = (layer.frame.width, layer.frame.height);
+            area = layout.token_state(layer.instance).map_or(Frame { width, height, ..Default::default() }, |state| {
+                let at = state.hint_area;
+                Frame { x: at.x, y: at.y - state.offset, width: (width - at.x - 5.).max(0.), height: 16. }
+            });
         } else if token {
             area = super::tokens::empty_input(
                 layer.frame.width,
@@ -441,17 +442,18 @@ impl FieldLabel {
             if bare && hint {
                 return Ok(None);
             }
+            let rests = hint && active.is_none();
             let frames = super::search::Layout {
                 size: super::Point {
                     x: layer.frame.width,
                     y: layer.frame.height,
                 },
                 clear_size: super::Point { x: 16., y: 16. },
-                left: !hint,
+                left: !rests,
                 bare_insets: bare.then_some((padding.leading, padding.trailing)),
                 ..Default::default()
             };
-            let (found, natural) = frames.label_area(hint, rtl);
+            let (found, natural) = frames.label_area(rests, rtl);
             area = found;
             if !follows_text {
                 align = natural;
@@ -493,6 +495,7 @@ impl FieldLabel {
                 ..area
             },
             align,
+            hint,
         }))
     }
 }
@@ -700,5 +703,23 @@ mod tests {
         assert_eq!(lines.limit(), usize::MAX);
         lines.placeholder_limit = Some(2);
         assert_eq!(lines.limit(), 2);
+    }
+
+    #[test]
+    fn dots_have_appkit_metrics() {
+        let mut lines = FieldLines {
+            masked: false,
+            kind: Kind::TextField,
+            multiline: false,
+            placeholder_limit: None,
+        };
+        assert!(lines.dots(13., 400.).is_none());
+        lines.masked = true;
+        for (size, weight, diameter, rise) in [(13., 400., 5.54, 4.58), (17., 400., 7.24, 5.99), (13., 700., 6.39, 4.58)] {
+            let dots = lines.dots(size, weight).unwrap();
+            assert!((dots.diameter - diameter).abs() <= 0.02, "{size} {weight}: {}", dots.diameter);
+            assert!((dots.rise - rise).abs() <= 0.02, "{size} {weight}: {}", dots.rise);
+            assert!(dots.kern > 0., "{size} {weight}: {}", dots.kern);
+        }
     }
 }

@@ -1,3 +1,4 @@
+import CLoomBridge
 import Foundation
 import LoomApp; import LoomCore
 
@@ -636,7 +637,7 @@ public final class TextSystem: TextMeasurer {
 
     func box(_ s: borrowing Style, font: FontSpec, foreground: ColorRef?, maxWidth: CGFloat) -> TextBox {
         let width = TextSystem.width(maxWidth), (k, hosted) = resolveHost(key(s, font: font, foreground: foreground))
-        return hosted ?? resolveBox(k, width: width)
+        return (hosted ?? resolveBox(k, width: width)).piece(for: s.glyphRange)
     }
 
     private func box(_ e: Element, key k: TextKey, width: CGFloat) -> TextBox {
@@ -1005,21 +1006,6 @@ public final class TextSystem: TextMeasurer {
         }
     }
 
-    private struct KeptLines: LoomFlowBreaking {
-        let breaker: LoomTypesetter.Breaker
-        let box: TextBox?
-        var length: Int { breaker.length }
-
-        func suggestedCount(at start: Int, width: CGFloat) -> Int { breaker.suggestedCount(at: start, width: width) }
-        func count(at start: Int, width: CGFloat) -> Int { breaker.count(at: start, width: width) }
-        func line(at start: Int, count: Int) -> LoomShapedLine { box?.line(at: start, count: count) ?? breaker.line(at: start, count: count) }
-
-        func rest(at start: Int) -> LoomShapedLine {
-            if let source = box?.truncationSource, source.characterRange == NSRange(location: start, length: length - start) { return source }
-            return breaker.rest(at: start)
-        }
-    }
-
     private struct PreparedLabel {
         let key: TextKey
         let theme: LoomTheme
@@ -1162,7 +1148,7 @@ public final class TextSystem: TextMeasurer {
         var hiddenBackground = false
         var hasImages = false
         var quoteRanges: [(range: NSRange, quote: LoomQuote)] = []
-        var richHasStrike: Bool?
+        var strikes = k.strike
         var richUsedInks: [Int]?
         var string: LoomCoreTextBackend.Label
         if case let .spans(parsed) = k.spans, parsed.isPlain, k.markdown.isEmpty {
@@ -1189,7 +1175,7 @@ public final class TextSystem: TextMeasurer {
             backgroundInks = built.backgroundInks
             inks = built.inks
             hiddenBackground = built.hiddenBackground
-            richHasStrike = built.hasStrike
+            strikes = strikes || built.hasStrike
             richUsedInks = built.usedInks
             quoteRanges = rich.quotes
         } else if !k.markdown.isEmpty, LoomMarkdown.needsParsing(k.text, bold: k.markdown != LoomMarkdown.linksOnly) {
@@ -1199,7 +1185,6 @@ public final class TextSystem: TextMeasurer {
         } else {
             string = attrs.label(k.text)
         }
-        let strikes = !inks.isEmpty && (k.strike || (richHasStrike ?? (string.length > 0 && string.hasStrike)))
         var legacyStrikes: [LoomLegacyStrike] = []
         if k.legacyStrike, string.length > 0 {
             (string, legacyStrikes) = string.extractingStrikes(base: base.0)
@@ -1312,7 +1297,6 @@ public final class TextSystem: TextMeasurer {
         }
         let breaker = sharedBreaker(from: flow.start, paragraphStart: paragraphStart)
         let before = prepared.quoteRanges.isEmpty && !prepared.hasImages && before?.string.isEqual(to: string.string) == true ? before : nil
-        let mode = LoomCoreTextBackend.truncation(k.truncation)
         let lines: [LoomShapedLine], origins: [CGPoint], size: CGSize, truncated: Bool, truncationSource: LoomShapedLine?
         var quoteBoxes: [TextQuote] = []
         if !prepared.quoteRanges.isEmpty {
@@ -1321,18 +1305,8 @@ public final class TextSystem: TextMeasurer {
             size = CGSize(width: ceil(q.width), height: lines.isEmpty ? prepared.grid.advance : q.height)
             origins = quoteBoxes.isEmpty ? LoomTextFlow.aligned(q.lines, q.origins, width: size.width, k.align, natural: k.naturalAlignment) : q.origins
         } else {
-            let breakWidth = k.truncation == TextKey.balance && prepared.limit == Int.max ? breaker.balancedWidth(width) : width
-            let kept = KeptLines(breaker: breaker, box: before)
-            flow.wrap(kept, breakWidth: breakWidth, limit: prepared.limit, clips: k.truncation == TextKey.clip) { start, count, lineWidth in
-                let rest: LoomShapedLine
-                if start == 0, let measuredLine {
-                    rest = measuredLine
-                } else if start == 0, exceedsWidth, let natural, let line = natural.lines.first, natural.key.text.utf8.elementsEqual(k.text.utf8) {
-                    rest = line
-                } else {
-                    rest = kept.rest(at: start)
-                }
-                func token() -> LoomShapedLine {
+            if flow.start < length {
+                func token(at index: Int) -> LoomShapedLine {
                     var tokenAttributes = attrs
                     if prepared.usesNativeFont && (!prepared.inks.isEmpty || prepared.nativeTruncationInk != nil) {
                         var inks = prepared.inks
@@ -1340,16 +1314,35 @@ public final class TextSystem: TextMeasurer {
                         if let nativeTruncationInk = prepared.nativeTruncationInk {
                             ink = TextSystem.ink(nativeTruncationInk, "text", &inks)
                         } else {
-                            let index = min(length - 1, breaker.clusterEnd(at: start, width: lineWidth))
                             ink = string.truncationInk(near: index)
                         }
                         tokenAttributes.setInk(ink, color: theme.color(inks[ink].ref, default: inks[ink].fallback))
                     }
                     return truncationToken(font: base.0, attributes: tokenAttributes)
                 }
-                let line = breaker.paragraphEndLine(from: start, maxWidth: lineWidth, truncation: mode, token: token)
-                    ?? LoomTypesetter.truncate(rest, maxWidth: lineWidth, truncation: mode, token: token, unfitted: { _ in breaker.line(at: start, count: count) }).line
-                return (line, rest)
+                var ask = LoomLabelAsk()
+                (ask.start, ask.length, ask.width, ask.indent, ask.above) = (flow.start, -1, Double(width), Double(indent.width), flow.lines.count)
+                ask.stack = LoomLabelStack(limit: prepared.limit == Int.max ? 0 : prepared.limit, mode: LoomTextLineMode.standard.rawValue, wraps: false)
+                (ask.truncation, ask.cutsOnlyWhenTextRemains, ask.keepsWidestLine) = (k.truncation, true, true)
+                #if LOOM_PORTABLE && !canImport(CoreText)
+                let rowCount = prepared.limit < Int.max ? prepared.limit : max(1, min(length, 64))
+                if let laid = breaker.lay(ask, rows: rowCount, places: length - flow.start + 8, mark: { index, _ in token(at: index) }) {
+                    flow.append(laid.lines, truncated: laid.answer.truncated, source: laid.source)
+                }
+                #else
+                var known = before.map { $0.truncated ? Array($0.lines.dropLast()) : $0.lines } ?? []
+                if let source = before?.truncationSource { known.append(source) }
+                if flow.start == 0 {
+                    if let measuredLine {
+                        known.append(measuredLine)
+                    } else if exceedsWidth, let natural, let line = natural.lines.first, natural.key.text.utf8.elementsEqual(k.text.utf8) {
+                        known.append(line)
+                    }
+                }
+                if let laid = breaker.lay(ask, known: known, makeMark: { index, _ in token(at: index) }) {
+                    flow.append(laid.lines, truncated: laid.found.truncated, source: laid.source)
+                }
+                #endif
             }
             flow.align(k.align, natural: k.naturalAlignment)
             (lines, origins, size, truncated, truncationSource) = (flow.lines, flow.origins, flow.size, flow.truncated, flow.truncationSource)

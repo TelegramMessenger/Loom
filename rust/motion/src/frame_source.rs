@@ -92,6 +92,17 @@ struct Pictures<P> {
     visible: bool,
 }
 
+impl<P> Pictures<P> {
+    fn late(&self, clip: &Clip, shown: Option<usize>, wanted: usize, repeats: bool) -> Option<usize> {
+        let (range, length) = (clip.first..=clip.last, clip.last - clip.first + 1);
+        let behind = |at: usize| (wanted + length).saturating_sub(at) % length;
+        self.latest.filter(|at| {
+            self.frames.contains_key(at) && range.contains(at) && (repeats || *at <= wanted)
+                && shown.filter(|own| range.contains(own)).is_none_or(|own| behind(*at) < behind(own))
+        })
+    }
+}
+
 impl<P> Default for Pictures<P> {
     fn default() -> Self {
         Self { frames: HashMap::new(), players: Vec::new(), asked: None, latest: None, on_screen: None, failed: false, tintable: false, loops: false, identical_frames: false, total: 0, used: 0., visible: false }
@@ -100,7 +111,7 @@ impl<P> Default for Pictures<P> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum ClockId {
-    Shared(String),
+    Shared(u64, String),
     Own(u64, u64),
 }
 
@@ -284,7 +295,7 @@ impl<P> FrameStore<P> {
         let pictures = self.pictures.entry(frame.clone()).or_default();
         pictures.used = now;
         shown.tintable = pictures.tintable;
-        let id = if source.repeats() { ClockId::Shared(name.to_owned()) } else { ClockId::Own(owner, element.1) };
+        let id = if source.repeats() { ClockId::Shared(owner, name.to_owned()) } else { ClockId::Own(owner, element.1) };
         if matches!(id, ClockId::Own(..)) && self.elements.get(&element).is_some_and(|known| known.frame.key != frame.key) {
             self.clocks.remove(&id);
         }
@@ -294,6 +305,9 @@ impl<P> FrameStore<P> {
         let mut has_failed = self.elements.get(&element).is_some_and(|known| known.has_failed && known.frame.key == frame.key);
         let mut ahead = Vec::new();
         let mut total = None;
+        let in_clip = |at: usize, count| source.range(count).is_some_and(|range| {
+            source.resting(range).map_or((range.0..=range.1).contains(&at), |still| at == still)
+        });
         if let SourceState::Ready(info, timeline) = &opened.state
             && let Some(range @ (first, _)) = source.range(info.frames)
         {
@@ -322,7 +336,7 @@ impl<P> FrameStore<P> {
             } else {
                 let clock = self.clocks.entry(id.clone()).or_default();
                 let media = match &clock.shown {
-                    Some(media) if clock.at == now => media.clone(),
+                    Some(media) if clock.at == now && matches!(id, ClockId::Shared(..)) => media.clone(),
                     _ => {
                         let media = clock.clock.show(&source, timeline, now, self.is_active);
                         (clock.at, clock.shown) = (now, Some(media.clone()));
@@ -350,23 +364,28 @@ impl<P> FrameStore<P> {
                     && (pictures.frames.len() == info.frames || pictures.frames.len() >= steps
                         && (first..=range.1).step_by(every).all(|at| pictures.frames.contains_key(&at))));
             } else {
-                let shared = pictures.latest.filter(|latest| pictures.frames.contains_key(latest)).or(pictures.on_screen);
-                index = index.filter(|own| pictures.frames.contains_key(own)).or(shared.filter(|_| source.repeats()));
+                let available = |at: &usize| in_clip(*at, pictures.total) && pictures.frames.contains_key(at);
+                index = index.filter(available);
+                index = pictures.late(&clip, index, wanted, source.repeats()).filter(available).or(index)
+                    .or(pictures.on_screen.filter(|at| source.repeats() && available(at)));
                 shown.moves = plays && index.is_some() && !waits && !pictures.failed;
             }
             if let Some(clip) = kept { clip.hold(&mut ahead); }
         }
         if total.is_none() {
-            let starts = |at: &usize| source.repeats() || source.has("still") || source.has("last") || *at == 0;
-            index = pictures.on_screen.filter(|at| pictures.frames.contains_key(at) && starts(at));
+            let resting = source.range(pictures.total).and_then(|range| source.resting(range));
+            index = resting.or_else(|| pictures.on_screen.filter(|at| {
+                in_clip(*at, pictures.total) && (source.repeats() || *at == 0)
+            })).filter(|at| pictures.frames.contains_key(at));
         }
         pictures.on_screen = index.or(pictures.on_screen);
         let is_gone = matches!(opened.state, SourceState::Failed) || pictures.failed && pictures.frames.is_empty();
         let is_broken = matches!(opened.state, SourceState::Failed) || pictures.failed;
         let picture = index.map(|index| (frame.clone(), index)).or_else(|| {
             let (old, at) = self.elements.get(&element)?.picture.clone()?;
-            let is_there = self.pictures.get(&old).is_some_and(|pictures| pictures.frames.contains_key(&at));
-            ((old.key == frame.key || source.has("keep") && !is_gone) && is_there).then_some((old, at))
+            let cached = self.pictures.get(&old)?;
+            let same_clip = old.key == frame.key && in_clip(at, cached.total);
+            ((same_clip || source.has("keep") && !is_gone) && cached.frames.contains_key(&at)).then_some((old, at))
         });
         shown.index = picture.as_ref().map(|picture| picture.1);
         if let Some((old, _)) = &picture {
@@ -404,6 +423,7 @@ impl<P> FrameStore<P> {
     pub fn close(&mut self, owner: u64) {
         self.release_reels(owner);
         self.turns.remove(&owner);
+        self.clocks.retain(|id, _| !matches!(id, ClockId::Shared(page, _) if *page == owner));
         self.refused.retain(|&(of, _), _| of != owner);
         self.elements.retain(|&(of, _), _| of != owner);
         self.sweep();
@@ -477,7 +497,7 @@ impl<P> FrameStore<P> {
             }
             match id {
                 ClockId::Own(..) => visible,
-                ClockId::Shared(name) => frame_key(name)
+                ClockId::Shared(_, name) => frame_key(name)
                     .and_then(|key| sources.get(key))
                     .is_some_and(|source| now - source.used <= KEEP_SECONDS),
             }
@@ -575,16 +595,6 @@ impl<P> FrameStore<P> {
             SourceState::Ready(info, _) => Some(info),
             _ => None,
         }
-    }
-
-    pub fn fully_decoded(&self, name: &str, [width, height]: [u32; 2]) -> bool {
-        let Some(key) = frame_key(name) else { return false };
-        let Some(info) = self.info(key) else { return false };
-        self.pictures.iter().any(|(frame, pictures)| {
-            frame.width == width && frame.height == height && frame.key == key
-                && !pictures.failed && pictures.asked.is_none() && pictures.total == info.frames
-                && pictures.frames.len() == info.frames
-        })
     }
 
     pub fn deliver_with(&mut self, request: u64, row_bytes: usize, bytes: &[u8], make: impl FnMut(&FrameKey, &[u8]) -> Option<P>) -> bool {
@@ -744,7 +754,7 @@ impl<P> FrameStore<P> {
 
     pub fn retain_clip(&mut self, owner: u64, element: u64) -> bool {
         let Some(item) = self.elements.get_mut(&(owner, element)) else { return false };
-        if matches!(item.clock, ClockId::Shared(_)) { return false; }
+        if matches!(item.clock, ClockId::Shared(..)) { return false; }
         let Some(clip) = self.clocks.get_mut(&item.clock).and_then(|clock| clock.clip.as_mut()) else { return false };
         let Some(pictures) = self.pictures.get_mut(&item.frame) else { return false };
         clip.retained = false;
@@ -792,7 +802,7 @@ impl<P> FrameStore<P> {
 
     pub fn start_loop(&mut self, owner: u64, element: u64, now: f64) -> Option<bool> {
         let item = self.elements.get(&(owner, element))?;
-        let ClockId::Shared(name) = &item.clock else { return None };
+        let ClockId::Shared(_, name) = &item.clock else { return None };
         if item.picture.is_some() || self.info(&item.frame.key).is_none() { return None; }
         let (name, width, height) = (name.clone(), item.frame.width, item.frame.height);
 
@@ -806,8 +816,8 @@ impl<P> FrameStore<P> {
 
     pub fn shares_loop(&self, owner: u64, element: u64) -> bool {
         let Some(item) = self.elements.get(&(owner, element)) else { return false };
-        if matches!(item.clock, ClockId::Shared(_)) {
-            return self.elements.values().all(|other| other.frame != item.frame || other.clock == item.clock);
+        if matches!(item.clock, ClockId::Shared(..)) {
+            return self.elements.iter().all(|(&(page, _), other)| page != owner || other.frame != item.frame || other.clock == item.clock);
         }
         let Some((frame, _)) = &item.picture else { return false };
         if frame != &item.frame || !self.pictures.get(frame).is_some_and(|p| !p.failed && p.asked.is_none() && p.frames.len() == p.total) {
@@ -847,14 +857,16 @@ impl<P> FrameStore<P> {
         let request = self.request;
         let item = self.elements.get_mut(&(owner, element))?;
         let pictures = self.pictures.get_mut(&item.frame)?;
+        let clip = self.clocks.get(&item.clock).and_then(|clock| clock.clip);
         if pictures.frames.len() < pictures.total && !pictures.failed {
-            let clip = self.clocks.get(&item.clock)?.clip?;
+            let clip = clip?;
             if !clip.retained {
-                clip.upcoming(index, wait.is_finite(), matches!(item.clock, ClockId::Shared(_)), &item.frame, pictures,
+                clip.upcoming(index, wait.is_finite(), matches!(item.clock, ClockId::Shared(..)), &item.frame, pictures,
                     &mut item.ahead, &mut self.request, &mut self.asks);
             }
         }
-        if pictures.frames.contains_key(&index) {
+        let arrived = pictures.frames.contains_key(&index).then_some(index);
+        if let Some(index) = arrived.or_else(|| pictures.late(&clip?, item.index, index, matches!(item.clock, ClockId::Shared(..)))) {
             item.index = Some(index);
             if let Some((frame, last)) = &mut item.picture && *frame == item.frame { *last = index; }
         }
@@ -867,7 +879,7 @@ impl<P> FrameStore<P> {
         let info = self.info(&item.frame.key)?;
         let clip = clock.clip?;
         let (first, last, every) = (clip.first, clip.last, clip.step);
-        if matches!(item.clock, ClockId::Shared(_)) {
+        if matches!(item.clock, ClockId::Shared(..)) {
             let pictures = self.pictures.get(&item.frame)?;
             if pictures.identical_frames && pictures.frames.len() == pictures.total { return None; }
             if resident && !(first..=last).step_by(every).all(|at| pictures.frames.contains_key(&at)) { return None; }
@@ -888,6 +900,10 @@ impl<P> FrameStore<P> {
         let element = self.elements.get(&(owner, element))?;
         let (frame, index) = element.picture.as_ref()?;
         self.pictures.get(frame)?.frames.get(index).map(|(pixels, _)| pixels)
+    }
+
+    pub fn is_asking(&self) -> bool {
+        !self.asks.is_empty()
     }
 
     pub fn take_ask(&mut self) -> Option<FrameAsk> {
@@ -966,21 +982,6 @@ mod tests {
             host.log();
             host
         }
-    }
-
-    #[test]
-    fn refills_need_the_decoded_source_at_the_requested_size() {
-        let name = "frames:a:once:count=2:end=first:rate=30:tint";
-        let mut host = Host::started(2, 10, name);
-        assert!(!host.store.fully_decoded(name, [8, 8]));
-        host.see(0., &[(1, name)]);
-        assert!(!host.store.fully_decoded(name, [8, 8]));
-        assert!(host.answer());
-        assert!(host.store.fully_decoded(name, [8, 8]));
-        assert!(!host.store.fully_decoded(name, [8, 9]));
-        assert!(!host.store.fully_decoded("frames:b:once", [8, 8]));
-        host.store.retain_pixels(|_| false);
-        assert!(!host.store.fully_decoded(name, [8, 8]));
     }
 
     #[test]
@@ -1410,6 +1411,26 @@ mod tests {
     }
 
     #[test]
+    fn an_inactive_page_does_not_stop_a_resident_loop_on_another_page() {
+        let mut host = Host::started(3, 10, LOOP);
+        host.see(1., &[(1, LOOP)]);
+        assert!(host.answer());
+        host.see(1., &[(1, LOOP)]);
+        host.store.begin(5, 1.05, false, false);
+        assert!(!host.store.show(5, 1, LOOP, 8, 8, true).moves);
+        host.store.end(5);
+        assert!(host.store.loop_frame(5, 1, 1.15).is_none());
+        assert!(host.store.shares_loop(0, 1));
+        assert_eq!(host.store.bytes(), 3 * 8 * 8 * 4);
+        let (picture, wait) = host.store.loop_frame(0, 1, 1.15).unwrap();
+        assert_eq!(picture.bytes[0], 1);
+        assert!(wait.is_finite());
+        assert!(host.store.take_ask().is_none());
+        host.store.close(5);
+        assert_eq!(host.store.clocks.len(), 1);
+    }
+
+    #[test]
     fn pages_share_a_source_and_one_page_does_not_hide_another() {
         let mut host = Host::started(30, 30, LOOP);
         host.see(0.001, &[(1, LOOP)]);
@@ -1563,6 +1584,99 @@ mod tests {
         assert!(store.bytes() <= 31 * 600 * 600 * 4, "{}", store.bytes());
     }
 
+    fn late_store(name: &str) -> FrameStore {
+        let mut store: FrameStore = FrameStore::default();
+        pass(&mut store, 0., &[(0, name, 600)]);
+        store.opened("a", FrameInfo { width: 600, height: 600, frames: 60, rate: 60, tintable: false });
+        pass(&mut store, 0., &[(0, name, 600)]);
+        answer(&mut store);
+        store
+    }
+
+    #[test]
+    fn a_clip_whose_pictures_arrive_late_plays_and_ends_once_on_its_last_picture() {
+        let once = "frames:a:once";
+        let mut store = late_store(once);
+        let (mut shown, mut ends) = (vec![0], 0);
+        for tick in 0..80 {
+            let now = f64::from(tick) / 30.;
+            let picture = pass(&mut store, now, &[(0, once, 600)]).remove(0);
+            let index = picture.index.expect("a picture stays");
+            assert!(index >= shown[shown.len() - 1] && index as f64 <= now * 60., "tick {tick}: {shown:?} {index}");
+            shown.push(index);
+            ends += picture.events.iter().filter(|event| matches!(event, MediaEvent::Ended { .. })).count();
+            assert_eq!(ends, usize::from(tick >= 30), "tick {tick}");
+            if !(28..40).contains(&tick) { answer(&mut store); }
+            assert_eq!(index == 59, tick > 41, "tick {tick}: {index}");
+        }
+        shown.dedup();
+        assert!(shown.len() > 20, "{shown:?}");
+        assert!(store.take_ask().is_none());
+    }
+
+    #[test]
+    fn a_streamed_loop_shows_the_pictures_that_arrive_late() {
+        let mut store = late_store(LOOP);
+        pass(&mut store, 0., &[(0, LOOP, 600)]);
+        let mut shown = HashSet::new();
+        for tick in 1..30 {
+            store.stream_frame(0, 0, f64::from(tick) / 30.).expect("a picture stays");
+            shown.insert(store.elements[&(0, 0)].index);
+            answer(&mut store);
+        }
+        assert!(shown.len() > 20, "{shown:?}");
+    }
+
+    #[test]
+    fn a_clip_of_a_few_pictures_never_shows_one_of_the_whole_loop_beside_it() {
+        for clip in ["frames:a:once:from=30:to=40", "frames:a:loop:from=30:to=40"] {
+            for is_streamed in [false, true] {
+                let mut store = late_store(LOOP);
+                let (mut shown, own) = (Vec::new(), |at: &usize| (30..=40).contains(at));
+                for tick in 1..90 {
+                    let now = f64::from(tick) / 30.;
+                    let drawn = if is_streamed && shown.last().is_some_and(own) {
+                        store.stream_frame(0, 0, now);
+                        store.stream_frame(0, 1, now);
+                        store.elements[&(0, 1)].index
+                    } else {
+                        pass(&mut store, now, &[(0, LOOP, 600), (1, clip, 600)]).remove(1).index
+                    };
+                    shown.extend(drawn);
+                    answer(&mut store);
+                }
+                let start = shown.iter().position(own).expect("a picture of its own");
+                assert!((start == 0 || clip.contains("loop")) && shown[start..].iter().all(own), "{clip} {is_streamed}: {shown:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn changing_a_one_shot_range_in_the_same_tick_starts_at_its_own_frame() {
+        let first = (1, "frames:a:once");
+        let mut host = Host::started(8, 30, first.1);
+        host.see(0., &[first]);
+        assert!(host.answer());
+        assert_eq!(host.see(1., &[first]), [Some(0)]);
+        assert_eq!(host.see(1., &[(1, "frames:a:once:from=2")]), [Some(2)]);
+    }
+
+    #[test]
+    fn a_waiting_loop_never_borrows_a_frame_outside_its_clip() {
+        let first = (1, "frames:a:loop:to=3");
+        let second = (2, "frames:a:loop:from=4");
+        let mut host = Host::started(8, 30, first.1);
+        host.see(0., &[first]);
+        assert!(host.answer());
+        assert_eq!(host.see(0., &[first, second]), [Some(0), None]);
+        assert_eq!(host.see(0., &[(1, second.1), second]), [None, None]);
+        assert!(host.answer());
+        assert_eq!(host.see(0.01, &[first, second]), [Some(0), Some(4)]);
+        host.see(0.02, &[]);
+        host.see(60., &[]);
+        assert_eq!(host.see(61., &[first, second]), [None, Some(4)]);
+    }
+
     #[test]
     fn a_late_copy_never_shows_the_frame_of_another() {
         let once = "frames:a:once";
@@ -1633,6 +1747,23 @@ mod tests {
         pass(&mut store, 0.03, &[(3, "frames:d:loop", 8)]);
         pass(&mut store, 0.04, &[]);
         assert_eq!(asked(&mut store), ["close d"]);
+    }
+
+    #[test]
+    fn reopening_a_still_uses_only_the_requested_frame() {
+        let mut host = Host::started(8, 10, LOOP);
+        host.see(0., &[(1, LOOP)]);
+        assert!(host.answer());
+        assert_eq!(host.see(1., &[(1, LOOP)]), [Some(0)]);
+        assert_eq!(host.see(1.15, &[(1, LOOP)]), [Some(1)]);
+        host.see(1.2, &[]);
+        host.see(5., &[]);
+        let stills = [(2, "frames:a:still"), (3, "frames:a:still:end=last")];
+        assert_eq!(host.see(6., &stills), [Some(0), None]);
+        host.open();
+        assert_eq!(host.see(6.1, &stills), [Some(0), None]);
+        assert!(host.answer());
+        assert_eq!(host.see(6.2, &stills), [Some(0), Some(7)]);
     }
 
     #[test]

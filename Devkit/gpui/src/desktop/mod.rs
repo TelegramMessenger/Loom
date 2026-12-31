@@ -22,6 +22,9 @@ mod assistive;
 #[cfg(target_os = "windows")]
 mod capabilities;
 #[cfg(target_os = "windows")]
+#[path = "capture_devices/windows.rs"]
+mod capture_devices;
+#[cfg(target_os = "windows")]
 mod hello;
 #[cfg(target_os = "windows")]
 mod passkey_creation;
@@ -31,6 +34,8 @@ mod inherited;
 mod dialog_rules;
 #[cfg(target_os = "windows")]
 mod dialogs;
+#[cfg(target_os = "windows")]
+mod arrangement;
 #[cfg(target_os = "windows")]
 mod displays;
 mod backdrop;
@@ -57,9 +62,14 @@ mod file_types;
 mod files;
 #[cfg(target_os = "linux")]
 mod icon_theme;
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
 mod test_folder;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod desktop_program;
 #[cfg(target_os = "linux")]
+mod entries;
+#[cfg(target_os = "windows")]
+#[path = "entries/windows.rs"]
 mod entries;
 #[cfg(target_os = "linux")]
 mod fprint;
@@ -81,8 +91,6 @@ mod layouts;
 mod location;
 #[cfg(feature = "capture")]
 mod lifecycle;
-#[cfg(all(feature = "capture", any(target_os = "windows", target_os = "linux")))]
-mod proof_png;
 mod loom_shader;
 mod media;
 #[cfg(target_os = "linux")]
@@ -118,8 +126,12 @@ mod movie;
 mod notifications;
 #[cfg(target_os = "windows")]
 mod notify_icon;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod now_playing;
 #[cfg(target_os = "linux")]
 mod player;
+#[cfg(feature = "desktop")]
+pub mod program;
 #[cfg(target_os = "linux")]
 mod programs;
 #[cfg(target_os = "linux")]
@@ -139,6 +151,8 @@ mod protection;
 #[cfg(target_os = "windows")]
 mod resources;
 mod screen_reader;
+#[cfg(target_os = "windows")]
+mod screen_sources;
 mod scroll;
 #[cfg(target_os = "linux")]
 mod search;
@@ -185,6 +199,8 @@ mod thumbnails;
 #[cfg(target_os = "windows")]
 mod time_zone;
 #[cfg(target_os = "windows")]
+mod toast_rules;
+#[cfg(target_os = "windows")]
 mod toasts;
 mod touch;
 #[cfg(target_os = "windows")]
@@ -194,6 +210,8 @@ mod tray;
 mod turn;
 #[cfg(target_os = "windows")]
 mod transport;
+#[cfg(target_os = "windows")]
+mod transport_rules;
 #[cfg(target_os = "linux")]
 mod wayland_queue;
 #[cfg(target_os = "windows")]

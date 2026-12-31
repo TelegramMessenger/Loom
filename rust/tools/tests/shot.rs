@@ -184,6 +184,38 @@ fn cli_rejects_colliding_shot_names_before_publishing() {
     fs::remove_dir_all(folder).unwrap();
 }
 
+#[test]
+fn cli_does_not_write_a_png_over_a_mock_or_a_page() {
+    let folder = std::env::temp_dir().join(format!("loom-shot-inputs-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let source = r##"Rect().fill("#dc4242").fillWidth().fillHeight()"##;
+    let mock = r#"{"width": 24, "height": 20}"#;
+    fs::write(folder.join("page.loom"), source).unwrap();
+    fs::write(folder.join("page.mock.json"), mock).unwrap();
+    fs::write(folder.join("other.loom"), source).unwrap();
+    for destination in ["page.mock.json", "other.loom"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .current_dir(&folder)
+            .args(["shot", "page.loom", destination])
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{destination}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "the output path must not end in .loom or .json: shot writes a PNG\n"
+        );
+    }
+    assert_eq!(
+        fs::read_to_string(folder.join("page.mock.json")).unwrap(),
+        mock
+    );
+    assert_eq!(
+        fs::read_to_string(folder.join("other.loom")).unwrap(),
+        source
+    );
+    fs::remove_dir_all(folder).unwrap();
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn cli_writes_a_png_with_a_full_length_filename() {
@@ -659,4 +691,138 @@ fn a_screenshot_stands_on_the_window_color_of_its_theme() {
         assert_eq!(seen.map(|c| (c * 255.).round() as u8)[..3], expected, "{flag:?}");
     }
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_protected_field_with_text_is_pictured_like_an_empty_one() {
+    use loom_render::{Frame, list::Surface, runtime::Display, scene_drawing::SceneDrawing, software::paint};
+    use loom_runtime::{
+        controls::field_capture::Blanked,
+        layout::{
+            box_model::Size,
+            engine::TextAnswer,
+            page::{TextHost, TextItem},
+        },
+    };
+
+    struct Host;
+    impl TextHost for Host {
+        fn text(&mut self, item: TextItem<'_>, _: f64) -> TextAnswer {
+            TextAnswer {
+                size: Size {
+                    width: item.text.len() as f64 * 8.,
+                    height: 16.,
+                },
+                reusable: true,
+            }
+        }
+
+        fn image(&mut self, _: &str) -> Size {
+            Size::default()
+        }
+    }
+
+    let folder = std::env::temp_dir().join(format!("loom-shot-blank-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let source = folder.join("page.loom");
+    let output = folder.join("page.png");
+    let taken = |field: &str, value: &str| {
+        fs::write(
+            &source,
+            format!(
+                r##"state code = "{value}"
+VStack(spacing: 4) {{
+    HStack {{ {field}.id("secret"); Rect().fill("#3060c0").frame(width: 10, height: 10).id("next") }}
+    Rect().fill("#dc4242").frame(width: 10, height: 10)
+}}
+"##
+            ),
+        )
+        .unwrap();
+        let args = [
+            source.display().to_string(),
+            output.display().to_string(),
+            "--tree".into(),
+        ];
+        let message = loom_tools::runner::shot::command_with_host(&args, |shot| {
+            assert!(shot.blanks_protected());
+            shot.capture(&mut Host, |surface, snapshot| {
+                let blanked = Blanked::of(&snapshot)?.ok_or("nothing was withheld")?;
+                let shown = blanked.over(&snapshot);
+                let frame = Frame {
+                    width: surface.width.into(),
+                    height: surface.height.into(),
+                    ..Frame::default()
+                };
+                let scene = shown.display.drawing().ok_or("no scene")?;
+                let drawing = SceneDrawing::new(scene, frame, &(), &Display::default())
+                    .map_err(|error| format!("{error:?}"))?;
+                paint(surface, drawing.list(), &drawing.content).map_err(|error| format!("{error:?}"))
+            })
+        })
+        .unwrap();
+        let tree = fs::read_to_string(folder.join("page.png.json")).unwrap();
+        let layout = fs::read_to_string(folder.join("page.png.layout")).unwrap();
+        (message, fs::read(&output).unwrap(), tree, layout)
+    };
+    for field in [
+        r#"TextField("Password", text: $code).secure().frame(width: 100, height: 24)"#,
+        r#"TextField("Password", text: $code).preventsCapture().frame(width: 100, height: 24)"#,
+        r#"TextField(code).secretField("demo").frame(width: 100, height: 24)"#,
+        // The place itself doesn't tell the length either.
+        r#"TextField("Password", text: $code).secure()"#,
+        r#"TextField(code).secretField("demo")"#,
+    ] {
+        let empty = taken(field, "");
+        let filled = taken(field, "correct horse");
+        assert!(empty == filled, "{field}: {} / {}", empty.2, filled.2);
+        assert!(!filled.2.contains("correct") && !filled.2.contains("Password"), "{}", filled.2);
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn cli_shot_finds_the_prelude_and_strings_that_a_test_finds() {
+    let folder = std::env::temp_dir().join(format!("loom-shot-nearby-{}", std::process::id()));
+    let pages = folder.join("pages");
+    fs::create_dir_all(&pages).unwrap();
+    fs::write(
+        folder.join("prelude.loom"),
+        r#"component Badge(color) { Rect().fill(color).fillWidth().fillHeight() }"#,
+    )
+    .unwrap();
+    fs::write(
+        folder.join("Localizable.strings"),
+        r##""badge.color" = "#dc4242";"##,
+    )
+    .unwrap();
+    fs::write(
+        pages.join("page.loom"),
+        r#"Badge(color: l10n("badge.color"))"#,
+    )
+    .unwrap();
+    fs::write(
+        pages.join("plain.loom"),
+        r##"Rect().fill("#dc4242").fillWidth().fillHeight()"##,
+    )
+    .unwrap();
+    for name in ["page", "plain"] {
+        fs::write(
+            pages.join(name).with_extension("mock.json"),
+            r#"{"width": 24, "height": 20}"#,
+        )
+        .unwrap();
+    }
+    let shot = |name: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .current_dir(&pages)
+            .args(["shot", &format!("{name}.loom"), &format!("{name}.png")])
+            .output()
+            .unwrap();
+        (output, fs::read(pages.join(name).with_extension("png")))
+    };
+    let (page, plain) = (shot("page"), shot("plain"));
+    fs::remove_dir_all(folder).unwrap();
+    assert!(page.0.status.success(), "{:?}", page.0);
+    assert_eq!(page.1.unwrap(), plain.1.unwrap());
 }

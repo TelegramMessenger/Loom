@@ -109,17 +109,6 @@ final class FlightRegistryTests: XCTestCase {
         XCTAssertTrue(registry.snapshot(named: record.ghost) === snapshot)
     }
 
-    func testAPictureOfTheHostCountsAsASnapshot() throws {
-        final class Picture {}
-        var registry = LoomFlightRegistry<Landing>()
-        let picture = Picture(), record = registry.launch(launch(), picture: picture, in: window, known: [], at: 7)
-        XCTAssertTrue(record.hasSnapshot)
-        XCTAssertTrue(registry.record(named: record.ghost)?.picture === picture)
-        XCTAssertNil(registry.snapshot(named: record.ghost))
-        XCTAssertEqual(try arrival(record)["ghost"], .string(record.ghost))
-        XCTAssertFalse(registry.launch(launch(), in: window, known: []).hasSnapshot)
-    }
-
     func testALaunchNeedsASizeAndWaitsAtLeastAMoment() {
         var launch = launch()
         XCTAssertTrue(launch.isVisible)
@@ -268,7 +257,7 @@ final class FlightRegistryTests: XCTestCase {
         XCTAssertEqual(try LoomRecordFields(arrivals.first)["content"], box(4, 5, 20, 10))
     }
 
-    func testAConcealedElementShowsAfterItsLastFlightAndTargetsMergeUniquely() throws {
+    func testAConcealedElementShowsAfterItsLastFlight() throws {
         let (host, _) = try page("""
         VStack {
             Rect().flightSource("send").id("source")
@@ -285,21 +274,12 @@ final class FlightRegistryTests: XCTestCase {
         XCTAssertTrue(registry.holdsConcealed(source))
         registry.take(a)
         XCTAssertTrue(registry.holdsConcealed(source))
-        XCTAssertNil(registry.revealedElement(by: a))
         registry.take(b)
         let landing = Landing(b)
         registry.add(landing)
         XCTAssertTrue(registry.holdsConcealed(source))
-        XCTAssertNil(registry.revealedElement(by: b))
         XCTAssertTrue(registry.finish(landing))
         XCTAssertFalse(registry.holdsConcealed(source))
-        XCTAssertTrue(registry.revealedElement(by: b) === source)
-        let merged = LoomFlightWeakElement.merged([
-            [LoomFlightWeakElement(element: first), LoomFlightWeakElement(element: second)],
-            [LoomFlightWeakElement(element: first), LoomFlightWeakElement(element: nil)]
-        ])
-        XCTAssertEqual(merged.count, 2)
-        XCTAssertTrue(merged[0].element === first && merged[1].element === second)
     }
 
     func testPrepareValidatesSourceVisibilityAndFrame() throws {

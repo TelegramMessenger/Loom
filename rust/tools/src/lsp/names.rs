@@ -87,8 +87,51 @@ pub struct Names {
     pub declarations: Vec<Declaration>,
     pub imports: Vec<Import>,
     pub references: Vec<Reference>,
-    indices: HashMap<String, Vec<usize>>,
+    pub(super) labels: Vec<(usize, Reference)>,
+    pub(super) parameters: HashMap<usize, usize>,
+    indices: HashMap<String, Bindings>,
     excluded_moves: HashMap<usize, Range<usize>>,
+}
+#[derive(Default)]
+struct Bindings {
+    globals: Vec<usize>,
+    // Declaration index and the furthest end seen so far among scoped names.
+    scoped: Vec<(usize, usize)>,
+}
+impl Bindings {
+    fn push(&mut self, i: usize, d: &Declaration) {
+        if d.depth == 0 {
+            self.globals.push(i);
+        } else {
+            // A declaration can precede its scope, and outer scopes can outlive inner ones.
+            let end = d.range.end.max(d.scope.end);
+            let previous = self.scoped.last().map_or(0, |&(_, end)| end);
+            self.scoped.push((i, end.max(previous)));
+        }
+    }
+
+    fn candidates(
+        &self,
+        declarations: &[Declaration],
+        offset: usize,
+    ) -> impl Iterator<Item = usize> {
+        let to = self
+            .scoped
+            .partition_point(|&(i, _)| declarations[i].range.start <= offset);
+        let from = self.scoped[..to].partition_point(|&(_, end)| end <= offset);
+        self.ordered(&self.scoped[from..to])
+    }
+
+    // Globals can be referenced before their declaration. Keep source order for ties.
+    fn ordered<'a>(&'a self, scoped: &'a [(usize, usize)]) -> impl Iterator<Item = usize> + 'a {
+        let mut globals = self.globals.iter().copied().peekable();
+        let mut locals = scoped.iter().map(|&(i, _)| i).peekable();
+        std::iter::from_fn(move || match (globals.peek(), locals.peek()) {
+            (Some(g), Some(l)) if l < g => locals.next(),
+            (Some(_), _) => globals.next(),
+            _ => locals.next(),
+        })
+    }
 }
 struct Piece {
     kind: TokenKind,
@@ -139,6 +182,8 @@ struct Scan {
     partners: Vec<Option<usize>>,
     depth: Vec<usize>,
     ends: Vec<usize>,
+    items: Vec<usize>,
+    cuts: HashMap<usize, usize>,
     blocks: Vec<(usize, usize)>,
     declared: HashSet<usize>,
     grammar: HashSet<usize>,
@@ -152,7 +197,9 @@ struct Scan {
 impl Scan {
     fn new(source: &str) -> Self {
         let mut pieces = Vec::new();
-        append(&mut pieces, super::units::valid(source), 0);
+        let tokens = super::units::valid(source);
+        let items = super::units::items_after_open_bracket(&tokens);
+        append(&mut pieces, tokens, 0);
         let end = source.encode_utf16().count();
         pieces.push(Piece {
             kind: TokenKind::Eof,
@@ -166,6 +213,8 @@ impl Scan {
             partners: vec![None; n],
             depth: vec![0; n],
             ends: vec![n - 1; n],
+            items,
+            cuts: HashMap::new(),
             blocks: vec![],
             declared: HashSet::new(),
             grammar: HashSet::new(),
@@ -197,6 +246,9 @@ impl Scan {
     fn pair(&mut self) {
         let mut stack = Vec::new();
         for i in 0..self.pieces.len() {
+            if self.is_item(i) {
+                self.cuts.extend(stack.drain(..).map(|open| (open, i - 1)))
+            }
             let sym = self.symbol(i);
             let opener = match sym {
                 Some(")") => Some("("),
@@ -240,6 +292,7 @@ impl Scan {
                 && matches!(self.symbol(i - 1), None | Some(")" | "]" | "}"));
             if matches!(symbol, Some("," | ";"))
                 || next_word && self.pieces[i].line > self.pieces[i - 1].line
+                || self.is_item(i)
             {
                 *statement = i;
                 *expression = i
@@ -248,8 +301,14 @@ impl Scan {
             }
         }
     }
+    fn is_item(&self, i: usize) -> bool {
+        self.word(i).is_some() && self.items.binary_search(&self.pieces[i].range.start).is_ok()
+    }
     fn close(&self, i: usize) -> usize {
-        self.partners[i].unwrap_or(self.pieces.len() - 1)
+        let cut = || self.cuts.get(&i).copied();
+        self.partners[i]
+            .or_else(cut)
+            .unwrap_or(self.pieces.len() - 1)
     }
     fn scope(&self, first: usize, last: usize) -> Range<usize> {
         let start = self.pieces[first].range.start;
@@ -461,6 +520,22 @@ impl Scan {
             i = i.max(self.partners[i].unwrap_or(i)) + 1;
         }
         out
+    }
+    fn callee(&self, label: usize) -> Option<usize> {
+        let mut i = label;
+        while i > 0 && label - i < 4096 {
+            i -= 1;
+            match self.symbol(i) {
+                Some("(") => {
+                    let name = i.checked_sub(1)?;
+                    return self.word(name).map(|_| self.pieces[name].range.start);
+                }
+                Some("[" | "{") => return None,
+                Some(")" | "]" | "}") => i = self.partners[i]?.min(i),
+                _ => {}
+            }
+        }
+        None
     }
     fn type_annotation(&mut self, first: usize) -> usize {
         let last = if self.symbol(first) == Some("[") {
@@ -679,6 +754,7 @@ impl Scan {
                     if self.depth[i] > 0 && !nests {
                         continue;
                     }
+                    let parameters_name = i + 1;
                     let mut parameters = Vec::new();
                     let mut generics = Vec::new();
                     let last = match kind {
@@ -764,6 +840,12 @@ impl Scan {
                         self.type_annotation(i + 3);
                     }
                     for i in parameters {
+                        if matches!(kind, Kind::Component | Kind::Function) {
+                            let name = self.pieces[parameters_name].range.start;
+                            self.names
+                                .parameters
+                                .insert(self.pieces[i].range.start, name);
+                        }
                         if self.symbol(i + 1) == Some(":") {
                             self.type_annotation(i + 2);
                         }
@@ -804,6 +886,21 @@ impl Scan {
                     && (matches!(prev, Some("(" | "," | "{"))
                         || prev == Some("[") && !word.starts_with(char::is_uppercase))
                 {
+                    if matches!(prev, Some("(" | ","))
+                        && let Some(callee) = self.callee(i)
+                    {
+                        self.names.labels.push((
+                            callee,
+                            Reference {
+                                name: word.into(),
+                                range,
+                                owner: None,
+                                qualification: Qualification::Bare,
+                                next: Some(":"),
+                                type_annotation: false,
+                            },
+                        ));
+                    }
                     continue;
                 }
                 if matches!(prev, Some("." | "?.")) {
@@ -833,10 +930,17 @@ impl Scan {
                 .indices
                 .entry(canonical(&d.name).into_owned())
                 .or_default()
-                .push(i)
+                .push(i, d)
         }
         self.names
     }
+}
+
+// The scanner emits disjoint token ranges in source order. The cursor
+// immediately after a token still belongs to it.
+fn at_offset<T>(items: &[T], offset: usize, range: impl Fn(&T) -> &Range<usize>) -> Option<&T> {
+    let at = items.partition_point(|item| range(item).end < offset);
+    items.get(at).filter(|item| range(item).start <= offset)
 }
 
 impl Names {
@@ -844,16 +948,42 @@ impl Names {
         Scan::new(source).run(source)
     }
     pub fn at(&self, offset: usize) -> Option<&Reference> {
-        self.references
+        at_offset(&self.references, offset, |r| &r.range)
+    }
+    pub(super) fn label_at(&self, offset: usize) -> Option<&(usize, Reference)> {
+        at_offset(&self.labels, offset, |(_, label)| &label.range)
+    }
+    pub(super) fn import_at(&self, offset: usize) -> Option<&Import> {
+        at_offset(&self.imports, offset, |i| &i.range)
+    }
+    pub(super) fn call_at(&self, start: usize) -> Option<&Reference> {
+        let at = self.references.partition_point(|r| r.range.start < start);
+        self.references.get(at).filter(|r| r.range.start == start)
+    }
+    pub(super) fn parameter(&self, owner: &Declaration, name: &str) -> Option<&Declaration> {
+        let indices = &self.indices.get(canonical(name).as_ref())?.scoped;
+        let at = indices
+            .partition_point(|&(i, _)| self.declarations[i].range.start <= owner.range.start);
+        indices[at..]
             .iter()
-            .find(|r| r.range.start <= offset && offset <= r.range.end)
+            .map(|&(i, _)| &self.declarations[i])
+            .find(|d| self.parameters.get(&d.range.start) == Some(&owner.range.start))
+    }
+    pub(super) fn references_in_scope(&self, binding: &Declaration) -> &[Reference] {
+        let end = binding.scope.end.max(binding.range.end);
+        // The declaration can come before its scope, as in "let x = x".
+        let start = self
+            .references
+            .partition_point(|r| r.range.start < binding.range.start);
+        let rest = &self.references[start..];
+        &rest[..rest.partition_point(|r| r.range.start < end)]
     }
     pub(super) fn named(&self, name: &str) -> impl Iterator<Item = &Declaration> {
         self.indices
             .get(canonical(name).as_ref())
             .into_iter()
-            .flatten()
-            .map(|&i| &self.declarations[i])
+            .flat_map(|b| b.ordered(&b.scoped))
+            .map(|i| &self.declarations[i])
     }
     pub fn exported(&self, name: &str) -> Option<&Declaration> {
         self.named(name)
@@ -911,8 +1041,8 @@ impl Names {
         for d in self
             .indices
             .get(canonical(&r.name).as_ref())?
-            .iter()
-            .map(|&i| &self.declarations[i])
+            .candidates(&self.declarations, r.range.start)
+            .map(|i| &self.declarations[i])
         {
             if d.range == r.range {
                 return Some(d);
@@ -936,5 +1066,73 @@ impl Names {
             }
         }
         best
+    }
+}
+
+#[test]
+fn scoped_candidates_preserve_the_full_scan_for_shadowed_names() {
+    let source = r#"func before() { let title = title; return title }
+state title = "🙂"
+func show(title) {
+    if true { let title = title; return title }
+    return title
+}
+func after() { let title = title; return title }
+Text(title)"#;
+    let mut names = Names::new(source);
+    let bindings = &names.indices["title"];
+    let last = names.references.last().unwrap().range.start;
+    assert_eq!(bindings.candidates(&names.declarations, last).count(), 1);
+    assert!(bindings.scoped.len() >= 4);
+    let resolve = |names: &Names| {
+        names
+            .references
+            .iter()
+            .map(|r| names.resolve(r).map(|d| d.range.clone()))
+            .collect::<Vec<_>>()
+    };
+    let indexed = resolve(&names);
+    // Disable pruning without changing the declarations or the resolver's ranking.
+    names.indices.clear();
+    for (i, d) in names.declarations.iter().enumerate() {
+        let key = canonical(&d.name).into_owned();
+        names.indices.entry(key).or_default().globals.push(i);
+    }
+    assert_eq!(indexed, resolve(&names));
+}
+
+#[test]
+fn cursor_lookups_match_the_first_containing_token_including_its_end() {
+    let source = r#"import cards from "./cards.loom"
+import "./parts.loom"
+state title = "🙂"
+cards.Card(title: echo(title: title), note: "\(title) \(echo(title: title))")
+Button("Go") { emit("open", title) }
+cards.Card(title: "#;
+    let names = Names::new(source);
+    assert_eq!(names.imports.len(), 2);
+    assert!(!names.labels.is_empty());
+    for offset in 0..=source.encode_utf16().count() + 1 {
+        let contains = |r: &Range<usize>| r.start <= offset && offset <= r.end;
+        assert_eq!(
+            names.at(offset).map(|r| &r.range),
+            names
+                .references
+                .iter()
+                .map(|r| &r.range)
+                .find(|r| contains(r))
+        );
+        assert_eq!(
+            names.label_at(offset).map(|(_, r)| &r.range),
+            names
+                .labels
+                .iter()
+                .map(|(_, r)| &r.range)
+                .find(|r| contains(r))
+        );
+        assert_eq!(
+            names.import_at(offset).map(|i| &i.range),
+            names.imports.iter().map(|i| &i.range).find(|r| contains(r))
+        );
     }
 }

@@ -1,5 +1,5 @@
 use super::stage::{Stage, within};
-use loom_runtime::{display::Shown, identity::InstanceId, model::Frame, session::Input::{Bool, Int}};
+use loom_runtime::{display::{Shown, Step}, identity::InstanceId, model::Frame, session::Input::{Bool, Int}};
 
 fn box_with(state: &str, modifiers: &str) -> Stage {
     Stage::open(&format!(r##"{state}
@@ -39,9 +39,11 @@ fn an_element_at_rest_still_moves_and_is_forgotten_once_it_is_gone() {
 fn culled_stationary_visual_keyframes_sleep_until_revealed() {
     for track in ["opacity: [1, 0]", "maskRect: [[0, 0, 40, 40], [0, 0, 0, 0]]"] {
         let mut stage = block(&format!(r#".offset(x: on ? 0 : 400).keyframes({track}, duration: 1, curve: "linear", repeat: true)"#));
-        assert_eq!(stage.draw(0., &[]), None, "{track}");
-        assert_eq!(stage.draw(0.25, &[]), None, "{track}");
-        assert!(stage.draw(0.5, &[("on", Bool(true))]).is_some(), "{track}");
+        assert_eq!(stage.drawn_until(0., &[]), None, "{track}");
+        assert_eq!(stage.drawn_until(0.25, &[]), None, "{track}");
+        assert!(stage.played(0.25).is_none(), "{track}");
+        assert!(stage.drawn_until(0.5, &[("on", Bool(true))]).is_some(), "{track}");
+        assert_eq!(stage.played(0.5).is_some(), track.starts_with("opacity"), "{track}");
         let look = shown(&stage);
         if track.starts_with("opacity") {
             within(look.opacity, 0.5, 0.01);
@@ -1057,8 +1059,9 @@ fn a_culled_rotation_keeps_waking_where_it_can_still_come_into_view() {
 #[test]
 fn keyframes_sleep_while_they_hold_a_value() {
     let mut shine = block(r#".keyframes(x: [0, 40, 40], times: [0, 0.35, 1], duration: 2, curve: "linear", repeat: true)"#);
-    for (time, wake) in [(0., 1. / 60.), (0.5, 1. / 60.), (0.75, 1.25), (1.9, 0.1), (1.99, 0.01), (2., 1. / 60.), (3., 1.)] {
-        within(shine.draw(time, &[]).unwrap(), wake, 1e-9);
+    assert_eq!(shine.draw(0., &[]), None, "the renderer plays the loop, the page is not built for it");
+    for (time, wake) in [(0., 1. / 60.), (0.5, 1. / 60.), (0.75, 1.25), (1.9, 0.1), (1.99, 1. / 60.), (2., 1. / 60.), (3., 1.)] {
+        within(shine.played(time).unwrap().wait, wake, 1e-9);
     }
     let mut still = block(".keyframes(shadowOpacity: [0, 0, 0], duration: 0.7, delay: 0.1).shadow(radius: 3)");
     within(still.draw(0., &[]).unwrap(), 0.8, 1e-9);
@@ -1083,6 +1086,7 @@ fn a_sleeping_animation_shows_every_change() {
         let mut steady = block(modifiers);
         let mut sleeping = block(modifiers);
         let mut due = 0.;
+        let mut paint = f64::INFINITY;
         let mut last = None;
         let mut drawn = 0;
         for step in 0..240 {
@@ -1090,11 +1094,24 @@ fn a_sleeping_animation_shows_every_change() {
             let changes = [("on", Bool(true))];
             let updates = if step == 60 { &changes[..] } else { &[] };
             steady.draw(time, updates);
-            if time > due - 1e-6 || !updates.is_empty() {
+            let builds = time > due - 1e-6 || !updates.is_empty();
+            if builds {
                 due = time + sleeping.draw(time, updates).unwrap_or(f64::INFINITY);
                 last = Some(shown(&sleeping));
-                drawn += 1;
+                paint = time;
             }
+            let paints = time > paint - 1e-6;
+            if paints && let Some(leaf) = sleeping.played(time) {
+                let look = last.as_mut().unwrap();
+                (look.turn.offset, look.opacity) = (leaf.offset, leaf.opacity);
+                if let Step::Fill { shell, .. } = leaf.step {
+                    (look.frame.width, look.frame.height) = (shell.frame.width, shell.frame.height);
+                }
+                paint = time + leaf.wait;
+            } else if paints {
+                paint = f64::INFINITY;
+            }
+            drawn += usize::from(builds || paints && paint.is_finite());
             assert_eq!(last.unwrap(), shown(&steady), "{modifiers} at {time}");
         }
         assert!(frames.contains(&drawn), "{modifiers} took {drawn} frames");
@@ -1488,4 +1505,34 @@ VStack(alignment: .leading) { Text("128").roll(pending: waits, at: start, delay:
     assert_eq!(frame(5., &[]), idle);
     assert_eq!(frame(6., &[("start", Double(6.))]), (false, 6.5));
     assert_eq!(frame(6.7, &[("start", Double(0.))]), idle);
+}
+
+#[test]
+fn a_view_moves_to_its_match_beside_a_light_the_window_plays() {
+    let lights = [
+        "",
+        r##"Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ffffff"]).frame(width: 60, height: 20)"##,
+    ];
+    for light in lights {
+        let mut alone = Stage::ready(&format!("ZStack(alignment: .topLeading) {{ {light} }}.fillWidth().fillHeight()"));
+        for time in [1., 1.3, 2.5] {
+            alone.draw(time, &[]);
+            assert_eq!(alone.page(|live| live.page.schedule_without(true)), (false, f64::INFINITY), "{light} alone at {time}");
+        }
+        let mut stage = Stage::ready(&format!(r##"state on = false
+            ZStack(alignment: .topLeading) {{
+                {light}
+                if on {{ Rect().fill("#0000ff").frame(width: 40, height: 20).margin(leading: 100, top: 90).matchedGeometry("m").animation("linear", duration: 1).id("new") }}
+                else {{ Rect().fill("#0000ff").frame(width: 40, height: 20).margin(leading: 10, top: 40).matchedGeometry("m").animation("linear", duration: 1).id("old") }}
+            }}.fillWidth().fillHeight()"##));
+        stage.draw(1., &[]);
+        assert!(!stage.page(|live| live.page.schedule_without(true).0), "{light}");
+        stage.draw(2., &[("on", Bool(true))]);
+        for time in [2.25, 2.5, 2.75] {
+            stage.draw(time, &[]);
+            assert!(stage.page(|live| live.page.schedule_without(true).0), "{light} at {time}");
+        }
+        stage.draw(4., &[]);
+        assert!(!stage.page(|live| live.page.schedule_without(true).0), "{light}");
+    }
 }

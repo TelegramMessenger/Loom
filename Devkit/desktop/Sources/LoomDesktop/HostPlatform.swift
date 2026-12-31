@@ -12,6 +12,7 @@ import PlatformServices
 import LinuxPortal
 #elseif os(Windows)
 import WindowsClipboard
+@_exported import enum HostInput.HostDesktopEntries
 #endif
 #endif
 
@@ -23,9 +24,6 @@ public struct HostIdentity: Equatable {
 
 extension Desktop {
     #if LOOM_PLATFORM_SERVICES
-    static var displays: PlatformObservation?
-    static var network: PlatformObservation?
-    static var settings: [PlatformObservation] = []
     private static var appearance: PlatformObservation?
 
     static func followSystem() {
@@ -110,14 +108,7 @@ extension Desktop {
     #endif
 
     static func installSpeller(inBackground: Bool) {
-        let speller = LoomSpellingChecker(loom_host_speller(), work: inBackground ? { find, done in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let found = find()
-                DispatchQueue.main.async { done(found) }
-                loom_host_signal()
-            }
-        } : nil)
-        if let speller { installSpeller(speller) }
+        if let speller = LoomSpellingChecker(loom_host_speller(), inBackground: inBackground) { installSpeller(speller) }
     }
 
     static func installSpeller(_ speller: LoomSpellingChecker) {

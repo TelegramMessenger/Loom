@@ -122,6 +122,7 @@ impl Translations {
 #[derive(Default)]
 pub struct Environment<'a> {
     pub eager_rows: bool,
+    pub root_without: &'static [u16],
     pub(crate) element_limit: Option<usize>,
     pub(crate) palette: HashMap<String, crate::display::Rgba>,
     pub(crate) compact: Option<crate::controls::segments::Compact>,
@@ -351,6 +352,10 @@ impl<'a> Environment<'a> {
     pub fn with_library_host(mut self, host: std::sync::Arc<dyn crate::host::LibraryHost>) -> Self {
         self.library_host = Some(host);
         self
+    }
+
+    pub fn over_library_host(self, wrap: impl FnOnce(std::sync::Arc<dyn crate::host::LibraryHost>) -> std::sync::Arc<dyn crate::host::LibraryHost>) -> Self {
+        Self { library_host: self.library_host.map(wrap), ..self }
     }
 
     pub fn with_pure_host(mut self, host: &'a dyn crate::host::PureHost) -> Self {
@@ -588,18 +593,17 @@ pub use crate::builtins::text_rows::{
 pub struct TextMeasurement {
     pub drawing: bool,
     pub rounded: bool,
-    pub shape: bool,
 }
 
 impl TextMeasurement {
-    pub fn new(name: &str, spans: bool, rendered: bool) -> Option<Self> {
+    pub fn new(name: &str) -> Option<Self> {
         let (drawing, rounded) = match name {
             "text.measure" => (false, true),
             "text.size" => (false, false),
             "text.drawingSize" => (true, false),
             _ => return None,
         };
-        Some(Self { drawing, rounded, shape: spans && !drawing && (!rendered || !rounded) })
+        Some(Self { drawing, rounded })
     }
 
     #[inline]
@@ -626,7 +630,7 @@ pub(crate) fn letters(
 }
 
 fn measures(name: &str) -> bool {
-    TextMeasurement::new(name, false, false).is_some()
+    TextMeasurement::new(name).is_some()
 }
 
 fn measured(
@@ -641,7 +645,7 @@ fn measured(
         arena: a,
     };
     let text = text_rows::source(v, args)?;
-    let bounded = !TextMeasurement::new(name, false, false).ok_or(Error::InvalidReference)?.drawing;
+    let bounded = !TextMeasurement::new(name).ok_or(Error::InvalidReference)?.drawing;
     let query = text_rows::query(v, name, if bounded { args } else { &args[..args.len().min(2)] });
     let measured = match host.text_facts(&query) {
         Some(crate::host::TextFacts::Size(size, lines)) => Some((size, lines)),
@@ -671,7 +675,7 @@ fn measurement(c: &Constants<'_>, a: &mut Arena, name: &str, facts: &[Value]) ->
         constants: c,
         arena: a,
     };
-    let plan = TextMeasurement::new(name, false, false).ok_or(Error::InvalidReference)?;
+    let plan = TextMeasurement::new(name).ok_or(Error::InvalidReference)?;
     let count = match (plan.drawing, rest) {
         (true, []) => 0,
         (false, [Value::Int(lines)]) => *lines,

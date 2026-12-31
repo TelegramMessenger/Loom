@@ -1,11 +1,11 @@
-use super::frame::Writer;
-use loom_motion::{Curve, element_transition::{HostedSide, Side, Travel, hosted, sides}};
+use super::{frame::Writer, media_slots::Handed};
+use loom_motion::{Curve, element_transition::{HostedSide, Side, hosted, sides}};
 use loom_runtime::{
     controls::step_slider::StepSlider,
     display::{SceneShader, curve},
     number::parse_double,
     hashing::WordHasher,
-    layout::tree::Kind,
+    layout::{page::PageLayout, tree::Kind},
     model::Value,
     page::Snapshot,
     session::{EvaluatedProperty, Session},
@@ -53,6 +53,8 @@ const GRADIENT_COLORS: u32 = 24;
 pub(super) const LINE_CARETS: u32 = 14;
 pub(super) const TEXT_ROWS: u32 = 28;
 pub(super) const PRIVATE_LABEL: u32 = 29;
+pub(super) const SHOWN_TEXT: u32 = 30;
+pub(super) const FOUND_TEXT: u32 = 31;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
 pub(super) const CONTROL_RESOURCE: u32 = 1 << 30;
@@ -68,7 +70,7 @@ const POSITION_KEY: u16 = 193;
 const ANIMATION_KEY: u16 = 43;
 const TRANSITION_KEY: u16 = 51;
 const HOSTED_MOTION_KEY: u16 = 0x3fff;
-const OWN_TEXT: [u16; 5] = [TEXT_KEY, 37, 67, 125, 244];
+const OWN_TEXT: [u16; 6] = [TEXT_KEY, 37, 67, 125, 244, 272];
 
 pub(super) fn is_inherited(key: u16) -> bool {
     matches!(key, 18 | 24 | 25 | 26 | 53 | 107 | 108 | 172 | 256)
@@ -441,7 +443,7 @@ impl Asker {
             && self.ask_with(SYMBOL_LOOKUP, &mut request.0, |reply| Some(reply == [1])) == Some(true)
     }
 
-    pub(super) fn image_dimensions(&self, name: &str) -> Option<[f64; 2]> {
+    pub(crate) fn image_dimensions(&self, name: &str) -> Option<[f64; 2]> {
         if name.is_empty() {
             return None;
         }
@@ -472,7 +474,7 @@ impl Asker {
         request: &mut Vec<u8>,
         parse: impl FnOnce(&[u8]) -> Option<R>,
     ) -> Option<R> {
-        if DISPLAY_TICK.get() { return None; }
+        if DISPLAY_TICK.get() && kind != TEXT { return None; }
         let (id, len) = FAST_ASKS.with(|cell| {
             let mut state = cell.borrow_mut();
             state.seq = state.seq.wrapping_add(1) & !FAST_ASK_BIT;
@@ -611,8 +613,8 @@ pub(super) fn append_target(page: &Session<'_>, instance: u32, bytes: &mut Vec<u
     append_rows(page, instance, None, None, false, Rows::Target(None), bytes)
 }
 
-pub(super) fn append_slot(page: &Session<'_>, instance: u32, restriction: Option<Value>, longest: Option<f64>, bytes: &mut Vec<u8>) -> Option<()> {
-    append_rows(page, instance, None, restriction.map(|role| (69, role)), false, Rows::Target(longest), bytes)
+pub(super) fn append_slot(page: &Session<'_>, instance: u32, restriction: Option<Value>, motion: Option<(f64, HandedMotion)>, bytes: &mut Vec<u8>) -> Option<()> {
+    append_rows(page, instance, None, restriction.map(|role| (69, role)), false, Rows::Target(motion), bytes)
 }
 
 pub(super) fn append_press(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
@@ -719,7 +721,7 @@ fn effect_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> O
 #[cfg(test)]
 pub(crate) fn shown_element(page: &Snapshot<'_, '_>, instance: u32, labels: &[Vec<u8>]) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(512);
-    shown_element_into(page, instance, labels, &mut bytes)?;
+    shown_element_into(page, instance, labels, None, &mut bytes)?;
     Some(bytes)
 }
 
@@ -727,6 +729,7 @@ pub(crate) fn shown_element_into(
     page: &Snapshot<'_, '_>,
     instance: u32,
     labels: &[Vec<u8>],
+    handed_motion: Option<HandedMotion>,
     bytes: &mut Vec<u8>,
 ) -> Option<()> {
     if instance & EFFECT == EFFECT {
@@ -737,7 +740,7 @@ pub(crate) fn shown_element_into(
         return Some(());
     }
     if instance & SHOWN_LETTERS == 0 {
-        return element_into(page, instance, bytes);
+        return element_into(page, instance, handed_motion, bytes);
     }
     let copy = (instance & !SHOWN_LETTERS) >> COPY_SHIFT;
     let instance = instance & ((1 << COPY_SHIFT) - 1);
@@ -773,19 +776,55 @@ fn drawn_on_parent(key: u16) -> bool {
     matches!(key, KEYFRAMES_KEY | 59 | 75 | 85..=87 | 115 | 135 | 173 | 177..=180 | 288)
 }
 
-pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
+pub(crate) fn element_into(page: &Snapshot<'_, '_>, instance: u32, handed_motion: Option<HandedMotion>, bytes: &mut Vec<u8>) -> Option<()> {
     let moved = content_override(page, instance);
     bytes.clear();
-    let longest = (page.session.instances().get(instance as usize)?.kind == Kind::Media as u8).then_some(f64::INFINITY);
-    append_rows(page.session, instance, None, moved, turned(page, instance), Rows::Target(longest), bytes)
+    let is_media = page.session.instances().get(instance as usize)?.kind == Kind::Media as u8;
+    let motion = is_media.then(|| (f64::INFINITY, handed_motion.unwrap_or_default()));
+    append_rows(page.session, instance, None, moved, turned(page, instance), Rows::Target(motion), bytes)?;
+    if page.session.instances().get(instance as usize)?.kind == Kind::Particles as u8 {
+        let mut w = Writer(std::mem::take(bytes));
+        let start = w.0.len();
+        let written = page.layout.element(instance as usize).and_then(|element| w.emitter(page.layout, element)).and_then(|()| w.count(w.0.len() - start));
+        *bytes = w.0;
+        return written;
+    }
+    Some(())
+}
+
+impl Writer {
+    fn emitter(&mut self, layout: &PageLayout, element: u32) -> Option<()> {
+        let emitter = layout.hosted_emitter(element);
+        self.byte((emitter.is_none() || layout.sprite_particles(element)).into())?;
+        let Some(emitter) = emitter else { return Some(()) };
+        self.floats(&emitter.area.center)?;
+        self.floats(&emitter.area.size)?;
+        self.byte(emitter.playing.into())?;
+        self.byte(emitter.hidden.into())?;
+        self.floats(&[emitter.burst.unwrap_or(0.)])?;
+        self.count(emitter.keys.len())?;
+        for key in emitter.keys {
+            self.floats(&[key.time])?;
+            self.floats(&key.rgba)?;
+        }
+        self.count(emitter.cells.len())?;
+        for cell in &emitter.cells {
+            self.string(cell.image)?;
+            self.count(25)?;
+            self.floats(&[cell.rates.birth_rate, cell.rates.lifetime, cell.rates.lifetime_range])?;
+            self.floats(&cell.motion)?;
+            self.floats(&[cell.size])?;
+            self.floats(&cell.color)?;
+            self.floats(&cell.ranges)?;
+            self.floats(&cell.speeds)?;
+        }
+        Some(())
+    }
 }
 
 pub(crate) fn metal_shader(page: &Session<'_>, spec: Value, shader: &SceneShader) -> Option<Vec<u8>> {
     let mut w = Writer(vec![255]);
     w.shader(page.values(), spec, shader)?;
-    for row in shader.arguments {
-        w.floats(&row.map(f64::from))?;
-    }
     Some(w.0)
 }
 
@@ -807,15 +846,25 @@ pub(super) fn text_rows(page: &Snapshot<'_, '_>, instance: u32, text: &str, area
     Some(bytes)
 }
 
-struct HostedMotion {
-    enter: Option<HostedSide>,
-    exit: Option<HostedSide>,
+pub(super) struct HostedMotion {
+    pub enter: Option<HostedSide>,
+    pub exit: Option<HostedSide>,
     moves: Option<Curve>,
     glides: Option<Curve>,
 }
 
+#[derive(Default)]
+pub(crate) struct HandedMotion {
+    pub enter: Vec<Handed>,
+    pub level: Option<f64>,
+    pub exit: Option<[u64; 2]>,
+    pub grows_from_pivot: bool,
+}
+
 impl HostedMotion {
-    fn of(values: Values<'_>, props: &[EvaluatedProperty], longest: f64) -> Option<Self> {
+    pub(super) fn of(page: &Session<'_>, instance: u32, longest: f64) -> Option<Self> {
+        let values = page.values();
+        let props = page.instances().get(instance as usize)?.properties.slice(page.properties())?;
         let last = |key| props.iter().rev().find(|p| p.key == key && p.action.is_none()).map(|p| p.value);
         let Value::String(text) = last(TRANSITION_KEY)? else { return None };
         let text = values.string(text).ok().filter(|text| text.contains('|'))?;
@@ -832,55 +881,100 @@ impl HostedMotion {
             glides: Some(glides).filter(|_| moves != Some(glides)),
         })
     }
+}
 
-    fn write(&self, w: &mut Writer) -> Option<()> {
-        let sides = [("enter", self.enter), ("exit", self.exit)];
-        w.0.reserve(512);
-        let curves = [("move", self.moves), ("glide", self.glides)];
-        w.fields(sides.iter().filter(|s| s.1.is_some()).count() + curves.iter().filter(|c| c.1.is_some()).count())?;
-        for (name, side) in sides {
-            let Some(side) = side else { continue };
-            let curves = [("slide", side.slide.map(|s| s.1)), ("scale", side.scale.map(|s| s.1)), ("fade", side.fade)];
-            let (offset, own_sizes) = match side.slide {
-                Some((Travel::Points(offset), _)) => (offset, false),
-                Some((Travel::OwnSizes(offset), _)) => (offset, true),
-                None => Default::default(),
-            };
-            let numbers = [("x", offset.x), ("y", offset.y), ("factor", side.scale.map_or(0., |s| s.0)), ("duration", side.duration)];
-            let flags = [("ownSizes", own_sizes), ("growsFromPivot", side.grows_from_pivot)];
-            w.string(name)?;
-            w.fields(
-                curves.iter().filter(|c| c.1.is_some()).count()
-                    + numbers.iter().filter(|n| n.1 != 0.).count()
-                    + flags.iter().filter(|f| f.1).count(),
-            )?;
-            for (name, curve) in curves {
-                if let Some(curve) = curve {
-                    w.curve(name, curve)?;
-                }
-            }
-            for (name, n) in numbers.into_iter().filter(|n| n.1 != 0.) {
-                w.number(name, n)?;
-            }
-            for (name, _) in flags.into_iter().filter(|f| f.1) {
-                w.string(name)?;
-                w.byte(2)?;
-            }
+impl HandedMotion {
+    fn write(&self, own: Option<&HostedMotion>, w: &mut Writer) -> Option<()> {
+        let curves = [("move", own.and_then(|own| own.moves)), ("glide", own.and_then(|own| own.glides))];
+        let enters = !self.enter.is_empty();
+        let level = self.level.filter(|_| enters);
+        w.fields(usize::from(enters) + usize::from(level.is_some()) + usize::from(self.exit.is_some()) + usize::from(self.grows_from_pivot) + curves.iter().filter(|c| c.1.is_some()).count())?;
+        if enters {
+            w.string("enter")?;
+            w.count(self.enter.len())?;
+            for track in &self.enter { track.write(w)?; }
+        }
+        if let Some(level) = level { w.number("level", level)?; }
+        if let Some(exit) = self.exit { w.string("exit")?; for number in exit { w.u64(number)?; } }
+        if self.grows_from_pivot {
+            w.string("growsFromPivot")?;
+            w.byte(2)?;
         }
         for (name, curve) in curves {
-            if let Some(curve) = curve {
-                w.curve(name, curve)?;
-            }
+            if let Some(curve) = curve { w.curve(name, curve)?; }
         }
         Some(())
     }
 }
 
 /// `Target` is an element with the actions and slots that a host connects to it.
-enum Rows { Element, Target(Option<f64>), Press, Counter, Inspection }
+enum Rows { Element, Target(Option<(f64, HandedMotion)>), Press, Counter, Inspection { alone: bool } }
+
+const LEVELS: u32 = 512;
 
 pub(super) fn append_inspected(page: &Session<'_>, instance: u32, bytes: &mut Vec<u8>) -> Option<()> {
-    append_rows(page, instance, None, None, false, Rows::Inspection, bytes)
+    append_rows(page, instance, None, None, false, Rows::Inspection { alone: false }, bytes)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Above {
+    start: u32,
+    end: u32,
+    levels: u32,
+}
+
+pub(super) fn append_inspected_below(
+    page: &Session<'_>,
+    instance: u32,
+    parent: Option<Above>,
+    w: &mut Writer,
+) -> Option<Above> {
+    append_rows(page, instance, None, None, false, Rows::Inspection { alone: true }, &mut w.0)?;
+    let start = w.0.len() as u32;
+    let mut levels = 0;
+    let mut next = page.instances().get(instance as usize)?.parent;
+    while let Some(at) = next {
+        levels += 1;
+        if levels >= LEVELS {
+            return None;
+        }
+        let item = page.instances().get(at as usize)?;
+        append_passed_down(page, item, false, w)?;
+        next = item.parent;
+        if let Some(above) = parent {
+            w.0.extend_from_within(above.start as usize..above.end as usize);
+            levels += above.levels;
+            next = None;
+        }
+    }
+    (levels < LEVELS).then_some(Above { start, end: w.0.len() as u32, levels })
+}
+
+#[cfg(test)]
+thread_local! { pub(super) static LEVELS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+#[inline]
+fn append_passed_down(page: &Session<'_>, item: &loom_runtime::session::Instance, presses: bool, w: &mut Writer) -> Option<()> {
+    #[cfg(test)]
+    LEVELS_READ.set(LEVELS_READ.get() + 1);
+    let mut count = 0u32;
+    let mut count_pos = 0usize;
+    for p in item.properties.slice(page.properties())? {
+        if p.action.is_none() && (is_inherited(p.key) || presses && p.key == 48) {
+            if count == 0 {
+                w.byte(item.kind)?;
+                count_pos = w.0.len();
+                w.u32(0)?;
+            }
+            count = count.checked_add(1)?;
+            w.put(&p.key.to_le_bytes())?;
+            w.value(page.values(), p.value, 0)?;
+        }
+    }
+    if count > 0 {
+        w.0[count_pos..count_pos + 4].copy_from_slice(&count.to_le_bytes());
+    }
+    Some(())
 }
 
 fn append_rows(
@@ -903,7 +997,7 @@ fn append_rows(
         let mut depth = 0;
         while let Some(at) = next {
             depth += 1;
-            if depth > 512 {
+            if depth > LEVELS {
                 return None;
             }
             let item = page.instances().get(at as usize)?;
@@ -911,12 +1005,11 @@ fn append_rows(
             let is_drawn_still = matches!(Kind::from_code(item.kind), Some(Kind::Text | Kind::Image));
             let slice = item.properties.slice(page.properties())?;
             next = item.parent;
-            let mut count = 0u32;
-            let mut count_pos = 0usize;
             if own {
+                let mut count = 0u32;
                 let is_text = item.kind == Kind::Text as u8;
                 w.byte(item.kind)?;
-                count_pos = w.0.len();
+                let count_pos = w.0.len();
                 w.u32(0)?;
                 if counter {
                     let monospaced = slice.iter().rev().find(|p| p.key == 53 && p.action.is_none()).is_some_and(|p| p.value == Value::Bool(true));
@@ -933,8 +1026,8 @@ fn append_rows(
                 }
                 for p in slice {
                     if counter && (matches!(p.key, 27 | 131..=134 | 145 | 216 | 271) || p.key == 28 && moved.is_some() || p.key == 53 && p.value != Value::Bool(true)) { continue; }
-                    if p.key == ITEMS_KEY && matches!(rows, Rows::Inspection) { continue; }
-                    if p.action.is_none() && !replaced(p.key) && (matches!(rows, Rows::Inspection)
+                    if p.key == ITEMS_KEY && matches!(rows, Rows::Inspection { .. }) { continue; }
+                    if p.action.is_none() && !replaced(p.key) && (matches!(rows, Rows::Inspection { .. })
                         || !(is_text && p.key == DIRECTION_KEY || is_drawn_still && drawn_on_parent(p.key)))
                     {
                         count = count.checked_add(1)?;
@@ -942,7 +1035,7 @@ fn append_rows(
                         w.value(page.values(), p.value, 0)?;
                     }
                 }
-                if matches!(rows, Rows::Target(_) | Rows::Inspection) {
+                if matches!(rows, Rows::Target(_) | Rows::Inspection { .. }) {
                     for p in slice {
                         // Keys of properties end far below these two bits.
                         let (bit, wire) = match (p.action, p.binding) {
@@ -955,12 +1048,13 @@ fn append_rows(
                         w.value(page.values(), Value::Int(wire.into()), 0)?;
                     }
                 }
-                if let Rows::Target(Some(longest)) = rows
-                    && let Some(motion) = HostedMotion::of(page.values(), slice, longest)
+                if let Rows::Target(Some((longest, handed_motion))) = &rows
+                    && let own = HostedMotion::of(page, instance, *longest)
+                    && (own.is_some() || handed_motion.exit.is_some() || !handed_motion.enter.is_empty())
                 {
                     count = count.checked_add(1)?;
                     w.put(&HOSTED_MOTION_KEY.to_le_bytes())?;
-                    motion.write(&mut w)?;
+                    handed_motion.write(own.as_ref(), &mut w)?;
                 }
                 if page.is_protected(item.identity)
                     || matches!(rows, Rows::Target(Some(_))) && loom_runtime::controls::field_capture::protected_ancestor(page, instance as usize)
@@ -987,22 +1081,11 @@ fn append_rows(
                     w.value(page.values(), value, 0)?;
                 }
                 w.0[count_pos..count_pos + 4].copy_from_slice(&count.to_le_bytes());
+                if matches!(rows, Rows::Inspection { alone: true }) {
+                    break;
+                }
             } else {
-                for p in slice {
-                    if p.action.is_none() && (is_inherited(p.key) || matches!(rows, Rows::Press) && p.key == 48) {
-                        if count == 0 {
-                            w.byte(item.kind)?;
-                            count_pos = w.0.len();
-                            w.u32(0)?;
-                        }
-                        count = count.checked_add(1)?;
-                        w.put(&p.key.to_le_bytes())?;
-                        w.value(page.values(), p.value, 0)?;
-                    }
-                }
-                if count > 0 {
-                    w.0[count_pos..count_pos + 4].copy_from_slice(&count.to_le_bytes());
-                }
+                append_passed_down(page, item, matches!(rows, Rows::Press), &mut w)?;
             }
         }
         Some(())
@@ -1111,6 +1194,20 @@ pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    #[test]
+    fn an_element_has_at_most_511_elements_above_it() {
+        let page = crate::page::motion_tests::test_page("VStack { Rect() }.font(size: 13)");
+        crate::page::with_page_snapshot(page, |s| {
+            for (levels, fits) in [(0, true), (510, true), (511, false)] {
+                let mut w = Writer(vec![7, 8, 9]);
+                let found = append_inspected_below(s.session, 1, Some(Above { start: 1, end: 3, levels }), &mut w);
+                assert_eq!(found.map(|above| above.levels), fits.then_some(levels + 1));
+                assert!(w.0.ends_with(&[8, 9]));
+            }
+        }).unwrap();
+        assert!(crate::free(page));
+    }
+
     static ASKED: AtomicUsize = AtomicUsize::new(0);
     static REFUSED: AtomicUsize = AtomicUsize::new(0);
     /// What host 21 was asked to run besides `shop.price`.
@@ -1135,6 +1232,22 @@ pub(crate) mod tests {
             w.byte(6).unwrap();
             w.count(6).unwrap();
             for value in [40., 16., 0., 8.25, 16.5, 24.75] {
+                w.byte(4).unwrap();
+                w.floats(&[value]).unwrap();
+            }
+            assert!(answer(request, Some(&w.0)));
+            return;
+        }
+        // Hosts from 1000 on place as many carets as their number says, those from 2000 on with a step back.
+        if kind == LINE_CARETS && host >= 1000 {
+            let mut places: Vec<_> = (0..host % 1000).map(|at| at as f64 * 8.).collect();
+            if host >= 2000 {
+                places.swap(3, 4);
+            }
+            let width = places.len() as f64 * 8.;
+            w.byte(6).unwrap();
+            w.count(places.len() + 2).unwrap();
+            for value in [width, 16.].into_iter().chain(places) {
                 w.byte(4).unwrap();
                 w.floats(&[value]).unwrap();
             }
@@ -1281,12 +1394,22 @@ pub(crate) mod tests {
         hosted_surface(document, host, 0)
     }
 
+    pub(crate) fn hosted_untrusted_document(document: &[u8], host: u64) -> u64 {
+        let page = super::super::open_hosted(Some(document), 0, Some(&opening_flags(0)), Asker::new(host, native));
+        assert_eq!(page.state, crate::DONE);
+        page.id
+    }
+
     pub(crate) fn hosted_surface(document: &[u8], host: u64, flags: i64) -> u64 {
         open_document(document, host, &opening_flags(flags))
     }
 
     pub(crate) fn deferred_document(document: &[u8], host: u64) -> u64 {
-        open_document(document, host, &opening_mode(0, true))
+        deferred_document_with(document, host, 0)
+    }
+
+    pub(crate) fn deferred_document_with(document: &[u8], host: u64, flags: i64) -> u64 {
+        open_document(document, host, &opening_mode(flags, true))
     }
 
     fn open_document(document: &[u8], host: u64, config: &[u8]) -> u64 {
@@ -1442,7 +1565,7 @@ pub(crate) mod tests {
         assert!(crate::free(id));
     }
 
-    fn wheel_page() -> (u64, (f64, f64)) {
+    pub(crate) fn wheel_page() -> (u64, (f64, f64)) {
         let doc = super::super::motion_tests::test_document(
             r#"Segments(titles: ["A", "B", "C", "D", "E", "F", "G"], selected: 0, fit: true).frame(width: 112, height: 40)"#,
         );
@@ -1798,7 +1921,7 @@ pub(crate) mod tests {
                 let items = s.session.instances();
                 let at = items.iter().position(|i| i.kind == kind as u8).unwrap();
                 let mut bytes = Vec::new();
-                element_into(&s, at as u32, &mut bytes).unwrap();
+                element_into(&s, at as u32, None, &mut bytes).unwrap();
                 bytes
             })
             .unwrap()
@@ -1839,7 +1962,7 @@ pub(crate) mod tests {
         let page = hosted(&hex, 1);
         crate::with_page_snapshot(page, |s| {
             let mut bytes = Vec::new();
-            element_into(&s, 0, &mut bytes).unwrap();
+            element_into(&s, 0, None, &mut bytes).unwrap();
             assert!(bytes.windows(4).any(|w| w == b"rest"));
             assert!(!bytes.windows(4).any(|w| w == b"over" || w == b"down"));
             assert!(!bytes.windows(6).any(|w| w == b"accent"));
@@ -1861,7 +1984,7 @@ pub(crate) mod tests {
             looks.begin(&s);
             let [first, moved, different] = [1, 2, 3].map(|at| {
                 let mut bytes = Vec::new();
-                element_into(&s, at, &mut bytes).unwrap();
+                element_into(&s, at, None, &mut bytes).unwrap();
                 (looks.of(&s, s.layout.element(at as usize).unwrap(), at), bytes)
             });
             assert_ne!(first.0, 0);

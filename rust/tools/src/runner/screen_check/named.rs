@@ -1,6 +1,12 @@
-use crate::{Value, files, json, profile, runner::nearby};
+use crate::{
+    Record, Value, files, json, profile,
+    runner::{nearby, screen::Pictures},
+};
 use loom_motion::MediaSource;
-use loom_runtime::host::{NamedPicture, PictureSource};
+use loom_runtime::{
+    display::{Rgba, Theme},
+    host::{NamedPicture, PictureLook, PicturePlate, PlateCorner},
+};
 use loom_vectors::table::Table;
 use std::{
     cell::{Cell, RefCell},
@@ -23,15 +29,83 @@ pub(in crate::runner) struct Named {
 }
 
 #[derive(Default)]
+struct Icon {
+    file: String,
+    tint: Option<String>,
+    plate: Option<(String, PicturePlate)>,
+    look: PictureLook,
+}
+
+impl Icon {
+    fn new(entry: &Record) -> Option<Self> {
+        let text = |key| match entry.get(key) {
+            None | Some(Value::Null) => Some(None),
+            Some(value) => value.as_str().map(Some),
+        };
+        let flag = |key| match entry.get(key) {
+            None | Some(Value::Null) => Some(false),
+            Some(Value::Bool(flag)) => Some(*flag),
+            Some(_) => None,
+        };
+        let zoom = match entry.get("zoom") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(value.as_double()?),
+        };
+        Some(Self {
+            file: text("file")??.to_owned(),
+            tint: text("tint")?.and_then(color),
+            plate: text("plate")?.and_then(plate),
+            look: PictureLook { is_flipped: flag("flip")?, is_mirrored: flag("mirror")?, zoom, ..PictureLook::default() },
+        })
+    }
+
+    fn look(&self, theme: &Theme) -> PictureLook {
+        let packed = |color: Rgba| u32::from_be_bytes(color.map(|channel| (channel.clamp(0., 1.) * 255.).round() as u8));
+        PictureLook {
+            tint: self.tint.as_ref().map(|name| packed(theme.resolve_color(name).unwrap_or_else(|| theme.token("text")))),
+            plate: self.plate.as_ref().map(|(name, plate)| PicturePlate { color: theme.resolve_color(name).map_or(0, packed), ..*plate }),
+            ..self.look
+        }
+    }
+}
+
+fn plate(text: &str) -> Option<(String, PicturePlate)> {
+    let parts: Vec<_> = text.split(':').filter(|part| !part.is_empty()).collect();
+    let [shape, color, inset, side] = parts[..] else { return None };
+    let corner = match shape {
+        "circle" => PlateCorner::Circle,
+        "round" => PlateCorner::Round,
+        _ => PlateCorner::Square,
+    };
+    let plate = PicturePlate { corner, color: 0, inset: inset.parse().ok()?, side: side.parse().ok().filter(|side| *side > 0.)? };
+    Some((self::color(color)?, plate))
+}
+
+fn color(name: &str) -> Option<String> {
+    Theme::color_source(name).map(|_| name.to_owned())
+}
+
+fn themed(name: &str) -> Option<Icon> {
+    let parts = name.split(':').filter(|part| !part.is_empty()).collect::<Vec<_>>();
+    let (file, tint) = match parts[..] {
+        ["symbol", symbol, _, tint, ..] => (format!("symbol.{symbol}"), Some(if tint == "gray" { "secondary" } else { tint }.to_owned())),
+        ["theme", file, tint, alpha, ..] => (file.to_owned(), Some(format!("{tint}@{alpha}"))),
+        ["theme", file, ref tint @ ..] => (file.to_owned(), tint.first().map(|tint| tint.to_string())),
+        _ => return None,
+    };
+    Some(Icon { file: format!("{file}.svg"), tint: tint.as_deref().and_then(color), ..Icon::default() })
+}
+
+#[derive(Default)]
 enum Icons {
     #[default]
     None,
     Set(Table),
-    Folder(PathBuf, HashMap<String, String>),
+    Folder(PathBuf, HashMap<String, Icon>),
 }
 
 impl Named {
-    pub(in crate::runner) fn beside(screen: &Path, media: Option<&str>, icons: Option<&str>) -> Result<Self, String> {
+    pub(in crate::runner) fn beside(screen: &Path, media: Option<&Path>, icons: Option<&Path>) -> Result<Self, String> {
         let (media, icons) = Self::paths_beside(screen, media, icons);
         Self::load(media.as_deref(), icons.as_deref())
     }
@@ -65,9 +139,9 @@ impl Named {
         self.preview_inputs.as_ref().map_or_else(Vec::new, |paths| paths.borrow().iter().cloned().collect())
     }
 
-    fn paths_beside(screen: &Path, media: Option<&str>, icons: Option<&str>) -> (Option<PathBuf>, Option<PathBuf>) {
-        let media = media.map(PathBuf::from).or_else(|| nearby(screen, "media/media.json"));
-        let icons = icons.map(PathBuf::from).or_else(|| {
+    fn paths_beside(screen: &Path, media: Option<&Path>, icons: Option<&Path>) -> (Option<PathBuf>, Option<PathBuf>) {
+        let media = media.map(Path::to_owned).or_else(|| nearby(screen, "media/media.json"));
+        let icons = icons.map(Path::to_owned).or_else(|| {
             let folders = screen.ancestors().skip(1).take(4).flat_map(|folder| [folder.join("icons"), folder.join("assets/icons")]);
             folders.into_iter().find(|folder| folder.is_dir()).or_else(|| nearby(screen, "icons.lvt"))
         });
@@ -89,7 +163,7 @@ impl Named {
             Some(path) if path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("lvt")) => {
                 Icons::Set(profile::icon_table(path).map_err(|error| format!("{}: {error}", path.display()))?)
             }
-            Some(path) => Icons::Folder(path.canonicalize().map_err(|error| format!("{}: {error}", path.display()))?, index(path)?),
+            Some(path) => Icons::Folder(path.canonicalize().unwrap_or_else(|_| path.to_owned()), index(path)?),
         };
         Ok(named)
     }
@@ -113,7 +187,25 @@ impl Named {
         }
     }
 
-    pub(in crate::runner) fn find(&self, name: &str) -> Option<NamedPicture> {
+    pub(in crate::runner) fn source(self: &Rc<Self>) -> Pictures {
+        let named = self.clone();
+        Box::new(|theme| {
+            let theme = theme.clone();
+            Rc::new(move |name| named.shown(name, &theme))
+        })
+    }
+
+    fn shown(&self, name: &str, theme: &Theme) -> Option<NamedPicture> {
+        let found = self.find(name)?;
+        let NamedPicture::Vector(vector, _) = found else { return Some(found) };
+        let look = match &self.icons {
+            Icons::Folder(_, index) => index.get(name).map(|icon| icon.look(theme)).or_else(|| Some(themed(name)?.look(theme))).unwrap_or_default(),
+            Icons::None | Icons::Set(_) => PictureLook { is_template: true, ..PictureLook::default() },
+        };
+        Some(NamedPicture::Vector(vector, look))
+    }
+
+    pub fn find(&self, name: &str) -> Option<NamedPicture> {
         if let Some(found) = self.found.borrow().get(name) {
             return found.clone();
         }
@@ -130,10 +222,10 @@ impl Named {
         }
         match &self.icons {
             Icons::None => None,
-            Icons::Set(table) => table.picture_bytes(name).map(|bytes| NamedPicture::Vector(bytes.into())),
+            Icons::Set(table) => table.picture_bytes(name).map(|bytes| NamedPicture::Vector(bytes.into(), PictureLook::default())),
             Icons::Folder(folder, index) => {
-                let usual = || format!("{}.svg", name.strip_prefix("icon.").unwrap_or(name));
-                let file = index.get(name).cloned().unwrap_or_else(usual);
+                let usual = || themed(name).map_or_else(|| format!("{}.svg", name.strip_prefix("icon.").unwrap_or(name)), |icon| icon.file);
+                let file = index.get(name).map_or_else(usual, |icon| icon.file.clone());
                 let path = folder.join(file).canonicalize().ok().filter(|path| path.starts_with(folder))?;
                 self.note_input(&path);
                 if !path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("svg")) {
@@ -143,7 +235,7 @@ impl Named {
                 let source = String::from_utf8(files::bytes(&path, limits.max_source_bytes, false).ok()?).ok()?;
                 let drawing = loom_svg::compile(&source, &limits);
                 let drawing = drawing.inspect_err(|error| eprintln!("{}: {error}", path.display())).ok()?;
-                Some(NamedPicture::Vector(drawing.vector.encoded().into()))
+                Some(NamedPicture::Vector(drawing.vector.encoded().into(), PictureLook::default()))
             }
         }
     }
@@ -156,7 +248,7 @@ fn record(path: &Path) -> Result<Value, String> {
         .ok_or_else(|| format!("{}: expected a JSON object", path.display()))
 }
 
-fn index(folder: &Path) -> Result<HashMap<String, String>, String> {
+fn index(folder: &Path) -> Result<HashMap<String, Icon>, String> {
     let path = folder.join("icons.json");
     if !path.exists() {
         return Ok(HashMap::new());
@@ -165,13 +257,8 @@ fn index(folder: &Path) -> Result<HashMap<String, String>, String> {
     let entries = entries.as_record().into_iter().flat_map(|entries| entries.iter());
     entries
         .map(|(name, entry)| {
-            let entry = entry.as_record();
-            let file = entry.and_then(|entry| entry.get("file")?.as_str());
-            let file = file.ok_or_else(|| format!("{}: {name} needs a file", path.display()))?;
-            match entry.and_then(|entry| entry.iter().find(|(key, value)| &***key != "file" && **value != Value::Null)) {
-                Some((key, _)) => Err(format!("{}: loom-tools doesn't know {key} of {name}", path.display())),
-                None => Ok((name.to_string(), file.to_owned())),
-            }
+            let icon = entry.as_record().and_then(Icon::new);
+            Ok((name.to_string(), icon.ok_or_else(|| format!("{}: {name} is not an icon", path.display()))?))
         })
         .collect()
 }
@@ -187,18 +274,21 @@ impl Arrivals {
         Rc::new(Self { named: named.clone(), frame: Cell::new(0), due: RefCell::default() })
     }
 
-    pub(super) fn source(self: &Rc<Self>) -> PictureSource {
+    pub(super) fn source(self: &Rc<Self>) -> Pictures {
         let arrivals = self.clone();
-        Rc::new(move |name| {
-            let found = arrivals.named.find(name)?;
-            if matches!(found, NamedPicture::File { .. }) {
-                let mut due = arrivals.due.borrow_mut();
-                let first = || arrivals.frame.get() + EARLIEST + (order(name) % SPREAD) as usize;
-                if *due.entry(name.to_owned()).or_insert_with(first) > arrivals.frame.get() {
-                    return Some(NamedPicture::Waiting);
+        Box::new(|theme| {
+            let theme = theme.clone();
+            Rc::new(move |name| {
+                let found = arrivals.named.shown(name, &theme)?;
+                if matches!(found, NamedPicture::File { .. }) {
+                    let mut due = arrivals.due.borrow_mut();
+                    let first = || arrivals.frame.get() + EARLIEST + (order(name) % SPREAD) as usize;
+                    if *due.entry(name.to_owned()).or_insert_with(first) > arrivals.frame.get() {
+                        return Some(NamedPicture::Waiting);
+                    }
                 }
-            }
-            Some(found)
+                Some(found)
+            })
         })
     }
 
@@ -226,7 +316,7 @@ mod tests {
         let named = Named::load(None, Some(&folder)).unwrap();
         let first = named.find("icon.back");
         std::fs::remove_dir_all(&folder).unwrap();
-        let (Some(NamedPicture::Vector(first)), Some(NamedPicture::Vector(second))) = (first, named.find("icon.back")) else {
+        let (Some(NamedPicture::Vector(first, _)), Some(NamedPicture::Vector(second, _))) = (first, named.find("icon.back")) else {
             panic!("no icon");
         };
         assert!(Rc::ptr_eq(&first, &second));

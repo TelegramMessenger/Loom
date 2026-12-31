@@ -1,6 +1,6 @@
-use super::{Codegen, PRELUDE_BASE, Scope, error, lint::edit_distance};
-use crate::syntax::{Expr, Location};
-use crate::{BinaryOp, PropKey, Value, parse_double};
+use super::{Codegen, PRELUDE_BASE, Scope, branches::visit_children, error, lint::edit_distance};
+use crate::syntax::{Expr, Location, LoomType};
+use crate::{BinaryOp, PropKey, TimerKind, Value, parse_double};
 
 #[derive(Clone, Copy)]
 enum Usage {
@@ -8,11 +8,14 @@ enum Usage {
     Curve,
     Keyframe,
     Weight,
+    SymbolWeight,
     Alignment,
     Cursor,
     Blend,
     Truncation,
     Design,
+    Transition,
+    Justify,
 }
 
 const TIMINGS: &[&str] = &["linear", "easeIn", "easeOut", "easeInOut", "default"];
@@ -21,6 +24,7 @@ const CURVES: &[&str] =
 pub(crate) const WEIGHTS: &[&str] =
     &["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"];
 pub(crate) const ALIGNMENTS: &[&str] = &["leading", "center", "trailing", "natural"];
+const JUSTIFICATIONS: &[&str] = &["start", "center", "end", "spaceBetween"];
 pub(crate) const CURSORS: &[&str] = &[
     "arrow",
     "pointingHand",
@@ -68,6 +72,26 @@ pub(crate) const BLEND_MODES: &[&str] = &[
 pub(crate) const TRUNCATIONS: &[&str] = &["tail", "middle", "head", "balance", "clip"];
 pub(crate) const FONT_DESIGNS: &[&str] = &["default", "rounded", "serif", "monospaced", "app"];
 
+const TRANSITIONS: &[&str] = &[
+    "fade",
+    "pop",
+    "scale",
+    "bounce",
+    "slide",
+    "slideLeading",
+    "slideLeft",
+    "slideRight",
+    "slideTop",
+    "slideBottom",
+    "grow",
+    "shrink",
+    "springGrow",
+    "springShrink",
+    "softGrow",
+    "softShrink",
+    "none",
+];
+
 fn bezier(text: &str) -> bool {
     let Some((name, rest)) = text.split_once('(') else { return false };
     if !name.eq_ignore_ascii_case("cubicBezier") && !name.eq_ignore_ascii_case("cubic-bezier") {
@@ -79,7 +103,7 @@ fn bezier(text: &str) -> bool {
         && numbers.next().is_none()
 }
 
-fn advice(text: &str, names: &[&str]) -> String {
+pub(super) fn advice(text: &str, names: &[&str]) -> String {
     let alias = match text {
         "left" => Some("leading"),
         "right" => Some("trailing"),
@@ -150,12 +174,33 @@ impl Usage {
         Some(format!("doesn't know the {noun} \"{text}\" and {effect}{}", advice(text, names)))
     }
 
+    fn unknown_transition(text: &str) -> Option<String> {
+        let others = [
+            "opacity",
+            "softGrowHold",
+            "nativeSoftGrow",
+            "nativeSoftShrink",
+            "slideLeftFade",
+            "slideRightFade",
+            "slideTopFade",
+            "slideBottomFade",
+        ];
+        let name = text.split('|').map(|side| side.split(['+', '/', '@']).next().unwrap_or_default()).find(|name| {
+            !(name.is_empty() || TRANSITIONS.contains(name) || others.contains(name) || parse_double(name).is_some())
+        })?;
+        Some(format!("doesn't know the name \"{name}\" and only fades{}", advice(name, TRANSITIONS)))
+    }
+
     fn problem(self, text: &str) -> Option<String> {
         if text.is_empty() {
             return None;
         }
         match self {
-            Self::Weight if WEIGHTS.contains(&text) => None,
+            Self::Weight | Self::SymbolWeight if WEIGHTS.contains(&text) => None,
+            Self::SymbolWeight => Some(format!(
+                "doesn't know the weight \"{text}\" and draws the regular weight{}",
+                advice(text, WEIGHTS)
+            )),
             Self::Weight if text == "italic" => Some(
                 "doesn't know the weight \"italic\" and shows regular text; write Text { Span(text).italic() }".into(),
             ),
@@ -198,7 +243,20 @@ impl Usage {
             Self::Keyframe => {
                 Some(format!("doesn't know the curve \"{text}\" and runs with \"linear\"{}", advice(text, TIMINGS)))
             }
+            Self::Justify
+                if matches!(
+                    text,
+                    "start" | "center" | "end" | "spaceBetween" | "top" | "leading" | "middle" | "bottom" | "trailing"
+                ) =>
+            {
+                None
+            }
+            Self::Justify => Some(format!(
+                "doesn't know the justification \"{text}\" and centres the content{}",
+                advice(text, JUSTIFICATIONS)
+            )),
             Self::Cursor | Self::Blend | Self::Truncation | Self::Design => self.unknown(text),
+            Self::Transition => Self::unknown_transition(text),
         }
     }
 }
@@ -288,12 +346,15 @@ impl Codegen<'_> {
         }
         let usage = match key {
             PropKey::FontWeight => Some(Usage::Weight),
+            PropKey::Symbol => Some(Usage::SymbolWeight),
             PropKey::TextAlign => Some(Usage::Alignment),
             PropKey::Animation | PropKey::ColorAnimation => Some(Usage::Animation),
             PropKey::Cursor => Some(Usage::Cursor),
             PropKey::Blend => Some(Usage::Blend),
             PropKey::Truncation => Some(Usage::Truncation),
             PropKey::FontDesign => Some(Usage::Design),
+            PropKey::Transition => Some(Usage::Transition),
+            PropKey::Justify => Some(Usage::Justify),
             _ => None,
         };
         if let Some(usage) = usage {
@@ -304,6 +365,56 @@ impl Codegen<'_> {
                 self.report_input(problem, loc, scope, true);
             }
         });
+    }
+
+    pub(super) fn is_loose(&self, expr: &Expr, scope: &Scope) -> bool {
+        let mut found = match expr {
+            Expr::Ident(name, _) | Expr::Binding(name, _) => scope.is_loose(name),
+            Expr::Call(name, ..) => crate::ops::method_owner(name).is_some_and(|owner| scope.is_loose(owner)),
+            _ => false,
+        };
+        visit_children(expr, |child| found = found || self.is_loose(child, scope));
+        found
+    }
+
+    pub(super) fn lint_timer(
+        &mut self,
+        kind: TimerKind,
+        key: Option<&Expr>,
+        delay: &Expr,
+        scope: &Scope,
+        loc: Location,
+    ) {
+        if !self.lints {
+            return;
+        }
+        let name = match kind {
+            TimerKind::After => "after",
+            TimerKind::Every => "every",
+            TimerKind::Debounce => "debounce",
+            TimerKind::Throttle => "throttle",
+        };
+        leaves(delay, &mut |leaf| {
+            let shown = match leaf {
+                Expr::EnumCase(case) => format!(".{case}"),
+                Expr::Literal(Value::String(s)) if !parse_double(s).is_some_and(f64::is_finite) => format!("\"{s}\""),
+                Expr::List(_) | Expr::Record(_) => "this value".to_owned(),
+                _ => return,
+            };
+            let problem = format!("{name} needs a number of seconds, so with {shown} its block never runs");
+            self.report_input(problem, loc, scope, true);
+        });
+        let Some(key) = key.filter(|key| matches!(key, Expr::Literal(_)) || !scope.has_params() && !self.is_loose(key, scope)) else { return };
+        let ty = self.type_of(key, scope, 0);
+        let is_text = match ty.unwrapped() {
+            LoomType::Named(name) => !matches!(name.as_str(), "int" | "double" | "number" | "bool" | "record"),
+            LoomType::List(_) | LoomType::Dictionary(..) => false,
+            _ => true,
+        };
+        if !is_text {
+            let problem = format!("{name} needs a text key, so with a key of type {ty} its block never runs");
+            self.report_input(problem, loc, scope, true);
+        }
     }
 }
 

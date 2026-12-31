@@ -44,11 +44,13 @@ public final class WindowsPlatform: HostServices {
     public let speech: PlatformSpeech
     public let codeSigning: PlatformCodeSigning
     public let passkeys: PlatformPasskeys
-    private let devices: WindowsCaptureDevices
+    private let devices: PlatformCaptureDevices
     public var captureDevices: PlatformCaptureDevices { devices }
 
     public func makeCameraSession(uniqueID: String) -> PlatformCameraSession? {
-        devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: HostCapture())
+        PlatformCameraStream(permissions: capturePermissions) { receive in
+            CameraFrames.observe(receive) { loom_camera_start($0, uniqueID, CameraFrames.frame, CameraFrames.finish) }
+        }
     }
 
     public func makeStoryCamera() -> PlatformStoryCamera? { storyCamera() }
@@ -77,7 +79,7 @@ public final class WindowsPlatform: HostServices {
 
     init(_ pasteboard: PlatformPasteboard, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, window: HostWindowControl? = nil,
          secrets: PlatformSecrets? = nil, webViews: PlatformWebViews? = nil, keyboard: (() -> (all: [String], selected: String?)?)? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: WindowsAssistiveSource? = nil,
-         filePreviews: WindowsFilePreviewBus? = nil, links: WindowsLinkHandler? = nil, microphone: WindowsMicrophoneHost? = nil, callSound: WindowsCallSoundHost? = nil, address: @escaping () -> Data? = { nil },
+         program: String? = nil, devices: PlatformCaptureDevices? = nil, callSound: WindowsCallSoundHost? = nil, address: @escaping () -> Data? = { nil },
          base: PlatformServicing = Platform.current, isolatedHelpers: IsolatedBackend? = nil) {
         self.base = base
         helpers = isolatedHelpers.map { Platform.headless(isolatedHelpers: $0) } ?? base
@@ -103,33 +105,29 @@ public final class WindowsPlatform: HostServices {
         } ?? base.accessibility
         self.pasteboard = pasteboard
         #if os(Windows)
-        let microphoneHost = microphone ?? HostMicrophone()
-        devices = WindowsCaptureDevices(microphone: microphoneHost)
+        self.devices = devices ?? HostCaptureDevices()
         let shell = WindowsWorkspace(shell: HostShell(), events: WindowsSessionEvents(bus: HostSessionEvents(), deliver: Self.onMain),
-                                     base: HostFileThumbnails(base: base.workspace, deliver: Self.onMain),
-                                     fileIcons: HostFileIcons(), processShell: HostProcessShell(), deliver: Self.onMain)
-        shell.linkHandler = links
-        workspace = HostWorkspace(shell)
-        screens = HostDisplays().makeScreens()
-        screenSharing = WindowsScreenSharing(host: HostScreenShare(), makeSurface: Self.makeSharePreview, schedule: { Self.repeating(every: 2, $0) })
+                                     base: HostFileThumbnails(base: base.workspace, deliver: Self.onMain), deliver: Self.onMain)
+        workspace = HostWorkspace(shell, program: program)
+        screens = HostDisplays()
+        screenSharing = HostScreenShare()
         captureProtection = WindowsCaptureProtection(build: ProcessInfo.processInfo.operatingSystemVersion.patchVersion) { loom_shield_window(UInt64($0), $1) }
         filePanels = HostFileDialogs(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 }, deliver: Self.onMain)
-        let previewBus = filePreviews ?? HostFilePreviews(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 })
-        self.filePreviews = WindowsFilePreviews(bus: previewBus, workspace: workspace, deliver: Self.onMain)
+        filePreviews = HostFilePreviews(workspace: workspace, window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 })
         sharing = DesktopSharing(transport: HostShare())
-        mediaControls = WindowsMediaControls(host: HostMediaControls())
+        mediaControls = HostMediaControls.connect(deliver: Self.onMain) ?? base.mediaControls
         network = HostNetwork(address: address)
         power = HostPowerBus.shared
         memoryPressure = HostMemory()
         capturePermissions = WindowsCapturePermissions(host: HostCapture(), deliver: Self.onMain)
         location = HostLocation()
-        processUsage = WindowsProcessUsage(times: HostProcessUsage.times, privateBytes: HostProcessUsage.privateBytes)
+        processUsage = HostProcessUsage()
         let feedback = WindowsFeedback(cursorHost: HostSounds(), soundHost: HostSounds())
         sounds = feedback
         audio = base.audio is UnavailableAudio ? WindowsAudio() : base.audio
         codeSigning = WindowsCodeSigning()
-        speech = WindowsSpeech(host: HostSpeech(), onMain: Self.onMain)
-        self.callSound = callSound.map { WindowsCallSound(host: $0, microphone: microphoneHost) } ?? WindowsCallSound(microphone: microphoneHost)
+        speech = HostSpeech()
+        self.callSound = WindowsCallSound(host: callSound, devices: self.devices)
         userVerification = WindowsUserVerification(host: HostHello(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 }), onMain: Self.onMain)
         passkeys = WindowsPasskeys(host: HostPasskeys(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 }), onMain: Self.onMain)
         cursor = HostCursor(over: feedback)
@@ -137,7 +135,7 @@ public final class WindowsPlatform: HostServices {
         workspace = base.workspace
         screens = base.screens
         filePanels = base.filePanels
-        self.filePreviews = filePreviews.map { [workspace] in WindowsFilePreviews(bus: $0, workspace: workspace) } ?? base.filePreviews
+        filePreviews = base.filePreviews
         mediaControls = base.mediaControls
         network = base.network
         power = base.power
@@ -145,7 +143,7 @@ public final class WindowsPlatform: HostServices {
         capturePermissions = base.capturePermissions
         location = base.location
         sounds = base.sounds
-        self.callSound = callSound.map { WindowsCallSound(host: $0, microphone: microphone) } ?? base.callSound
+        self.callSound = callSound.map { WindowsCallSound(host: $0, devices: devices) } ?? base.callSound
         userVerification = base.userVerification
         processUsage = base.processUsage
         cursor = HostCursor(over: base.cursor)
@@ -197,17 +195,16 @@ public final class WindowsPlatform: HostServices {
     public static func copy(_ text: String) -> Bool { !text.utf8.contains(0) && HostPasteboard.connect()?.copy(text) == true }
 
     public static func install(app: String = "org.telegram.loom.desktop", name: String = "LoomDesktop", program: String? = nil, earlier: String? = nil, icon: String? = nil,
-                               microphone: WindowsMicrophoneHost? = nil, address: @escaping () -> Data? = HostAddress.current) {
+                               devices: PlatformCaptureDevices? = nil, address: @escaping () -> Data? = HostAddress.current) {
         if let shaders = place("Shaders", of: app) { loom_host_keep_shaders(shaders.path) }
-        let notifications = HostToastBus.connect(app: app, name: name, icon: icon).map { WindowsNotificationCenter(bus: $0, deliver: onMain) }
+        let notifications = HostNotifications.connect(app: app, name: name, icon: icon)
         let platform = WindowsPlatform(HostPasteboard.connect() ?? Platform.current.pasteboard, notifications: notifications, idle: { loom_idle_time() }, tray: NativeTray.shared,
                                        appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),
                                        window: HostWindowControl(), secrets: secrets(app: app, earlier: earlier), webViews: webViews(app: app),
                                        keyboard: HostKeyboard.connect(), shortcuts: HostShortcuts(),
-                                       links: program.map { WindowsLinkHandler(executable: $0, registry: HostRegistry()) }, microphone: microphone, address: address,
+                                       program: program, devices: devices, address: address,
                                        base: (Platform.current as? WindowsPlatform)?.base ?? Platform.current, isolatedHelpers: ProcessIsolatedBackend(directory: IsolatedHelper.programs))
         Platform.install(platform)
-        HostDisplays.follow()
     }
     #endif
 }

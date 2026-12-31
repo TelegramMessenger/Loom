@@ -85,13 +85,26 @@ fn scatter_binds_its_program_and_keeps_the_source_group() {
         ZStack { Rect().fill("#3187ee") }.frame(width: 90, height: 30)
             .layerEffect("scatter", [1], [0.444], [1, 0], [168, 0.5], [0, -480], [0.35, 0.75, 0.7, 0.356], animated: true)
     "##);
+    let arguments = crate::page::with_display(page, |s, _| s.display.drawing().unwrap().shaders[0].arguments).unwrap();
+    assert_eq!(arguments[2..5], [[1., 0., 0., 0.], [168., 0.5, 0., 0.], [0., -480., 0., 0.]]);
     check_shader_resources(page, 41);
+}
+
+fn packed(arguments: &[[f32; 4]]) -> Vec<u8> {
+    arguments.as_flattened().iter().flat_map(|value| value.to_le_bytes()).collect()
+}
+
+fn drawn(node: &Node) -> Vec<u8> {
+    node.shade.as_ref().and_then(|shade| shade.list(node)).unwrap().bytes().to_vec()
 }
 
 fn check_shader_resources(page: u64, kind: u32) {
     let mut presenter = Presenter::default();
-    let tree = crate::page::with_display(page, |s, labels| presenter.collect_frame(s, 2., &mut None, Some(labels)))
-        .flatten().unwrap();
+    let (tree, shaders) = crate::page::with_display(page, |s, labels| {
+        let shaders = s.display.drawing().unwrap().shaders.clone();
+        (presenter.collect_frame(s, 2., &mut None, Some(labels)).unwrap(), shaders)
+    })
+    .unwrap();
     let plates: Vec<_> = tree.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == kind).collect();
     assert!(!plates.is_empty());
     for node in plates {
@@ -103,8 +116,9 @@ fn check_shader_resources(page: u64, kind: u32) {
         let mut bytes = [0; 8192];
         let reply = crate::page::element_into(page, node.resource_instance, &mut bytes);
         assert_eq!((reply.state, reply.id, bytes[0]), (crate::DONE, 0, 255));
-        let args = &bytes[reply.length - 32 * 8..reply.length];
-        assert!(args.chunks_exact(8).zip(&node.operands[1..]).all(|(a, v)| a == v.to_le_bytes()));
+        let drawn = &drawn(node)[16..144];
+        let mut own = shaders.iter().filter(|shader| shader.name.as_ref() == node.name);
+        assert!(own.any(|shader| packed(&shader.arguments) == drawn), "{}", node.name);
     }
     assert!(crate::free(page));
 }
@@ -134,14 +148,11 @@ fn updates(display: u64, page: u64, kind: u32) -> bool {
     SENT.take().contains(&kind)
 }
 
-fn shown_shader(display: u64, page: u64) -> (u64, Vec<u8>) {
+fn shown_shader(display: u64) -> Vec<u8> {
     let state = find::<Mutex<Presenter>>(display).unwrap();
     let state = state.lock().unwrap();
     let (_, node) = state.previous.nodes.iter().find(|(_, n)| n.style.kind == 29).unwrap();
-    let mut bytes = [0; 8192];
-    let reply = crate::page::element_into(page, node.resource_instance, &mut bytes);
-    assert_eq!(reply.state, crate::DONE);
-    (node.look, bytes[..reply.length].to_vec())
+    drawn(node)
 }
 
 #[test]
@@ -155,7 +166,7 @@ fn passes_and_instances_in_motion_update_the_layer_until_they_stop() {
                 "state on = {on}\n{view}.frame(width: 100, height: 20).animation(duration: 1, curve: \"linear\")"
             ))
         };
-        let shown = |display: u64, page: u64| (updates(display, page, 29), shown_shader(display, page).1);
+        let shown = |display: u64, page: u64| (updates(display, page, 29), shown_shader(display));
         let (page, display) = (open_page(false), open().id);
         let (_, first) = shown(display, page);
         let at = |time: f64| {
@@ -181,22 +192,22 @@ fn a_pass_that_follows_the_pointer_updates_the_layer() {
         .frame(width: 100, height: 100).pointerTransform(shaderArgument: 0)"#;
     let (page, display) = (motion_tests::test_page(source), open().id);
     let shown = || {
-        updates(display, page, 29);
-        let (look, bytes) = shown_shader(display, page);
+        let is_sent = updates(display, page, 29);
+        let bytes = shown_shader(display);
         let [pose, own, ..] =
             crate::page::with_display(page, |s, _| s.display.drawing().unwrap().shaders[0].passes[0].arguments)
                 .unwrap();
-        let packed: Vec<_> = [pose, own].as_flattened().iter().flat_map(|v| v.to_le_bytes()).collect();
+        let packed = packed(&[pose, own]);
         assert!(bytes.windows(packed.len()).any(|part| part == packed));
-        (look, pose, own)
+        (is_sent, pose, own)
     };
-    let (rest, pose, own) = shown();
+    let (_, pose, own) = shown();
     assert_eq!(pose, [0.; 4]);
     motion_tests::hover(page, 90., 20.);
     motion_tests::change(page, 1., true);
     motion_tests::change(page, 2., true);
-    let (look, pose, kept) = shown();
-    assert!(look != rest && pose != [0.; 4] && kept == own);
+    let (is_sent, pose, kept) = shown();
+    assert!(is_sent && pose != [0.; 4] && kept == own);
     assert!(crate::free(page) && crate::free(display));
 }
 
@@ -361,5 +372,168 @@ fn a_tint_of_an_outline_is_told_in_linear_light() {
     let state = state.lock().unwrap();
     let tint = state.previous.nodes.iter().find(|(_, n)| n.style.kind == 26).map(|(_, n)| n.operands[n.operands.len() - 3..].to_vec()).unwrap();
     assert!(tint.iter().zip([1., 0.21586, 0.05127]).all(|(a, b)| (a - b).abs() < 1e-4), "{tint:?}");
+    assert!(crate::free(display) && crate::free(page));
+}
+
+#[test]
+fn direct_mac_host_presents_shaders_without_requesting_frames_and_keeps_untrusted_limits() {
+    use loom_compiler::{Options, Trust, compile, libraries::Libraries};
+    let source = r##"
+        VStack(spacing: 8) {
+            MetalView("aurora", "#3388ff", "#ff44aa", still: true).frame(width: 80, height: 40)
+            MetalView("aurora", "#3388ff", "#ff44aa", animated: true).frame(width: 80, height: 40)
+            ZStack { Rect().fill("#3187ee") }.frame(width: 60, height: 24).layerEffect("identity", passes: [["blur": 4]])
+            ZStack { Rect().fill("#e5484d") }.frame(width: 60, height: 24).colorEffect("grayscale", 1)
+        }.frame(width: 240, height: 180)
+    "##;
+    let render = |page: u64, flags: i64| {
+        let mut w = vec![b'L', b'P', b'S', b'1', b'L', b'P', b'I', b'1', 6, 3, 0, 0, 0, 5, 6, 0, 0, 0];
+        w.extend_from_slice(b"render");
+        w.extend([6, 8, 0, 0, 0]);
+        for n in [240, 180, 0, 1, 2, flags, 0, 1] {
+            w.push(3);
+            w.extend_from_slice(&n.to_le_bytes());
+        }
+        w.extend([6, 0, 0, 0, 0]);
+        let reply = step(page, Some(&w), Output::Advance);
+        assert_eq!(reply.state, crate::DONE);
+        if reply.id != 0 { assert!(crate::free(reply.id)); }
+    };
+    let document = motion_tests::test_document(source);
+    let page = crate::page::host::tests::hosted_document(&document, 2);
+    let display = open_with_controls(true).id;
+    render(page, 16 | (1 << 25));
+    let show = || crate::border::loom_ca_present(display, page, 2., 0, Some(slide_tests::accept), 0.);
+    assert_eq!(show(), 1);
+    assert_eq!(show(), 0);
+    assert_eq!(motion_tests::schedule(page), (false, f64::INFINITY));
+    let state = find::<Mutex<Presenter>>(display).unwrap();
+    let state = state.lock().unwrap();
+    let fills: Vec<_> = state.previous.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 29).collect();
+    let groups: Vec<_> = state.previous.nodes.iter().map(|(_, n)| n).filter(|n| n.style.kind == 41).collect();
+    assert_eq!(fills.len(), 2);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups.iter().filter(|n| n.style.flags & LAYER_BLUR != 0).count(), 1);
+    for node in fills.iter().chain(groups.iter().filter(|n| n.style.flags & LAYER_BLUR == 0)) {
+        assert_ne!(node.resource_instance, 0);
+        let mut buf = [0; 4096];
+        let info = crate::page::element_into(page, node.resource_instance, &mut buf);
+        assert_eq!((info.state, buf[0]), (crate::DONE, 255));
+        assert!(!drawn(node).is_empty());
+    }
+    drop(state);
+    assert!(crate::free(display) && crate::free(page));
+    let untrusted = Options {
+        trust: Trust::Untrusted,
+        prelude: None,
+        libraries: &Libraries::standard(),
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    assert!(compile(r#"MetalView("aurora", textures: [["values": [1], "width": 1, "height": 1]])"#, &untrusted).is_err());
+    assert!(compile(r#"MetalView("quad", instances: 513)"#, &untrusted).is_err());
+    let many = compile(r#"MetalView("quad", instances: map(range(513), i => ["x": i, "y": 0, "width": 2, "height": 2])).frame(width: 80, height: 40)"#, &untrusted).unwrap().document.encoded().unwrap();
+    let many_page = crate::page::host::tests::hosted_untrusted_document(&many, 1);
+    let many_display = open_with_controls(true).id;
+    render(many_page, 16 | (1 << 25));
+    let _ = crate::border::loom_ca_present(many_display, many_page, 2., 0, Some(slide_tests::accept), 0.);
+    {
+        let state = find::<Mutex<Presenter>>(many_display).unwrap();
+        let state = state.lock().unwrap();
+        assert_eq!(state.previous.nodes.iter().filter(|(_, n)| n.style.kind == 29).count(), 0);
+    }
+    assert!(crate::free(many_display) && crate::free(many_page));
+    let allowed = compile(r##"MetalView("aurora", "#3388ff", "#ff44aa", still: true).frame(width: 80, height: 40)"##, &untrusted).unwrap().document.encoded().unwrap();
+    let untrusted_page = crate::page::host::tests::hosted_untrusted_document(&allowed, 1);
+    let untrusted_display = open_with_controls(true).id;
+    render(untrusted_page, 16 | (1 << 25));
+    assert_eq!(crate::border::loom_ca_present(untrusted_display, untrusted_page, 2., 0, Some(slide_tests::accept), 0.), 1);
+    assert_eq!(crate::border::loom_ca_present(untrusted_display, untrusted_page, 2., 0, Some(slide_tests::accept), 0.), 0);
+    assert_eq!(motion_tests::schedule(untrusted_page), (false, f64::INFINITY));
+    assert!(crate::free(untrusted_display) && crate::free(untrusted_page));
+}
+
+#[test]
+fn a_landing_target_is_drawn_in_its_route_until_the_flight_ends() {
+    use loom_runtime::session::Input;
+    let document = motion_tests::test_document(r##"
+        state rows = [1]
+        state landed = 0
+        on add() { rows = [1, 2] }
+        VStack(alignment: .leading, spacing: 8) {
+            for k in rows key k {
+                Rect().fill("#336699").frame(width: 100, height: 24)
+                    .flightTarget("send", hold: 0.25)
+                    .onFlight { landed = k }
+                    .id("row\(k)")
+            }
+        }.frame(width: 200, height: 120)
+    "##);
+    let page = crate::page::host::tests::hosted_document(&document, 2);
+    let display = open_with_controls(true).id;
+    motion_tests::render(page, 200, 120);
+    assert_eq!(crate::border::loom_ca_present(display, page, 2., 0, Some(slide_tests::accept), 0.), 1);
+    let known = crate::page::query(page, &[Input::Text("flightKnown"), Input::Text("send")]).unwrap();
+    assert_eq!(known.len(), 8);
+    let row1 = u64::from_le_bytes(known[..8].try_into().unwrap());
+    let enc_list = |items: &[Vec<u8>]| {
+        let mut out = vec![6];
+        out.extend_from_slice(&(items.len() as u32).to_le_bytes());
+        for item in items { out.extend_from_slice(item); }
+        out
+    };
+    let enc_int = |n: i64| { let mut out = vec![3]; out.extend_from_slice(&n.to_le_bytes()); out };
+    let enc_num = |n: f64| { let mut out = vec![4]; out.extend_from_slice(&n.to_le_bytes()); out };
+    let enc_str = |s: &str| { let mut out = vec![5]; out.extend_from_slice(&(s.len() as u32).to_le_bytes()); out.extend_from_slice(s.as_bytes()); out };
+    let accept_pkt = |items: &[Vec<u8>]| {
+        let mut out = b"LPS1LPI1".to_vec();
+        out.extend_from_slice(&enc_list(items));
+        let reply = step(page, Some(&out), Output::Advance);
+        assert_eq!(reply.state, crate::DONE);
+        let bytes = if reply.id != 0 {
+            let b = find::<Vec<u8>>(reply.id).unwrap().to_vec();
+            assert!(crate::free(reply.id));
+            b
+        } else {
+            Vec::new()
+        };
+        bytes
+    };
+    accept_pkt(&[enc_str("send"), enc_num(1.), enc_list(&[enc_int(1), enc_str("add"), enc_list(&[])])]);
+    motion_tests::render(page, 200, 120);
+    let rect = |r: [i64; 4]| enc_list(&r.map(enc_int));
+    let delivery = accept_pkt(&[
+        enc_str("flight"), enc_str("send"), enc_num(1.),
+        rect([10, 90, 80, 20]), rect([10, 90, 80, 20]), enc_num(8.), enc_str("loom.flight:1"),
+        enc_list(&[]), rect([0, 0, 200, 120]), enc_list(&[enc_int(row1 as i64)]), enc_num(2.),
+    ]);
+    assert!(delivery.len() >= 21);
+    let tail = &delivery[delivery.len() - 21..];
+    assert_eq!(tail[0], 3);
+    assert_eq!(u32::from_le_bytes(tail[1..5].try_into().unwrap()), 1);
+    let landed_id = u64::from_le_bytes(tail[5..13].try_into().unwrap());
+    assert_ne!(landed_id, row1);
+    motion_tests::render(page, 200, 120);
+    let route_bytes = crate::page::query(page, &[Input::Text("flightRoute"), Input::Int(landed_id as i64)]).unwrap();
+    let node = u32::from_le_bytes(route_bytes[..4].try_into().unwrap());
+    let ordinal = u32::from_le_bytes(route_bytes[4..8].try_into().unwrap());
+    assert_eq!(super::route(display, page, 0, Some((node, ordinal))), Some(()));
+    assert_eq!(crate::border::loom_ca_present(display, page, 2., 0, Some(slide_tests::accept), 0.), 1);
+    {
+        let state = find::<Mutex<Presenter>>(display).unwrap();
+        let state = state.lock().unwrap();
+        let route_root = state.previous.nodes.iter().find(|(id, _)| *id == UPPER_ROOT - 1).unwrap();
+        assert!(!route_root.1.children.is_empty());
+    }
+    assert_eq!(super::route(display, page, 0, None), Some(()));
+    assert_eq!(crate::border::loom_ca_present(display, page, 2., 0, Some(slide_tests::accept), 0.), 1);
+    {
+        let state = find::<Mutex<Presenter>>(display).unwrap();
+        let state = state.lock().unwrap();
+        assert!(state.previous.nodes.iter().all(|(id, _)| *id != UPPER_ROOT - 1));
+    }
+    assert_eq!(motion_tests::schedule(page), (false, f64::INFINITY));
     assert!(crate::free(display) && crate::free(page));
 }

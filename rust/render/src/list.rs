@@ -151,6 +151,7 @@ pub enum Layer {
     CrossFade {
         before: u32,
         progress: f32,
+        rate: f32,
     },
     Opacity(f32),
     Transform(Affine),
@@ -305,7 +306,7 @@ fn shape_ok(shape: BoxShape) -> bool {
 }
 
 impl BoxShape {
-    pub(crate) fn segment(frame: Frame) -> Self {
+    pub fn segment(frame: Frame) -> Self {
         Self {
             frame,
             radii: [(frame.height / 2.) as f32; 4],
@@ -435,7 +436,7 @@ impl DisplayList<'_> {
                         && self.brush_ok(path.gradient, &mut stop_work)?
                 }
                 Command::Quad(i) => self.quad_ok(
-                    *self.quads.get(i as usize).ok_or(Error::Index)?,
+                    self.quads.get(i as usize).ok_or(Error::Index)?,
                     &mut stop_work,
                 )?,
                 Command::Shadow(i) => {
@@ -468,7 +469,7 @@ impl DisplayList<'_> {
                         gradient: Some(p.gradient),
                         ..Default::default()
                     };
-                    self.quad_ok(quad, &mut stop_work)?
+                    self.quad_ok(&quad, &mut stop_work)?
                         && p.center.iter().all(|&v| (v as f32).is_finite())
                         && p.radius
                             .is_none_or(|r| r.iter().all(|&v| v > 0. && (v as f32).is_finite()))
@@ -481,13 +482,13 @@ impl DisplayList<'_> {
                     }
                     glass.program.slice(self.programs).ok_or(Error::Index)?;
                     glass.frost.is_none_or(crate::glass::Frost::valid)
-                        && self.quad_ok(glass.panel, &mut stop_work)?
+                        && self.quad_ok(&glass.panel, &mut stop_work)?
                 }
                 Command::Backdrop(i) => {
                     let backdrop = self.backdrops.get(i as usize).ok_or(Error::Index)?;
                     shape_ok(backdrop.shape)
                         && backdrop.frost.valid()
-                        && self.quad_ok(backdrop.plate.panel, &mut stop_work)?
+                        && self.quad_ok(&backdrop.plate.panel, &mut stop_work)?
                 }
             };
             if !valid {
@@ -500,7 +501,7 @@ impl DisplayList<'_> {
         Ok(())
     }
 
-    fn quad_ok(&self, quad: Quad, work: &mut usize) -> Result<bool, Error> {
+    fn quad_ok(&self, quad: &Quad, work: &mut usize) -> Result<bool, Error> {
         Ok(shape_ok(quad.shape)
             && quad.border.is_finite()
             && quad.border >= 0.0

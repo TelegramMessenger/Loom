@@ -1,9 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
-#if LOOM_PORTABLE
 import LoomUI
-#endif
 
 extension Screen {
     var pointerCursorKind: UInt32 { frontCursor ?? 0 }
@@ -79,11 +77,7 @@ extension Screen {
     private var aimsTooltip: Bool { tooltips.isAimed || hoveredChild?.aimsTooltip == true }
 
     var isUnderMenu: Bool {
-        #if LOOM_PORTABLE
         LoomMenuPresenter.isShown && hostingView.map(LoomMenuWindow.holds) != true
-        #else
-        false
-        #endif
     }
 
     private var isTooltipTaken: Bool {
@@ -94,11 +88,10 @@ extension Screen {
 
     var showsTooltip: Bool { !isTooltipTaken && painter.pressed == nil && gestures.drag?.active != true && !isLiftingRow }
 
-    func aimTooltip(at p: CGPoint?) {
-        let point = RenderWindows.isActive && showsTooltip ? p : nil
-        let tip = point.flatMap { hit($0) { !$0.style.tooltip.isEmpty } }
-        tooltips.aim(at: tip?.element ?? point.flatMap(hostTooltip), p)
-        if pointerChangesPicture { requestHostFrame(176) }
+    func aimTooltip(at p: CGPoint?, _ look: PageLook?, isActive: Bool = true) {
+        let point = isActive && showsTooltip ? p : nil
+        if point != nil, let tip = look?.tip, let hostedPage { return tooltips.aim(at: hostedPage, p, tip: tip) }
+        tooltips.aim(at: point.flatMap(hostTooltip), p)
     }
 
     func exitChildren(at point: CGPoint?, where leaves: (Screen) -> Bool = { _ in true }) {
@@ -142,9 +135,7 @@ extension Screen {
         if frameRoot?.drawing != true { drawnPlaces.2 = nil }
         if let parent, parent.hoveredChild !== self { return parent.pressedChild == nil && parent.hoveredHolders.contains { $0 === self } ? hover(p) : () }
         if let child = child(p) {
-            #if LOOM_PORTABLE
             if drawsRustPage { _ = hostedPage?.settle() }
-            #endif
             enterChild(child, at: p)
             let moved = movesUnderPointer
             child.hoverAfterScroll(child.local(p))
@@ -173,31 +164,24 @@ extension Screen {
 }
 
 extension Screen {
-    public func scrollsContent(at p: CGPoint, wheel: Bool = false) -> Bool {
-        hit(p) { $0.scrollsContent && (!wheel || $0.kind == .scroll || !$0.isPager && (!$0.style.stripWheel || $0.style.stripPassesWheel)) } != nil
-    }
+    public func scrollsContent(at p: CGPoint, wheel: Bool = false) -> Bool { scrollsAt(p) & (wheel ? 1 : 2) != 0 }
 
     public func scrolls(at p: CGPoint, isInScroll: Bool = false) -> Bool {
-        if runtime.hasSwallowsScroll, let top = hit(p, { _ in true })?.element, sequence(first: top, next: \.parent).contains(where: { $0.style.swallowsScroll }) { return false }
-        if let e = hit(p, Field.takes)?.element, !e.style.disabled {
-            if e.kind == .tokenField && e.maxScrollOffset > 0 { return true }
-            if let field = painter.field, field.element === e, Field.multiline(e), FieldLayout(e, type, field: field, texts: painter.texts).overflow > 0 { return true }
-        }
-        if hit(p, { $0.kind == .slider && $0.style.vertical && Self.interactive($0) }) != nil { return false }
-        let scroll = isInScroll || scrollsContent(at: p, wheel: true)
+        let found = scrollsAt(p), scroll = isInScroll || found & 1 != 0
+        if found & 12 != 0 { return found & 8 != 0 }
         return child(p).map { $0.scrolls(at: $0.local(p), isInScroll: scroll) } ?? scroll
     }
 
-    public func fingerReach(at p: CGPoint, isInScroll: Bool) -> LoomFingerReach {
-        if showsMenu { return .scrolls }
-        if let child = child(p) { return child.fingerReach(at: child.local(p), isInScroll: isInScroll || scrollsContent(at: p)) }
-        #if LOOM_PORTABLE
-        if drawsRustPage, let hostedPage {
-            if let reach = hostedPage.fingerReach(at: p, isInScroll: isInScroll) { return reach }
-            wakeHostedPage()
-        }
-        #endif
-        return LoomFingerReach(isInScroll: isInScroll, isInteractive: Self.interactive) { hit(p, $0)?.element }
+    private func scrollsAt(_ p: CGPoint) -> UInt8 {
+        wakeForHit()
+        var found = runtime.request([.string("scrollsAt"), .double(p.x), .double(p.y)], observing: true)
+        return found?.byte() ?? 0
+    }
+
+    public func fingerTarget(at p: CGPoint, isInScroll: Bool) -> LoomHostFingerTarget {
+        guard !showsMenu else { return .init() }
+        if let child = child(p) { return child.fingerTarget(at: child.local(p), isInScroll: isInScroll || scrollsContent(at: p)) }
+        return LoomHostFingerTarget(page: runtime.handle?.id ?? 0, x: p.x, y: p.y, in_scroll: isInScroll)
     }
 
     public func liftHeldRow() {
@@ -206,5 +190,19 @@ extension Screen {
         let p = gestures.pressedPoint
         hostedPointer([[.int(12), .double(p.x), .double(p.y), .bool(true), .bool(true)]], at: p, modifiers: 0)
         if isLiftingRow { clearRowPress() }
+    }
+}
+
+struct PageLook {
+    let flags: UInt8, cursor: UInt32?, color: Element?, content: Element?, tip: (UInt64, String)?
+
+    init?(_ screen: Screen, at p: CGPoint) {
+        if !screen.drawing { screen.finishOpening() }
+        let runtime = screen.runtime
+        guard var look = runtime.request([.string("pointer"), .double(p.x), .double(p.y), .bool(LoomView.buttonPointer)], observing: true),
+              let flags = look.byte(), let kind = look.integer(4), let color = look.integer(8), let content = look.integer(8),
+              let tip = look.integer(8), let text = look.text(), look.isAtEnd else { return nil }
+        (self.flags, cursor, self.tip) = (flags, kind == UInt32.max ? nil : UInt32(kind), text.isEmpty ? nil : (tip, text))
+        (self.color, self.content) = (runtime.projectedElement(instance: color), runtime.projectedElement(instance: content))
     }
 }

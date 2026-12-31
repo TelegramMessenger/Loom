@@ -2,8 +2,6 @@ import LoomCore
 
 final class LoomMaterialLayer: LoomActionlessCALayer {}
 
-final class LoomGroupBand: LoomActionlessCALayer {}
-
 extension LoomGlassTemplates {
     static var available: Bool = {
         #if arch(x86_64)
@@ -53,8 +51,6 @@ final class LoomHostedGlassSlot: GlassHostMount<LoomNativeView> {
     var pressTransform: CATransform3D?
     var placementPressScale: CGFloat = 1
     var placementPressAnchor: CGPoint = .zero
-    var heldSize: CGSize?
-    var settleGeneration = 0
 
     init(_ glass: LoomHostedGlass, poolKey: String) {
         self.glass = glass
@@ -244,21 +240,14 @@ final class LoomMaterial {
         configure(key: key.with(inactive: inactive), tint: base, inactiveTint: inactiveTint)
     }
 
-    func layout(size: CGSize, radius: CGFloat, curve: LoomCurve?) {
+    func layout(size: CGSize, radius: CGFloat) {
         let r = max(0, min(radius, min(size.width, size.height) / 2))
         guard size != self.size || r != self.radius else { return }
-        let animate = curve != nil && self.size != .zero
         self.size = size
         self.radius = r
         let rect = CGRect(origin: .zero, size: size)
         for l in [root, tint, backdrop, host, masks?.tint, masks?.backdrop].compactMap({ $0 }) + (full ? backdrop?.sublayers ?? [] : []) {
-            if animate, let c = curve {
-                l.add(c.animation(keyPath: "bounds", from: NSValue(rect: (l.presentation() ?? l).bounds)), forKey: "bounds")
-            }
             l.frame = rect
-        }
-        if animate, let c = curve, root.cornerRadius != r {
-            root.add(c.animation(keyPath: "cornerRadius", from: (root.presentation() ?? root).cornerRadius), forKey: "cornerRadius")
         }
         root.cornerRadius = r
     }
@@ -364,7 +353,7 @@ extension LoomMaterialHost {
         let edge = LoomMaterialEdge(v)
         let corners = edge == .template ? LoomCornerRadii.all : l.modelMaskedCorners
         if m.root.maskedCorners != corners { m.root.maskedCorners = corners }
-        m.layout(size: l.bounds.size, radius: edge == .template ? s.cornerRadius : l.modelCornerRadius, curve: l.animating ? l.curve : nil)
+        m.layout(size: l.bounds.size, radius: edge == .template ? s.cornerRadius : l.modelCornerRadius)
         m.mask(edge == .layer ? nil : LoomSurfaceValues.field(s.mask, "image").flatMap { theme.images?($0.text) })
         if edge != .template, let shape = l.mask as? LoomPathLayer {
             if shape.contentsScale != l.contentsScale { shape.contentsScale = l.contentsScale }
@@ -399,10 +388,14 @@ extension LoomView {
 }
 
 enum LoomWindowActivity {
-    static let shared = LoomWindowActivityObserver<AnyObject, LoomView>(
+    static let shared = LoomWindowActivityObserver<AnyObject, LoomPlatformView>(
         windowOfView: { $0.loomHostWindow },
         changes: LoomNativeWindowChanges.names(key: .key, main: .main, application: .application, display: .display, occlusion: .occlusion)
-    ) { view, change in
+    ) { host, change in
+        guard let view = host as? LoomView else {
+            if change != .display { (host as? LoomMacPageView)?.windowStateChanged() }
+            return
+        }
         switch change {
         case .key:
             view.windowKeyChanged()

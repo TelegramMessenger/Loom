@@ -45,7 +45,8 @@ typedef struct { double distance, bounce; uint32_t scroll; bool missing, vertica
 typedef struct { double distance; uint64_t revision; uint32_t scroll; bool slid, render, due; } LoomMacSlideTurn;
 
 @interface LoomMacDisplay : NSObject
-@property (nonatomic, weak, nullable) NSView *frameView;
+@property (nonatomic, copy, nullable) void (^wantsFrames)(BOOL);
+- (BOOL)advanceTo:(CFTimeInterval)time;
 - (void)reviveArcs;
 + (void)performFrame:(void (NS_NOESCAPE ^)(void))updates;
 - (instancetype)initWithRoot:(CALayer *)root NS_SWIFT_NAME(init(root:));
@@ -57,8 +58,10 @@ typedef struct { double distance; uint64_t revision; uint32_t scroll; bool slid,
 @property (nonatomic, copy, nullable) void (^maskImage)(NSString *name, void (NS_NOESCAPE ^use)(CGImageRef image));
 @property (nonatomic, copy, nullable) void (^gradientSpace)(CAGradientLayer *layer, NSString *_Nullable name, NSInteger samples, NSNumber *_Nullable sampleAt);
 @property (nonatomic, copy, nullable) id _Nullable (^wallpaperImage)(NSString *name, id _Nullable kept, CGSize size, void (NS_NOESCAPE ^use)(CGImageRef image));
-@property (nonatomic, copy, nullable) CALayer *_Nonnull (^blurLayer)(CGSize radius, CGSize scale, CGRect within, uint32_t flags, CGFloat contentsScale);
+@property (nonatomic, copy, nullable) CALayer *_Nonnull (^blurLayer)(CGSize radius, CGSize scale, CGRect within, uint32_t flags, CGFloat contentsScale, LoomShaderList *_Nullable shader);
+@property (nonatomic, copy, nullable) CALayer *_Nullable (^shaderLayer)(uint64_t identifier, uint32_t instance, CGRect frame, LoomShaderList *_Nullable shader);
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^shaderSource)(CALayer *resource);
+@property (nonatomic, copy, nullable) void (^afterPresent)(void);
 @property (nonatomic, readonly, nullable) NSString *fallbackReason;
 @property (nonatomic, nullable) CGColorRef backgroundColor;
 @property (nonatomic) CFTimeInterval removalDuration;
@@ -76,10 +79,10 @@ typedef struct { double distance; uint64_t revision; uint32_t scroll; bool slid,
 - (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(route(page:index:node:ordinal:));
 @property (nonatomic) BOOL requiresResolvedPictures;
 @property (nonatomic) BOOL providesTextFields;
-@property (nonatomic, copy, nullable) CALayer *_Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame);
+@property (nonatomic, copy, nullable) id _Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame, BOOL paint, uint32_t textFlags);
 @property (nonatomic, copy, nullable) void (^glassPress)(CALayer *layer, CGFloat scale, CGFloat dx, CGFloat dy);
 @property (nonatomic, copy, nullable) void (^thumbLens)(CALayer *host, CGRect frame, CGFloat progress, CGFloat scale, uint32_t flags, CGRect bounds, CGRect mask, CGFloat cornerRadius);
-@property (nonatomic, copy, nullable) id _Nullable (^resourceContent)(LoomMacResource resource, uint64_t identity, uint32_t instance, CGRect frame, uint32_t textFlags);
+@property (nonatomic, copy, nullable) id _Nullable (^resourceContent)(LoomMacResource resource, uint64_t identity, uint32_t instance, CGRect frame, uint32_t textFlags, LoomShaderList *_Nullable shader);
 @property (nonatomic, copy, nullable) void (^mediaOpacity)(CALayer *layer, CGFloat own, float shown, CGFloat sampled);
 @property (nonatomic, copy, nullable) void (^loopChanged)(CALayer *layer, BOOL playing);
 @property (nonatomic, copy, nullable) BOOL (^protectLayer)(CALayer *layer, BOOL active);

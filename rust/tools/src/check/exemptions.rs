@@ -22,12 +22,13 @@ pub(crate) const NAMES: &[&str] = &[
     "bad-constant",
     "terrain-static",
     "svg",
+    "loop-names",
 ];
 
 pub(crate) const FORM: &str = "// loom check: allow <check>: <reason>";
 const MARKER: &str = "loom check:";
 
-pub(super) struct Exemption {
+pub(crate) struct Exemption {
     line: u32,
     column: u32,
     name: String,
@@ -41,7 +42,7 @@ impl Exemption {
     }
 }
 
-pub(super) fn scan(text: &str) -> Vec<Exemption> {
+pub(crate) fn scan(text: &str) -> Vec<Exemption> {
     if !text.contains(MARKER) {
         return Vec::new();
     }
@@ -115,12 +116,14 @@ pub(super) fn apply(
         } else {
             others.get(&issue.file).map(Vec::as_slice).unwrap_or_default()
         };
-        let hit = list.iter().position(|e| {
-            e.is_valid() && e.name == name && (e.line == line || (e.own_line && e.line + 1 == line))
-        });
+        let first = list.partition_point(|e| e.line < line.saturating_sub(1));
+        let hit = list[first..]
+            .iter()
+            .take_while(|e| e.line <= line)
+            .position(|e| (e.line == line || e.own_line) && e.name == name && e.is_valid());
         if let Some(hit) = hit {
             if same_file {
-                used.insert(hit);
+                used.insert(first + hit);
             }
         } else {
             kept.push(issue);

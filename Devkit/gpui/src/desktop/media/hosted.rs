@@ -10,6 +10,16 @@ fn hosted(items: &mut [Media], id: u32) -> Option<&mut Media> {
     items.get_mut(id.wrapping_sub(1) as usize).filter(|media| media.handle == HANDLE)
 }
 
+#[cfg(feature = "desktop")]
+pub(super) fn set_playing(id: u32) {
+    STORE.with_borrow_mut(|s| s.items.get_mut(id.wrapping_sub(1) as usize).into_iter().for_each(|media| media.plays = true));
+}
+
+#[cfg(feature = "desktop")]
+pub fn is_playing(id: u32) -> bool {
+    STORE.with_borrow(|s| s.items.get(id.wrapping_sub(1) as usize).is_some_and(|media| media.plays || media.handle == HANDLE && media.tick > 1))
+}
+
 #[ffi_export]
 pub fn loom_image_create() -> u32 {
     STORE.with_borrow_mut(|s| {
@@ -23,18 +33,12 @@ pub fn loom_image_create() -> u32 {
     })
 }
 
-#[ffi_export]
-pub fn loom_image_preserve(source: u32, previous: u32) -> u32 {
+pub fn preserve(source: u32) -> u32 {
     let pixels = STORE.with_borrow_mut(|s| {
         let pixels = s.items.get(source.checked_sub(1)? as usize)?.pixels.as_ref()?;
         Some(s.still_images.share(pixels))
     });
     let Some(pixels) = pixels else { return 0 };
-    if previous != 0 {
-        return STORE.with_borrow_mut(|s| {
-            hosted(&mut s.items, previous).map(|slot| slot.pixels.as_ref().is_some_and(|old| std::sync::Arc::ptr_eq(&old.image, &pixels.image)))
-        }).map_or(0, |same| if same || install(previous, pixels) { previous } else { 0 });
-    }
     let id = loom_image_create();
     if install(id, pixels) { return id; }
     loom_image_close(id);
@@ -83,7 +87,7 @@ fn show(id: u32, width: u32, height: u32, bgra: Vec<u8>) -> bool {
     Pixmap::from_bgra(width, height, bgra).is_some_and(|pixels| install(id, pixels))
 }
 
-fn install(id: u32, pixels: Pixmap) -> bool {
+pub(super) fn install(id: u32, pixels: Pixmap) -> bool {
     upload(id, pixels, None)
 }
 
@@ -213,21 +217,18 @@ mod tests {
     }
 
     #[test]
-    fn artwork_shares_a_frame_but_keeps_its_own_handle_until_released() {
+    fn a_preserved_picture_keeps_its_frame_under_its_own_handle() {
         let _guard = exclusive();
         reset();
         let source = loom_image_create();
-        assert_eq!(loom_image_preserve(source, 0), 0);
+        assert_eq!(preserve(source), 0);
         assert!(push(source, 1, 1, &[1, 2, 3, 255]));
-        let slot = loom_image_preserve(source, 0);
+        let slot = preserve(source);
         assert_ne!(source, slot);
         assert!(shares_pixels(source, slot));
         let paint = |id| super::super::image_data(id, 0., 1., 1., 0, 1., 1.).unwrap();
         assert_eq!(paint(source).id, paint(slot).id);
         assert_eq!(super::super::picture_bytes().into_iter().collect::<Vec<_>>(), [("hosted", 4)]);
-        let stamp = super::super::loom_image_stamp(slot);
-        assert_eq!(loom_image_preserve(source, slot), slot);
-        assert_eq!(super::super::loom_image_stamp(slot), stamp);
         assert!(push(source, 1, 1, &[3, 4, 5, 255]));
         STORE.with_borrow_mut(|s| {
             let mut retired = std::mem::take(&mut s.retired);
@@ -236,10 +237,8 @@ mod tests {
         });
         assert_eq!(shown(slot).unwrap(), [3, 2, 1, 255]);
         assert_eq!(super::super::picture_bytes()["hosted"], 8);
-        assert_eq!(loom_image_preserve(source, slot), slot);
         loom_image_close(source);
-        assert_eq!(shown(slot).unwrap(), [5, 4, 3, 255]);
-        assert_eq!(loom_image_preserve(source, slot), 0);
+        assert_eq!(shown(slot).unwrap(), [3, 2, 1, 255]);
         loom_image_close(slot);
         reset();
     }

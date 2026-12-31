@@ -14,7 +14,7 @@ use crate::hashing::{Map, WordHasher};
 use crate::display::{
     View,
     Defaults, EffectTable, Effects, GradientSpace, GradientSpaces, HostWallpaper, Ink,
-    MotionLimits, Movers, Paint, Pose, Reach, Rgba, Scene, Theme,
+    MotionLimits, Movers, Paint, Paints, Pose, Reach, Rgba, Scene, Theme,
 };
 use crate::controls::{Point, code_entry::TypedCode, field_drag::FieldHold, field_style::FieldHost};
 use crate::identity::InstanceId;
@@ -247,6 +247,7 @@ pub struct SearchedText {
     pub limited: bool,
 }
 
+#[derive(Clone)]
 pub struct TextSpot {
     pub layout: [u64; 3],
     pub press_index: Option<usize>,
@@ -439,6 +440,7 @@ pub(crate) struct LetterLayout {
 pub struct PageLayout {
     pub layout: Box<Layout>,
     drafts: Vec<Draft>,
+    private_fields: Vec<InstanceId>,
     pub(crate) codes: Vec<TypedCode>,
     given_drafts: Vec<InstanceId>,
     pub row_generation: u64,
@@ -452,7 +454,7 @@ pub struct PageLayout {
     pub overflows_viewport: bool,
     pub(crate) button_feedback: crate::page::ButtonFeedback,
     pub fields: FieldHost,
-    pub(crate) hosted_fields: std::collections::HashSet<u32>,
+    pub hosted_fields: std::collections::HashSet<u32>,
     pub host_texts: std::collections::HashSet<String>,
     pub host_text_layouts: super::host_text::HostTextCache,
     pub needed_host_texts: Vec<(String, i64)>,
@@ -465,7 +467,7 @@ pub struct PageLayout {
     pub(crate) defaults: Defaults,
     pub(crate) wallpaper: (HostWallpaper, i64),
     pub(crate) native_loops: bool,
-    pub(crate) hosts_emitters: bool,
+    pub(crate) hosts_emitters: Option<crate::display::EmitterBudget>,
     pub(crate) renders_frames: bool,
     pub(crate) hosts_text: bool,
     pub(super) host_insets: Option<[f64; 2]>,
@@ -489,7 +491,7 @@ pub struct PageLayout {
     pub(super) laid: Option<LayoutKey>,
     pub(super) scratch: ScrollScratch,
     serial: u64,
-    pub(crate) paints: Vec<Paint>,
+    pub(crate) paints: Paints,
     pub(crate) raised: usize,
     blend_paths: Option<std::sync::Arc<[crate::document::BlendPath]>>,
     pub(crate) lists_children: bool,
@@ -529,7 +531,7 @@ pub struct PageLayout {
     pub(crate) text_paths: crate::display::TextPaths,
     pub(crate) text_rolls: crate::display::TextRolls,
     pub(crate) uncovered_texts: crate::display::UncoveredTexts,
-    marked: Option<(InstanceId, MarkedText)>,
+    pub(super) marked: Option<(InstanceId, MarkedText)>,
     marked_rects: Vec<Frame>,
     marked_stamp: u32,
     pub(crate) found_marks: crate::display::FoundMarks,
@@ -579,6 +581,7 @@ pub struct PageLayout {
     row_buffers: Option<RowLayoutBuffers>,
     pub(super) targets: Vec<Target>,
     pub(crate) facts: Map<InstanceId, Learned>,
+    pub(super) holds_headers: bool,
     inputs: Map<u32, RowInputs>,
     const_inks: Vec<[Ink; 2]>,
     const_inks_gen: u64,
@@ -597,7 +600,7 @@ static PAGES: AtomicU64 = AtomicU64::new(1);
 #[derive(Default)]
 struct RowLayoutBuffers {
     bound: Vec<Bound>,
-    paints: Vec<Paint>,
+    paints: Paints,
     nodes: Vec<super::tree::Node>,
     elements: Vec<u32>,
     heights: Vec<f64>,
@@ -655,11 +658,12 @@ impl PageLayout {
             buffers.facts = cleared(&mut learned.facts.keys);
         }
         buffers.nodes = cleared(&mut tree.nodes);
-        buffers.paints = cleared(&mut self.paints);
+        self.paints.clear();
+        buffers.paints = std::mem::take(&mut self.paints);
         buffers.bound = cleared(&mut self.bound);
         let bytes = buffers.nodes.capacity() * size_of::<super::tree::Node>()
             + buffers.bound.capacity() * size_of::<Bound>()
-            + buffers.paints.capacity() * size_of::<Paint>()
+            + buffers.paints.capacity_bytes()
             + buffers.elements.capacity() * size_of::<u32>()
             + (buffers.offsets.capacity() + buffers.heights.capacity() + buffers.keys.capacity() + buffers.facts.capacity()) * 8;
         if bytes <= 512 * 1024 {
@@ -673,6 +677,7 @@ impl Default for PageLayout {
         Self {
             layout: Box::default(),
             drafts: Vec::new(),
+            private_fields: Vec::new(),
             codes: Vec::new(),
             given_drafts: Vec::new(),
             row_generation: 0,
@@ -699,7 +704,7 @@ impl Default for PageLayout {
             defaults: Defaults::default(),
             wallpaper: Default::default(),
             native_loops: false,
-            hosts_emitters: false,
+            hosts_emitters: None,
             renders_frames: false,
             hosts_text: false,
             host_insets: None,
@@ -723,7 +728,7 @@ impl Default for PageLayout {
             laid: None,
             scratch: ScrollScratch::default(),
             serial: PAGES.fetch_add(1, Ordering::Relaxed),
-            paints: Vec::new(),
+            paints: Paints::default(),
             raised: 0,
             blend_paths: None,
             lists_children: true,
@@ -812,6 +817,7 @@ impl Default for PageLayout {
             row_buffers: None,
             targets: Vec::new(),
             facts: Map::default(),
+            holds_headers: false,
             inputs: Map::default(),
             const_inks: Vec::new(),
             const_inks_gen: 0,
@@ -955,7 +961,7 @@ pub(super) fn describe(
             }
         }
     }
-    pose.flips |= matches!(kind, Kind::Toggle | Kind::StepSlider) || kind == Kind::Slider && !is_vertical;
+    pose.flips |= matches!(kind, Kind::Toggle | Kind::StepSlider | Kind::Progress) || kind == Kind::Slider && !is_vertical;
     paint.insets = match kind {
         Kind::Image => style.padding != Insets::default(),
         Kind::Divider
@@ -2087,12 +2093,15 @@ impl PageLayout {
             }
             let mut known = self.facts.remove(&id);
             let edits = session.row_edits(id)?;
-            let (edit, covering) = edits.unzip();
+            let (edit, covering, parts) = match edits {
+                Some((edit, covering, parts)) => (Some(edit), Some(covering), Some(parts)),
+                None => (None, None, None),
+            };
             let in_place = session.is_edited_in_place(id);
             if let Some(known) = &mut known {
                 let steady = session.environment_revision() <= known.revision;
                 let changed = session.follow_facts(
-                    id, &mut known.facts, covering.filter(|_| steady), &mut known.previous_heights,
+                    id, &mut known.facts, parts.filter(|_| steady), &mut known.previous_heights,
                 )?;
                 known.revision = revision;
                 let mut keeps_rows = in_place
@@ -2152,16 +2161,17 @@ impl PageLayout {
         if self.facts.len() > fresh.len() + elements.len() {
             self.facts.retain(|id, _| lists.clone().any(|known| known == *id));
         }
+        self.holds_headers = self.facts.values().any(|learned| !learned.facts.sticky.is_empty());
         self.learned = session.revision();
         Ok(())
     }
 
-    fn matches(&self, instances: &[Instance]) -> bool {
+    fn matches(&self, instances: &[Instance], check_rows: bool) -> bool {
         self.elements.len() == instances.len()
             && self.elements.iter().zip(instances).all(|(&e, i)| {
                 let index = i.row_index.unwrap_or(u32::MAX);
                 self.bound[e as usize].identity == i.identity
-                    && (index == u32::MAX || self.layout.tree.n(e).row == index)
+                    && (!check_rows || index == u32::MAX || self.layout.tree.n(e).row == index)
             })
     }
 
@@ -2224,7 +2234,7 @@ impl PageLayout {
             let known = self.dirty.moved.drain(..).filter_map(|id| by_identity.get(&id));
             self.dirty.elements.extend(known);
         }
-        let same = !self.relearned && news.is_none() && (!moved || self.matches(instances));
+        let same = !self.relearned && news.is_none() && (!moved || self.matches(instances, true));
         if moved && news.is_none() && instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
             return Err(Error::Unsupported("element kind"));
         }
@@ -2343,8 +2353,19 @@ impl PageLayout {
         self.bound.get(element as usize).is_some_and(|b| b.dynamic_layer)
     }
 
-    pub(super) fn reserve_dirty(&mut self, additional: usize) {
+    pub(super) fn reserve_instances(&mut self, additional: usize) {
         self.dirty.elements.reserve(additional);
+        let tree = &mut self.layout.tree;
+        let new = additional.saturating_sub(tree.free_count());
+        if new == 0 {
+            return;
+        }
+        let len = tree.nodes.len();
+        let room = (len + new).next_power_of_two() - len;
+        tree.nodes.reserve(room);
+        let slots = if len == 0 { new } else { room };
+        self.bound.reserve_exact(slots);
+        self.paints.reserve_exact(slots);
     }
 
     pub(super) fn mark_dirty_instances(&mut self, indices: &[u32]) {
@@ -2427,6 +2448,7 @@ impl PageLayout {
             }
             true
         });
+        self.private_fields.retain(|&id| !self.removed.iter().any(|&e| self.bound[e as usize].identity == id));
         self.codes.retain(|code| !self.removed.iter().any(|&e| self.bound[e as usize].identity == code.identity));
         let has_effects = !self.effects.is_empty();
         let has_row_flights = !self.row_flights.is_empty();
@@ -2504,19 +2526,20 @@ impl PageLayout {
     }
 
     fn adopt(&mut self, instances: &[Instance], kept: &[Kept]) {
+        self.removed.clear();
         if self.elements.is_empty() {
             self.elements.reserve(instances.len());
-            self.bound.reserve(instances.len());
-            self.paints.reserve(instances.len());
-            self.dirty.elements.reserve(instances.len());
+            self.reserve_instances(instances.len());
             for (index, instance) in instances.iter().enumerate() {
                 let e = self.create_at(instance, index as u32);
                 self.elements.push(e);
             }
-            self.removed.clear();
             return;
         }
         self.ensure_by_identity();
+        if self.relearned && self.matches(instances, false) {
+            return;
+        }
         let fresh = u32::MAX;
         for &e in &self.elements {
             self.bound[e as usize].instance = fresh;
@@ -2543,7 +2566,6 @@ impl PageLayout {
             };
             self.elements.push(e);
         }
-        self.removed.clear();
         for e in old {
             if self.bound[e as usize].instance == fresh {
                 self.by_identity.remove(&self.bound[e as usize].identity);
@@ -2556,15 +2578,26 @@ impl PageLayout {
         self.bound.get(e as usize).map(|bound| (bound.identity.0, bound.described))
     }
 
-    fn follow_private_draft(&mut self, id: InstanceId, name: Option<&str>) {
+    fn follow_private_draft(&mut self, session: &Session<'_>, id: InstanceId, props: &[EvaluatedProperty], is_new: bool) {
+        let name = DraftField::secret_name(session.values(), props);
+        let was_private = self.private_fields.contains(&id);
+        if name.is_some() && !was_private {
+            self.private_fields.push(id);
+        } else if name.is_none() && was_private {
+            self.private_fields.retain(|&field| field != id);
+        }
+        if self.drafts.is_empty() {
+            return;
+        }
+        let open = (name.is_some() && !was_private && !is_new).then(|| DraftField::open_key(session.values(), id, props));
         self.drafts.retain_mut(|draft| {
             match &draft.field {
-                DraftField::Private(owner, old) if *owner == id && Some(old.as_str()) != name => {
+                DraftField::Private(owner, old) if *owner == id && Some(old.as_str()) != name.as_deref() => {
                     self.codes.retain(|code| code.identity != id);
                     return false;
                 }
-                DraftField::Nameless(owner) if *owner == id => {
-                    if let Some(name) = name {
+                field if *field == DraftField::Nameless(id) || open.as_ref().is_some_and(|open| field.matches(open)) => {
+                    if let Some(name) = name.as_deref() {
                         draft.field = DraftField::Private(id, name.to_owned());
                     }
                 }
@@ -2577,14 +2610,14 @@ impl PageLayout {
     pub(super) fn refresh(&mut self, session: &Session<'_>, index: usize) -> Result<()> {
         let e = self.elements[index];
         let instance = &session.instances()[index];
-        self.bound[e as usize].described = session.revision() as u32;
+        let is_new = std::mem::replace(&mut self.bound[e as usize].described, session.revision() as u32) == 0;
         let props = instance
             .properties
             .slice(session.properties())
             .ok_or(Error::InvalidReference)?;
         let kind = self.layout.tree.n(e).kind;
-        if kind.is_input() && !self.drafts.is_empty() {
-            self.follow_private_draft(instance.identity, DraftField::secret_name(session.values(), props).as_deref());
+        if kind.is_input() {
+            self.follow_private_draft(session, instance.identity, props, is_new);
         }
         if kind == Kind::SearchField && !self.drafts.is_empty() && let Some(binding) = bound_search_query(session, props) {
             let field = DraftField::of(session.values(), instance.identity, props);
@@ -2852,14 +2885,14 @@ impl PageLayout {
             self.record(e, owns);
         }
         let tree = &self.layout.tree;
-        let paint = &mut self.paints[e as usize];
+        let paint = &self.paints[e as usize];
         let was_reached = tree.n(e).has(bit::REACHED);
         let repaints = !self.reaches.is_empty() && *paint != next.paint;
         let clips = paint.clips != next.paint.clips;
         let lifts = paint.depth != next.paint.depth;
         self.raised += usize::from(next.paint.depth != 0.0);
         self.raised -= usize::from(paint.depth != 0.0);
-        *paint = next.paint;
+        self.paints.set(e as usize, next.paint);
         let mut next_pose = next.pose;
         let mut pose_still = next.pose_still;
         if side & side::REFRESHED != 0 {
@@ -3188,7 +3221,7 @@ impl PageLayout {
         let bound = &self.bound;
         let host_texts = &self.host_texts;
         let host_text_layouts = &self.host_text_layouts;
-        let mut walk = |start: u32, skip_bounds: bool| {
+        let mut walk = |start: u32, bound_set: Option<&crate::hashing::Set<u32>>, skip_bounds: bool| {
             stack.clear();
             stack.push(start);
             while let Some(e) = stack.pop() {
@@ -3256,7 +3289,12 @@ impl PageLayout {
                     }
                 }
                 for &c in tree.children(e).iter().rev() {
-                    if skip_bounds && tree.boundaries.iter().any(|b| b.element == c) {
+                    if skip_bounds
+                        && match bound_set {
+                            Some(set) => set.contains(&c),
+                            None => tree.boundaries.iter().any(|b| b.element == c),
+                        }
+                    {
                         continue;
                     }
                     stack.push(c);
@@ -3264,10 +3302,12 @@ impl PageLayout {
             }
         };
         for boundary in &tree.boundaries {
-            walk(boundary.element, false);
+            walk(boundary.element, None, false);
         }
         if self.root != NIL && tree.n(self.root).has(bit::PENDING) {
-            walk(self.root, has_bounds);
+            let bound_set = (tree.boundaries.len() >= 16)
+                .then(|| tree.boundaries.iter().map(|b| b.element).collect());
+            walk(self.root, bound_set.as_ref(), has_bounds);
         }
         self.scratch.prep = prep;
         self.scratch.prep_stack = stack;
@@ -3700,6 +3740,45 @@ mod tests {
     use crate::session::Event;
 
     #[test]
+    fn a_batch_of_entering_rows_only_needs_room_for_nodes_it_cannot_recycle() {
+        let mut page = PageLayout::default();
+        let add = |page: &mut PageLayout, index: u32| {
+            let instance = Instance {
+                identity: InstanceId(index as u64),
+                node: crate::model::NodeId(0),
+                kind: Kind::Group as u8,
+                parent: None,
+                row_key: None,
+                row_index: None,
+                properties: Default::default(),
+                locals: Default::default(),
+            };
+            page.create_at(&instance, index)
+        };
+        let capacities = |page: &PageLayout| {
+            [page.layout.tree.nodes.capacity(), page.bound.capacity(), page.paints.capacity()]
+        };
+        page.reserve_instances(64);
+        let initial = capacities(&page);
+        let nodes: Vec<_> = (0..64).map(|i| add(&mut page, i)).collect();
+        assert_eq!(capacities(&page), initial);
+        page.layout.tree.remove_batch(&nodes[..48]);
+        page.layout.tree.recycle();
+        page.dirty.elements.clear();
+        page.reserve_instances(48);
+        assert_eq!(capacities(&page), initial);
+        page.reserve_instances(97);
+        let reserved = capacities(&page);
+        assert!(reserved.iter().all(|&n| (113..=128).contains(&n)));
+        for i in 64..161 {
+            add(&mut page, i);
+        }
+        assert_eq!(capacities(&page), reserved);
+        assert_eq!(page.layout.tree.live_count(), 113);
+        assert_eq!(page.dirty.elements.len(), 97);
+    }
+
+    #[test]
     fn a_local_batch_reads_only_the_changed_hints() {
         let keys: Vec<_> = (0..3000).collect();
         let mut facts = RowFacts::default();
@@ -3919,6 +3998,28 @@ mod tests {
         assert_eq!(page.by_identity.len(), page.elements.len());
         assert_eq!(page.live(outer), Some(list_elem));
         assert_eq!(page.layout.tree.live_count(), page.elements.len());
+
+        page.relearned = true;
+        let order = page.elements.as_ptr();
+        page.adopt(session.instances(), &[]);
+        assert_eq!(page.elements.as_ptr(), order);
+        assert!(page.removed.is_empty());
+
+        let mut changed = session.instances().to_vec();
+        let row = changed.iter_mut().find_map(|i| i.row_index.as_mut()).unwrap();
+        *row += 1;
+        assert!(!page.matches(&changed, true));
+        page.adopt(&changed, &[]);
+        assert_eq!(page.elements.as_ptr(), order);
+
+        changed.swap(0, 1);
+        page.adopt(&changed, &[]);
+        for (index, instance) in changed.iter().enumerate() {
+            let e = page.elements[index];
+            assert_eq!(page.identity(e), instance.identity);
+            assert_eq!(page.bound[e as usize].instance, index as u32);
+        }
+        assert!(page.removed.is_empty());
     }
 
     #[test]

@@ -101,9 +101,8 @@ pub fn arrived() -> u64 {
     ARRIVED.get()
 }
 
-pub(crate) fn fully_decoded(name: &str, size: [u32; 2]) -> bool {
-    FORGOTTEN.get() == super::GENERATION.load(Ordering::Acquire)
-        && STORE.with_borrow(|store| store.fully_decoded(name, size))
+pub(crate) fn is_asking() -> bool {
+    STORE.with_borrow(|store| store.is_asking())
 }
 
 pub fn age() {
@@ -145,12 +144,13 @@ pub(crate) struct ResidentLoop {
     pub notified: bool,
     pub reduced: bool,
     pub restages: bool,
+    pub reports: bool,
     pub arrival: Option<f64>,
 }
 
 impl ResidentLoop {
     pub fn new(owner: u64, element: u64) -> Self {
-        Self { owner, element, start: picture_time(), outline: Default::default(), notified: false, reduced: false, restages: false, arrival: None }
+        Self { owner, element, start: picture_time(), outline: Default::default(), notified: false, reduced: false, restages: false, reports: false, arrival: None }
     }
 
     pub fn silhouette(self) -> Option<std::sync::Arc<gpui::RenderImage>> {

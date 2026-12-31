@@ -4,6 +4,7 @@ mod charts;
 mod code_cells;
 mod content;
 mod fields;
+mod hosted;
 mod links;
 mod role;
 mod segments;
@@ -19,13 +20,14 @@ pub use code_cells::{CodeCell, CodeCells, code_cells};
 pub(crate) use code_cells::entry as code_entry;
 pub(crate) use fields::{has_secret_name, is_secret};
 pub use fields::{SpokenField, spoken_field};
+pub use hosted::{HostedPart, HostedTold, HostedValue};
 pub use links::{TextLink, is_shown_link, shown_rows, text_links};
 pub(crate) use links::answers_pointer;
 pub use role::{Reading, Role};
 pub use segments::{Segment, Segments, segments};
 pub(crate) use speech::PageSpeech;
 pub use speech::{Announcements, BusySpeech, BusyWord, Speech};
-pub use time_fields::time as shown_time;
+pub use time_fields::{time as shown_time, word as spoken_word};
 pub(crate) use time_fields::{change_time, time_frames, time_layout, word};
 pub use time_fields::{TimeField, TimeFields, time_fields};
 pub(crate) use tokens::answers_press;
@@ -759,6 +761,10 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             return Err(Error::Limit("access nodes"));
         }
         let instance = self.page.instance_of(e);
+        let mut shown = position;
+        if self.drawn_controls {
+            shown.value = self.page.from_leading(e, shown.value);
+        }
         self.nodes.push(AccessNode {
             element: e,
             instance,
@@ -766,7 +772,7 @@ impl<'d, H: AccessHost> Reader<'_, 'd, H> {
             role: if self.drawn_controls { Role::ScrollBar } else { Role::ScrollArea },
             label: self.string(e, key::LABEL)?,
             value: None,
-            number: Some(position.scrolled_percent()),
+            number: Some(shown.scrolled_percent()),
             on: None,
             help: self.string(e, key::HELP)?,
             enabled: !self.truth(e, key::DISABLED)? && !actions::waits(self.session, instance)?,

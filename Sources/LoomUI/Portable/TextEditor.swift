@@ -4,7 +4,7 @@ import LoomCore
 import LoomGeometry
 
 public class LoomTextEditor: NSObject {
-    enum EditKind: UInt8 { case typing = 1, deleting, other }
+    enum EditKind { case typing, deleting, other }
 
     enum Granularity { case character, word, paragraph }
 
@@ -55,7 +55,6 @@ public class LoomTextEditor: NSObject {
     public var allowsInputChanges: (() -> Bool)?
     public var onFocusChange: ((Bool) -> Void)?
     public var revealHandler: ((CGRect) -> Bool)?
-    public var onContentSizeChange: ((CGSize) -> Void)?
     public var onAttachmentFrames: (([LoomTextAttachmentFrame]) -> Void)?
     public var textContainerTracksViewWidth = true { didSet { layout() } }
     public var scrollsWithinBounds = false { didSet { scrollOffset = 0; refresh() } }
@@ -77,7 +76,7 @@ public class LoomTextEditor: NSObject {
     var anchor = 0
     var head = 0
     var verticalGoal: CGPoint?
-    var openGroup: LoomEditRun?
+    var openGroup: (kind: EditKind, end: Int)?
     var composition: Composition?
     var focused = false
     var isInKeyWindow = true {
@@ -87,8 +86,6 @@ public class LoomTextEditor: NSObject {
             publishPaint()
         }
     }
-    var caretVisible = true
-    var blinkTimer: Timer?
     var dragOrigin: NSRange?
     var dragGranularity = Granularity.character
     var label: String?
@@ -101,24 +98,22 @@ public class LoomTextEditor: NSObject {
     var dropCaretIndex: Int?
     var pendingDrag: (event: LoomInputEvent, range: NSRange, index: Int)?
     var draggedRange: NSRange?
-    var textChecking = LoomTextCheckingSession()
     var ownedStorageEdits = 0
     var characterRevision = 0
     var externalRefreshPending = false
     var compositionWasReplaced = false
-    var reportedContentSize: CGSize?
     var reportedAttachmentFrames: [LoomTextAttachmentFrame] = []
     var bounceTimer: Timer?
 
-    init(_ lines: TextEditorLines, history: TextEditorHistory, attributes: [NSAttributedString.Key: Any], substitutions: LoomTextCheckingSession.SubstitutionSettings) {
+    init(_ lines: TextEditorLines, history: TextEditorHistory, attributes: [NSAttributedString.Key: Any], substitutions: LoomTextCheckingSession.SubstitutionKinds = []) {
         self.lines = lines
         self.history = history
         defaultAttributes = attributes
         typingAttributes = attributes
-        isAutomaticSpellingCorrectionEnabled = substitutions.correction
-        isAutomaticQuoteSubstitutionEnabled = substitutions.quote
-        isAutomaticDashSubstitutionEnabled = substitutions.dash
-        isAutomaticTextReplacementEnabled = substitutions.replacement
+        isAutomaticSpellingCorrectionEnabled = substitutions.contains(.correction)
+        isAutomaticQuoteSubstitutionEnabled = substitutions.contains(.quote)
+        isAutomaticDashSubstitutionEnabled = substitutions.contains(.dash)
+        isAutomaticTextReplacementEnabled = substitutions.contains(.replacement)
         super.init()
         history.editor = self
         typeLines()
@@ -127,7 +122,6 @@ public class LoomTextEditor: NSObject {
     private func typeLines() { lines.type(typingAttributes, defaults: defaultAttributes, caret: caretWidth) }
 
     deinit {
-        blinkTimer?.invalidate()
         bounceTimer?.invalidate()
         history.removeActions(of: self)
         breakUndoCoalescing()
@@ -162,13 +156,7 @@ public class LoomTextEditor: NSObject {
         didDetach(from: view)
     }
 
-    func restartBlink() {
-        blinkTimer?.invalidate()
-        blinkTimer = nil
-        caretVisible = true
-        guard showsCaret, caretBlinkInterval > 0, viewport != nil else { return }
-        blinkTimer = startTimer(interval: caretBlinkInterval) { $0.blinkCaret() }
-    }
+    func restartBlink() {}
 
     func startTimer(interval: TimeInterval, _ step: @escaping (LoomTextEditor) -> Void) -> Timer {
         let timer = Timer(fire: Date(timeIntervalSinceNow: interval), interval: interval, repeats: true) { [weak self] _ in
@@ -205,6 +193,8 @@ public class LoomTextEditor: NSObject {
     func checkingResults(in range: NSRange, spelling: Bool, grammar: Bool, typingAt caret: Int?) -> [LoomTextCheckingSession.CheckResult] { [] }
     func substitutions(_ kinds: LoomTextCheckingSession.SubstitutionKinds, in range: NSRange) -> [LoomTextCheckingSession.SubstitutionCandidate] { [] }
     func correctTypedWord(after typed: String) {}
+    func askSpeller<Answer>(isPending _: (Answer) -> Bool, _ call: (UInt64) -> Answer) -> Answer { call(0) }
+    func waitForSpeller(_ pending: Bool) {}
     func showMisspelling(_ word: String) {}
     func performHostAction(_ name: String, sender: Any?) -> Bool { false }
     func announceTextChange() {}
@@ -259,7 +249,6 @@ public class LoomTextEditor: NSObject {
         if textContainerTracksViewWidth, lines.width != width { lines.width = width }
         clampScrollOffset()
         reportAttachmentFrames()
-        reportContentSize()
         refresh()
     }
 
@@ -389,15 +378,14 @@ public class LoomTextEditor: NSObject {
     func edit(_ kind: EditKind, replacing range: NSRange, with text: NSAttributedString, checks: Bool) -> Bool {
         guard isEditable else { return false }
         if checks, let shouldChangeText, !shouldChangeText(range, text) { return false }
-        let step = groupsEdits ? nil : loom_history_edit(openGroup ?? .init(), kind.rawValue, range.location, range.length, text.length)
-        if step?.begin == true {
-            breakUndoCoalescing()
-            history.beginUndoGrouping()
-        }
-        openGroup = step?.run
+        if !groupsEdits {
+            let continues = openGroup.map { kind == .typing ? $0.kind == .typing && range.location == $0.end && range.length == 0 : kind == .deleting && text.length == 0 && $0.kind == .deleting && (range.location == $0.end || NSMaxRange(range) == $0.end) } ?? false
+            if !continues { breakUndoCoalescing(); history.beginUndoGrouping() }
+            openGroup = (kind, range.location + text.length)
+        } else { openGroup = nil }
         change(range, to: text)
         upstreamIndex = nil
-        if step?.finish == true { breakUndoCoalescing() }
+        if !groupsEdits, kind == .other { breakUndoCoalescing() }
         anchor = range.location + text.length
         head = anchor
         verticalGoal = nil
@@ -460,7 +448,8 @@ public class LoomTextEditor: NSObject {
     }
 
     func clamp(_ range: NSRange) -> NSRange {
-        LoomTextCheckingSession.clamp(range, length: length)
+        let bound = max(0, length), location = range.location == NSNotFound ? bound : min(max(0, range.location), bound)
+        return NSRange(location: location, length: min(max(0, range.length), bound - location))
     }
 
     func mutateText(_ body: () -> Void) {
@@ -473,21 +462,12 @@ public class LoomTextEditor: NSObject {
         (characterRevision, selection)
     }
 
-    func reportContentSize() {
-        guard let onContentSizeChange else { return }
-        let size = contentSize
-        guard size != reportedContentSize else { return }
-        reportedContentSize = size
-        onContentSizeChange(size)
-    }
-
     func textDidChange() {
         needsFullRedraw = true
         paintIsCurrent = false
         checkPendingText()
         clampScrollOffset()
         reportAttachmentFrames()
-        reportContentSize()
         onTextChange?()
         announceTextChange()
     }

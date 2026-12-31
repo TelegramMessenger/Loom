@@ -1,6 +1,6 @@
 use super::{Fonts, Screen, compiled_with_observer, prepare, values::export};
 use crate::{
-    Record, Value, arguments::Arguments, export::pretty_with, files, protocol::printed,
+    Record, Value, arguments::Arguments, files, json::pretty_with, protocol::printed,
     scenario::Scenarios,
 };
 use loom_runtime::{
@@ -421,7 +421,7 @@ pub fn command(args: &[String], fonts: Fonts) -> Result<String, String> {
             let source = fs::read_to_string(&file).map_err(|e| e.to_string())?;
             let libraries = super::registry(&file, env)?;
             let page = compiled_with_observer(&file, &source, env, &libraries, false, &observe)
-                .map_err(|e| e.to_string())?;
+                .map_err(|error| super::placed(&error))?;
             Ok::<_, String>((page, libraries))
         };
         // A failed scenario is written to the journal too. Resolve imports

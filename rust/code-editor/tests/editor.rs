@@ -188,6 +188,21 @@ fn a_read_only_editor_selects_but_keeps_its_text() {
 }
 
 #[test]
+fn command_backspace_only_removes_text_before_the_caret() {
+    let mut page = Page::new("    Text()", 0, "loom");
+    page.press("delete", &["cmd"]);
+    assert_eq!(page.text(), "    Text()");
+    assert_eq!(page.told("changed"), None);
+    page.select(1, 1);
+    page.press("delete", &["cmd"]);
+    assert_eq!(page.text(), "   Text()");
+    page.answer();
+    assert_eq!(page.selection(), [0, 0]);
+    page.press("home", &[]);
+    assert_eq!(page.selection(), [3, 3]);
+}
+
+#[test]
 fn up_and_down_keep_their_column() {
     let mut page = Page::new("abcdef\nab\nabcdef", 5, "loom");
     for (name, held, selection) in
@@ -207,6 +222,20 @@ fn a_click_places_the_caret_and_a_drag_extends_by_words() {
         page.pointer(kind, column, clicks);
         assert_eq!(page.selection(), selection, "{kind} {clicks}");
     }
+}
+
+#[test]
+fn shift_arrow_moves_the_dragged_end_of_a_word_selection() {
+    let mut page = Page::new("one two three", 0, "loom");
+    page.pointer("click", 5., 2);
+    page.pointer("drag", 1., 2);
+    assert_eq!(page.selection(), [0, 7]);
+    page.press("right", &["shift"]);
+    assert_eq!(page.selection(), [1, 7]);
+    page.pointer("click", 5., 2);
+    page.pointer("drag", 9., 2);
+    page.press("left", &["shift"]);
+    assert_eq!(page.selection(), [4, 12]);
 }
 
 #[test]
@@ -242,6 +271,20 @@ fn a_late_or_finished_completion_is_not_shown() {
     page.press("escape", &[]);
     assert!(page.list("completions").is_empty());
     assert_eq!(page.text(), "VStac");
+}
+
+#[test]
+fn a_short_editor_scrolls_to_the_selected_completion() {
+    let mut page = Page::new("V", 1, "loom");
+    page.send("resized", &[Value::Double(600.), Value::Double(128.), Value::Double(7.5)]);
+    page.complete(0, 1, &["Va", "Vb", "Vc", "Vd", "Ve"]);
+    assert_eq!(field(&page.states["completionFrame"], "h"), &Value::Double(128.));
+    page.press("down", &[]);
+    page.press("down", &[]);
+    assert_eq!(page.told("scroll"), None);
+    page.press("down", &[]);
+    assert_eq!(page.states["selected"], Value::Int(3));
+    assert_eq!(page.told("scroll"), Some(&[word("completions"), Value::Double(40.)][..]));
 }
 
 #[test]
@@ -288,6 +331,17 @@ fn a_shortcut_the_editor_does_not_know_passes_on() {
         page.shortcut(code, held, false);
         assert_eq!(page.names(), ["pass"], "{code} {held:?}");
     }
+}
+
+#[test]
+fn the_padding_above_the_first_line_does_not_activate_its_diagnostic() {
+    let mut page = Page::new("one\ntwo", 7, "loom");
+    let problem = record(&[("line", Value::Int(1)), ("column", Value::Int(1)), ("message", word("Unknown name"))]);
+    page.send("diagnosed", &[Value::list(vec![problem])]);
+    page.send("gutter", &[Value::Double(7.5)]);
+    assert_eq!((page.selection(), page.names()), ([7, 7], vec![]));
+    page.send("gutter", &[Value::Double(8.)]);
+    assert_eq!((page.selection(), page.names()), ([0, 0], vec!["focus"]));
 }
 
 #[test]
@@ -401,6 +455,20 @@ fn a_hint_keeps_its_width_when_the_whole_text_is_replaced() {
     assert_eq!(width(&page), Some(342.5));
     page.edit("set", &[("text", word("new"))]);
     assert_eq!((page.text(), width(&page)), ("new", Some(342.5)));
+}
+
+#[test]
+fn find_counts_matches_that_select_a_whole_emoji() {
+    for (text, query) in [("👍🏽 👋🏽", "🏽"), ("👩‍💻 👩‍🚀", "👩")] {
+        let mut page = Page::new(text, 0, "loom");
+        page.shortcut(3, &["cmd"], false);
+        page.send("query", &[word(query)]);
+        assert_eq!((page.selection(), page.states["found"].as_str()), ([0, 1], Some("1 of 2")));
+        page.send("find", &[word("next")]);
+        assert_eq!((page.selection(), page.states["found"].as_str()), ([2, 3], Some("2 of 2")));
+        page.send("find", &[word("previous")]);
+        assert_eq!(page.states["found"].as_str(), Some("1 of 2"));
+    }
 }
 
 #[test]
@@ -533,6 +601,19 @@ fn panel() -> Page {
 
 fn placed(page: &Page) -> Option<Vec<f64>> {
     page.told("place").map(|sides| sides.iter().filter_map(Value::as_double).collect())
+}
+
+#[test]
+fn a_narrow_screen_keeps_the_completion_list_on_screen_without_the_detail_column() {
+    let mut page = Page::default();
+    let screen = sides(&[0., 0., 640., 900.]);
+    page.send("panelPlaced", &[Value::Bool(false), sides(&[100., 300., 1., 16.]), screen.clone(), screen]);
+    let top = record(&[("label", word("top")), ("kind", word("field")), ("doc", record(&[("name", word("top"))]))]);
+    page.send("panelList", &[Value::list(vec![top]), word("t")]);
+    assert_eq!(placed(&page), Some(vec![76., 87., 450., 210.]));
+    let frame = &page.states["completionFrame"];
+    assert_eq!(field(frame, "w"), field(frame, "list"));
+    assert_eq!(field(frame, "list"), &Value::Double(450.));
 }
 
 #[test]

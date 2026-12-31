@@ -237,9 +237,7 @@ impl HostPage {
 
     fn show(&mut self, now: f64) {
         self.frame(now);
-        window::loom_host_page_begin_at(now);
-        window::loom_host_scene_parts(false);
-        window::loom_host_page_part(0, 0);
+        window::loom_host_page_begin_at(now, false, false, 0, true, false);
         if let Some((child, name)) = &mut self.child {
             child.frame(now);
             let slot = CString::new(format!("\u{1f}{}:{name}", self.id)).unwrap();
@@ -257,7 +255,7 @@ impl HostPage {
             1.,
             false,
             self.background(),
-            c"".into(), 0., 0., 0, 0, 0, None));
+            c"".into(), 0., 0., 0, 0, 0).success);
     }
 }
 
@@ -305,7 +303,7 @@ fn capture_page(
         })
     }
     extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
     extern "C" fn key(_: u32, _: u32, _: u32) {}
 
     let [w, h] = page.size.map(|v| v as f32);
@@ -447,6 +445,7 @@ fn with_cover_image<T>(f: impl FnOnce() -> T) -> T {
         _: f64,
         _: f64,
         _: u32,
+        _: u64,
     ) -> HostPicture {
         let id = COVER_PICTURE.with_borrow_mut(|slot| {
             if let Some(id) = slot.as_ref().and_then(|picture| picture.handle().ok()) {

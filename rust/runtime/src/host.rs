@@ -92,7 +92,32 @@ pub type TextStyles = std::collections::BTreeMap<String, (f64, String)>;
 pub enum NamedPicture {
     Waiting,
     File { path: std::path::PathBuf, scale: f64 },
-    Vector(std::rc::Rc<[u8]>),
+    Vector(std::rc::Rc<[u8]>, PictureLook),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PictureLook {
+    pub is_template: bool,
+    pub tint: Option<u32>,
+    pub plate: Option<PicturePlate>,
+    pub is_flipped: bool,
+    pub is_mirrored: bool,
+    pub zoom: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PicturePlate {
+    pub corner: PlateCorner,
+    pub color: u32,
+    pub inset: f64,
+    pub side: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PlateCorner {
+    Square,
+    Round,
+    Circle,
 }
 
 pub type PictureSource = std::rc::Rc<dyn Fn(&str) -> Option<NamedPicture>>;
@@ -306,7 +331,7 @@ fn standard(name: &str) -> Option<Resolved<'static>> {
         ("journal.print", Kind::Action, 1, 1),
         ("scroll.to", Kind::Action, 1, 4),
         ("scroll.by", Kind::Action, 2, 3),
-        ("scroll.toOffset", Kind::Action, 2, 3),
+        ("scroll.toOffset", Kind::Action, 2, 4),
         ("scroll.reveal", Kind::Action, 1, 3),
         ("p2d.position", Kind::Source, 1, 2),
         ("p2d.angle", Kind::Source, 1, 2),
@@ -404,12 +429,39 @@ pub(crate) enum SceneLink {
     },
 }
 
+#[derive(Default)]
+pub(crate) struct Sculpts {
+    seen: std::cell::Cell<usize>,
+    done: std::cell::Cell<usize>,
+}
+
+impl Sculpts {
+    pub(crate) fn begin(&self) {
+        self.seen.set(0);
+        self.done.set(0);
+    }
+
+    pub(crate) fn rerun(&self) {
+        self.seen.set(0);
+    }
+
+    pub(crate) fn is_new(&self) -> bool {
+        self.seen.set(self.seen.get() + 1);
+        let new = self.seen.get() > self.done.get();
+        if new {
+            self.done.set(self.seen.get());
+        }
+        new
+    }
+}
+
 pub(crate) struct Hosts<'a> {
     pub(super) element_limit: usize,
     pub(super) leased_lists: Vec<u32>,
     pub(crate) game_queries: Option<GameLink>,
     pub(crate) scene_keys: std::sync::OnceLock<std::sync::Mutex<[crate::controls::held_keys::HeldKeys; 2]>>,
     scene: std::sync::OnceLock<std::sync::Mutex<SceneLink>>,
+    pub(crate) sculpts: Sculpts,
     functions: Vec<std::ops::Range<usize>>,
     overloads: Vec<Resolved<'a>>,
     pub(crate) environment: Option<Box<crate::environment::Environment<'a>>>,
@@ -482,6 +534,7 @@ impl<'a> Hosts<'a> {
             game_queries,
             scene_keys: Default::default(),
             scene: Default::default(),
+            sculpts: Default::default(),
             environment: None,
         })
     }

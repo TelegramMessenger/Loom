@@ -340,6 +340,7 @@ struct OpenGroup {
     bounds: Bounds<Pixels>,
     kept: usize,
     start: usize,
+    plays: bool,
 }
 
 #[derive(Default)]
@@ -353,8 +354,6 @@ struct StepCaches {
 
 #[derive(Default)]
 pub struct Stage {
-    #[cfg(feature = "desktop")]
-    edit_menus: Vec<runtime_render::HostedMenu>,
     #[cfg(feature = "desktop")]
     tooltip: Option<Box<runtime_render::Overlay>>,
     navigation: navigation::Draft,
@@ -404,7 +403,7 @@ pub struct Scene {
     frame: Option<Rc<Frame>>,
     cursor: u32,
     time: f64,
-    parts: Vec<part::Part>,
+    parts: part::PartList,
     scroll: Option<scroll::Scroll>,
     navigation: Option<Rc<navigation::Navigation>>,
     overlays: Option<Rc<overlays::Page>>,
@@ -477,7 +476,6 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         s.is_painting = true;
         #[cfg(feature = "desktop")]
         {
-            s.edit_menus.clear();
             if let Some(tip) = &mut s.tooltip { tip.active = false; }
         }
         s.scale = scale;
@@ -520,7 +518,6 @@ pub fn expect_single_frame() {
 pub fn end() -> Scene {
     #[cfg(feature = "desktop")]
     {
-        runtime_render::draw_edit_menus();
         runtime_render::draw_tooltip();
     }
     let (scene, moves, next) = STAGE.with_borrow_mut(|s| {
@@ -532,8 +529,8 @@ pub fn end() -> Scene {
         } else {
             s.frame.hidden = s.frame.covered_prefix(&parts, s.scale);
             s.find_behind(&parts);
-            s.frame.cover_patterns(&parts, s.scale);
         }
+        s.frame.settle_patterns(&parts, s.scale, s.navigation.active());
         let next = s.end_cycles();
         s.end_arcs();
         let cap = s.frame.items.capacity();
@@ -582,7 +579,7 @@ pub fn end() -> Scene {
         if let Some(old) = s.replay.keep(frame.clone(), &parts).and_then(|old| Rc::try_unwrap(old).ok()) {
             s.recycle(old);
         }
-        (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts, scroll: None, navigation: None, overlays: None }, s.layers.asks_again(), next)
+        (Scene { frame, cursor: pointer::show(s.cursor), time: staged_at(), parts: parts.into(), scroll: None, navigation: None, overlays: None }, s.layers.asks_again(), next)
     });
     if moves {
         frame_log::count(frame_log::Work::Motion);
@@ -622,6 +619,16 @@ impl Scene {
     pub fn holds_picture(&self, picture: gpui::ImageId) -> bool {
         self.items().iter().any(|item| item.shape.holds_picture(picture))
     }
+
+    #[cfg(test)]
+    pub fn holds_fill(&self, color: u32) -> bool {
+        let is_filled = |item: &Item| matches!(&item.shape, Shape::Quad(_, _, Fill::Solid(fill), ..) if *fill == Hsla::from(gpui::rgba(color)));
+        self.items().iter().any(|item| is_filled(item) || matches!(&item.shape, Shape::Row(row, _) if row.items.iter().any(is_filled)))
+            || self.parts.iter().filter_map(|part| part.shown.as_ref()).any(|shown| shown.holds_fill(color))
+    }
+
+    #[cfg(test)]
+    pub fn played_parts(&self) -> usize { self.parts.len() }
 
     #[cfg(test)]
     pub fn pictures(&self) -> Vec<gpui::ImageId> {
@@ -683,6 +690,10 @@ impl Scene {
             (Some(a), Some(b)) if Rc::ptr_eq(a, b) => true,
             _ => self.items_alike(other) && self.stops() == other.stops(),
         }
+    }
+
+    pub(super) fn shares_items(&self, other: &Self) -> bool {
+        self.frame.as_ref().zip(other.frame.as_ref()).is_some_and(|(a, b)| Rc::ptr_eq(a, b))
     }
 
     pub(super) fn cursor_differs(&self, other: &Self) -> bool {
@@ -1107,6 +1118,11 @@ fn strip_pixels(strip: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
 }
 
 impl Item {
+    fn blank() -> Self {
+        let shape = Shape::Quad(Bounds::default(), Corners::default(), Fill::Solid(Hsla::transparent_black()), Edges::default(), Hsla::transparent_black());
+        Self { clip: Bounds::default(), shape, curve: CornerCurve::Circular }
+    }
+
     fn fade_mask<'a>(&self, clip: Bounds<Pixels>, stops: &'a [Stop], window: &Window) -> Option<(Bounds<Pixels>, &'a [Stop])> {
         let Shape::Quad(bounds, radii, Fill::Gradient { angle: 90., start, len }, edges, _) = &self.shape else { return None };
         if *radii != Corners::default() || *edges != Edges::default() || window.effect_opacity() != 1.
@@ -1211,6 +1227,23 @@ pub fn painted_items() -> usize {
     PAINTED.get()
 }
 
+fn unmasked_image(items: &[Item], scale: f32) -> bool {
+    let [
+        Item { shape: Shape::Group(Group::Keep { clears: false }, base), .. },
+        Item { shape: Shape::Image(draw), .. },
+        Item { shape: Shape::Group(Group::Keep { clears: true }, kept), .. },
+        Item { shape: Shape::Path(outline, Fill::Solid(color)), clip, .. },
+        Item { shape: Shape::Group(Group::Mask, masked), .. },
+    ] = items else { return false };
+    let bounds = draw.bounds;
+    if base != clip || kept != clip || masked != clip || color.a != 1. || !matches!(outline.contours.style, PathStyleKey::Fill(_))
+        || bounds != draw.image || !bounds.is_contained_within(clip) { return false; }
+    let edges = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from);
+    let [l, t, r, b] = edges;
+    edges.into_iter().all(|edge| (edge * scale).fract() == 0.)
+        && outline.contours.steps == [Step::Move(l, t), Step::Line(r, t), Step::Line(r, b), Step::Line(l, b), Step::Close]
+}
+
 fn clip_run_end(items: &[Item], start: usize) -> usize {
     let clip = items[start].clip;
     let mut end = start + 1;
@@ -1282,8 +1315,17 @@ impl Scene {
         group::begin_frame();
         let all = self.items();
         let shown = self.frame.as_deref().map_or(all, |frame| visible_tail(all, frame.viewport, window.scale_factor()));
+        self.begin_groups(all.len() - shown.len(), window);
         self.paint_items(all.len() - shown.len()..all.len(), &mut text::Letters::default(), window, cx);
         self.mark_whole(window);
+    }
+
+    fn begin_groups(&self, start: usize, window: &Window) {
+        let Some(frame) = &self.frame else { return };
+        let mut ground = (start..).zip(&self.items()[start..]).take_while(|(_, item)| !matches!(item.shape, Shape::Group(..)));
+        if ground.any(|(at, item)| item.covers_viewport(frame.viewport, window.scale_factor()) && !self.parts.iter().any(|part| part.items.contains(&at))) {
+            group::begin_opaque();
+        }
     }
 
     fn paint_items(&self, range: Range<usize>, letters: &mut text::Letters, window: &mut Window, cx: &mut gpui::App) {
@@ -1324,6 +1366,11 @@ impl Scene {
             let clip = items[i].clip;
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                 let (run, round, fade) = match &items[i..end] {
+                    run @ [_, image, _, _, _] if unmasked_image(run, window.scale_factor()) && window.effect_opacity() == 1.
+                        && turning.peek().is_none_or(|cycle| cycle.item >= end) => {
+                            i += 1;
+                            (std::slice::from_ref(image), None, None)
+                        }
                     [body @ .., Item { shape: Shape::Group(Group::Keep { clears: true }, kept), .. }, quad,
                         Item { shape: Shape::Group(Group::Mask, masked), .. }] if *kept == clip && *masked == clip
                             && let Some(round) = quad.round_mask(Point::default(), clip, window) => (body, Some(round), None),
@@ -1486,7 +1533,7 @@ pub fn snapped(edge: Pixels, scale: f32) -> f32 {
     ((edge.abs() - GPUI_TOLERANCE).abs() - 0.5).ceil().copysign(edge)
 }
 
-fn as_painted(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
+pub(super) fn as_painted(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
     strip_pixels(keep_thin(bounds, scale), scale)
 }
 
@@ -1548,6 +1595,10 @@ pub fn image(draw: media::Draw) {
     stage(|s| s.push(Some(draw.bounds), Shape::Image(draw)));
 }
 
+pub(super) fn is_smooth() -> bool {
+    stage(|s| s.curve == CornerCurve::Continuous)
+}
+
 pub fn backdrop(backdrop: Backdrop) -> bool {
     stage(|s| {
         if s.fades_part_by_part() {
@@ -1572,7 +1623,6 @@ pub fn glass(glass: Glass) {
     stage(|s| s.push(None, Shape::Glass(glass)));
 }
 
-#[ffi_export]
 pub fn loom_clip_push(x: f32, y: f32, w: f32, h: f32) {
     stage(|s| {
         let clip = rect(x, y, w, h);
@@ -1584,7 +1634,6 @@ pub fn loom_clip_push(x: f32, y: f32, w: f32, h: f32) {
     });
 }
 
-#[ffi_export]
 pub fn loom_clip_pop() {
     stage(|s| {
         if s.clips.len() > 1 {
@@ -1625,7 +1674,7 @@ pub fn loom_group_begin(x: f32, y: f32, w: f32, h: f32, clears: bool) -> bool {
         s.replay.cut(&bounds, &clip);
         let bounds = bounds.intersect(&s.inner_clip(clip));
         s.clips.push(bounds);
-        s.groups.push(OpenGroup { bounds, kept: 1, start: s.frame.items.len() });
+        s.groups.push(OpenGroup { bounds, kept: 1, start: s.frame.items.len(), plays: false });
         s.frame.items.push(Item { clip: bounds, shape: Shape::Group(Group::Keep { clears }, bounds), curve: CornerCurve::Circular });
         true
     })
@@ -1647,7 +1696,7 @@ pub fn loom_group_end(kind: u32, opacity: f32) -> bool {
         let Some(group) = Group::finish(kind, finite(opacity).clamp(0., 1.)) else { return false };
         let Some(open) = s.groups.last_mut().filter(|open| open.kept >= group.reads()) else { return false };
         open.kept -= group.reads();
-        let (bounds, start, is_done) = (open.bounds, open.start, open.kept == 0);
+        let (bounds, start, plays, is_done) = (open.bounds, open.start, open.plays, open.kept == 0);
         if is_done {
             s.groups.pop();
             s.clips.pop();
@@ -1658,7 +1707,7 @@ pub fn loom_group_end(kind: u32, opacity: f32) -> bool {
             s.parts.lose(start);
         }
         if is_done && s.keeps_groups() && matches!(group, Group::Mask) {
-            soft::lift_full(s, start);
+            soft::lift_full(s, start, plays);
         }
         let is_flat = match group {
             _ if is_split || !is_done || s.keeps_groups() => true,
@@ -1741,7 +1790,6 @@ pub fn loom_shadow(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f3
     stage(|s| s.push(None, Shape::Shadow(rect(x, y, w, h), corners(a, b, c, d), shadow)));
 }
 
-#[ffi_export]
 pub fn loom_path_begin() {
     stage(|s| {
         s.steps.clear();
@@ -1775,27 +1823,22 @@ fn step(step: Step) {
     });
 }
 
-#[ffi_export]
 pub fn loom_path_move(x: f32, y: f32) {
     step(Step::Move(finite(x), finite(y)));
 }
 
-#[ffi_export]
 pub fn loom_path_line(x: f32, y: f32) {
     step(Step::Line(finite(x), finite(y)));
 }
 
-#[ffi_export]
 pub fn loom_path_cubic(ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
     step(Step::Cubic([ax, ay, bx, by, x, y].map(finite)));
 }
 
-#[ffi_export]
 pub fn loom_path_close() {
     step(Step::Close);
 }
 
-#[ffi_export]
 pub fn loom_path_dash(length: f32) {
     stage(|s| {
         if s.dash.len() < 32 {
@@ -1863,7 +1906,6 @@ impl Stage {
     }
 }
 
-#[ffi_export]
 pub fn loom_path_miter(limit: f32) {
     stage(|s| s.miter = finite(limit).max(1.));
 }
@@ -2095,7 +2137,6 @@ impl Stage {
     }
 }
 
-#[ffi_export]
 pub fn loom_path_fill(color: u32, even_odd: bool) {
     stage(|s| {
         if s.visible_clip(None).is_none() {
@@ -2113,7 +2154,6 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
     });
 }
 
-#[ffi_export]
 pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
     stage(|s| {
         if s.visible_clip(None).is_none() {
@@ -2174,7 +2214,8 @@ pub fn loom_text_paint(id: u32, line: u32, x: f32, baseline: f32, scale: f32, op
 }
 
 #[ffi_export]
-pub fn loom_cursor(kind: u32) {
+pub fn loom_cursor(kind: u32, held: bool) {
+    if held { return super::pointer::loom_cursor_hold(kind); }
     stage(|s| s.cursor = kind);
 }
 
@@ -2199,62 +2240,6 @@ mod tests {
 
     #[cfg(all(feature = "desktop", feature = "capture"))]
     #[test]
-    fn the_host_edit_menu_turns_above_a_flight_and_below_the_tooltip() {
-        use crate::desktop::window::{LoomHostEditMenu, LoomHostEditMenus, LoomHostEditRow, loom_host_page_begin, loom_host_page_place, tests::open_page};
-        let _guard = media::tests::exclusive();
-        crate::desktop::text::tests::install_bundled();
-        reset();
-        let viewport = rect(0., 0., 200., 100.);
-        let page = open_page("4c4f4f4d04000500134d38203230204c3136203238204c3332203132086f726967696e616c072366666666666605726f756e64000000000001110007500005017e00050214000503150003065a0005040a0003500b000350000000000700", 1., false, false);
-        let panel = |opened, closed, card| LoomHostEditMenu {
-            x: 10., y: 10., width: 160., height: 36., anchor_x: 10., anchor_y: 10.,
-            opened, closed, now: 1., text: 0x112233ff, disabled: 0x22334455, card, separator: 0x778899ff,
-            accent: 0x334455ff, count: 1, rtl: false, still: false,
-        };
-        let row = || LoomHostEditRow { x: 15., y: 15., width: 150., height: 26., length: 4, enabled: true, selected: false, group: false };
-        let menus = [panel(0., 0.95, 0x112233ff), panel(1., f64::NAN, 0x334455ff)];
-        let rows = [row(), row()];
-        let edits = LoomHostEditMenus { menus: (&menus[..]).into(), rows: (&rows[..]).into(), titles: (&b"CopyUndo"[..]).into() };
-        let place = |edits: &LoomHostEditMenus<'_>| {
-            loom_host_page_begin();
-            assert!(loom_host_page_place(page, 200., 100., 1., 0., 0., 1., 1., false, 0,
-                c"Hint".into(), 20., 10., 0xffffffff, 0x112233ff, 0x445566ff, Some(edits)));
-        };
-        begin(viewport, 1.);
-        place(&edits);
-        image(media::Draw::whole(rect(10., 10., 160., 36.), media::tests::dummy_image(1, 1)));
-        let scene = end();
-        let items = scene.items();
-        let image = items.iter().rposition(|item| matches!(item.shape, Shape::Image(_))).unwrap();
-        let tail = &items[image + 1..];
-        assert!(matches!(tail[0].shape, Shape::Shadow(..)));
-        assert!(matches!(tail[1].shape, Shape::Quad(..)));
-        assert!(matches!(tail[2].shape, Shape::Text(..)));
-        let tip = &tail[tail.len() - 3..];
-        assert!(matches!(tip[0].shape, Shape::Shadow(..)));
-        assert!(matches!(tip[1].shape, Shape::Quad(..)));
-        assert!(matches!(tip[2].shape, Shape::Text(..)));
-        assert_eq!(tail.iter().filter(|item| matches!(item.shape, Shape::Text(..))).count(), 3);
-        assert!(scene.has_parts());
-        let next = scene.step(staged_at() + 0.1).unwrap();
-        assert!(!next.looks_like(&scene));
-        let done = next.step(staged_at() + 0.5).unwrap();
-        assert!(done.next_look().is_none());
-        begin(viewport, 1.);
-        let opening = LoomHostEditMenus { menus: (&menus[1..]).into(), rows: (&rows[1..]).into(), titles: (&b"Undo"[..]).into() };
-        place(&opening);
-        let first = end();
-        assert!(first.has_parts());
-        assert!(!first.step(staged_at() + 0.1).unwrap().looks_like(&first));
-        begin(viewport, 1.);
-        place(&edits);
-        assert!(loom_bridge::loom_bridge_free(page));
-        assert!(!end().items().iter().any(|item| matches!(item.shape, Shape::Text(..))));
-        reset();
-    }
-
-    #[cfg(all(feature = "desktop", feature = "capture"))]
-    #[test]
     fn the_live_tooltip_is_above_a_flight_and_a_menu_and_leaves_with_its_page() {
         use crate::desktop::window::{loom_host_page_begin, loom_host_page_place, tests::open_page};
         use gpui::{BgraImage, ImageFrame, RenderImage};
@@ -2268,7 +2253,7 @@ mod tests {
         let place = |text| {
             loom_host_page_begin();
             assert!(loom_host_page_place(page, 200., 100., 1., 0., 0., 1., 1., false, 0,
-                text, 20., 10., 0xffffffff, 0x112233ff, 0x445566ff, None));
+                text, 20., 10., 0xffffffff, 0x112233ff, 0x445566ff).success);
         };
         let flight = Arc::new(RenderImage::from_frames([ImageFrame {
             image: BgraImage::from_premultiplied_bgra(1, 1, vec![0, 0, 255, 255]).unwrap(),
@@ -3381,6 +3366,35 @@ mod speck_tests {
             })
             .unwrap();
         }
+    }
+
+    #[test]
+    fn only_an_opaque_rectangle_on_the_image_grid_can_skip_the_mask() {
+        let clip = rect(0., 0., 32., 24.);
+        let item = |shape| Item { clip, shape, curve: CornerCurve::Circular };
+        let bounds = rect(1.5, 2., 16., 16.);
+        let image = media::Draw::whole(bounds, media::tests::dummy_image(32, 32));
+        let corners = [Step::Move(1.5, 2.), Step::Line(17.5, 2.), Step::Line(17.5, 18.), Step::Line(1.5, 18.), Step::Close];
+        let mask = |steps: &[Step], color| {
+            let contours = Contours::new(PathStyleKey::Fill(true), steps, &[]);
+            item(Shape::Path(Outline { contours, bounds, area: clip, key: 1 }, Fill::Solid(rgba(color).into())))
+        };
+        let mut items = [
+            item(Shape::Group(Group::Keep { clears: false }, clip)),
+            item(Shape::Image(image)),
+            item(Shape::Group(Group::Keep { clears: true }, clip)),
+            mask(&corners, 0xffffffff),
+            item(Shape::Group(Group::Mask, clip)),
+        ];
+        assert!(unmasked_image(&items, 2.));
+        assert!(!unmasked_image(&items, 1.));
+        items[3] = mask(&corners, 0xfffffffe);
+        assert!(!unmasked_image(&items, 2.));
+        items[3] = mask(&[corners, corners].concat(), 0xffffffff);
+        assert!(!unmasked_image(&items, 2.));
+        items[3] = mask(&corners, 0xffffffff);
+        items[0] = item(Shape::Group(Group::Keep { clears: true }, clip));
+        assert!(!unmasked_image(&items, 2.));
     }
 
     #[test]

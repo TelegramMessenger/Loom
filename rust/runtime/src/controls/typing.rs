@@ -76,9 +76,8 @@ impl Rows {
     pub fn frame(&self, units: Range<usize>, upstream: bool) -> Frame {
         let covered = self.rows.iter().find_map(|row| {
             let (start, end) = (units.start.max(row.units.start), units.end.min(row.units.end));
-            let [from, to] = [start, end].map(|unit| row.places.place(unit).map(|place| place.x));
-            let (from, to) = (start < end).then_some(from.zip(to))??;
-            Some(Frame { x: from.min(to), y: row.y, width: (to - from).abs(), height: row.height })
+            let across = (start < end).then(|| row.places.span(start..end))??;
+            Some(Frame { x: across.start, y: row.y, width: across.end - across.start, height: row.height })
         });
         let laid = self.rows.last().map_or(0, |row| row.units.end);
         let found = covered.unwrap_or_else(|| self.place(Caret { index: units.start.min(laid), upstream }));
@@ -239,6 +238,7 @@ pub enum Found {
 #[derive(Clone, Copy, Debug)]
 pub enum InputTarget<'a> {
     Name(&'a str),
+    Within(&'a str),
     Mounted(crate::identity::InstanceId),
 }
 
@@ -262,6 +262,7 @@ pub enum Typed<'a> {
         marked: Option<[usize; 2]>,
     },
     Select([usize; 2]),
+    SelectUpstream([usize; 2]),
     Unmark,
     Focus(Option<usize>, Option<Press>),
     Find(InputTarget<'a>, Found),
@@ -327,7 +328,7 @@ pub struct Typing {
     pub editor: FieldEditor,
     pub drag: FieldDrag,
     pub(crate) secret: bool,
-    pub(crate) is_search: bool,
+    pub is_search: bool,
     held_text: Option<HeldText>,
     pub synced: SyncedText,
     editing: Editing,
@@ -368,7 +369,8 @@ impl Typing {
 
     pub fn follow(&mut self, rules: &impl Characters, text: &str) -> Result<(), FieldError> {
         if self.secure() {
-            if self.editor.edit.text() != text {
+            let typed = self.editor.edit.text();
+            if typed != text && !(self.is_search && search::query(typed) == text) {
                 self.editor.edit.reset(text);
                 self.editing.reset_selection();
             }
@@ -413,7 +415,7 @@ impl Typing {
         let Some((line, row)) = rows.rows.iter().enumerate().find(|(_, row)| (row.y..row.y + row.height).contains(&press.point.y)) else { return false };
         let selection = edit.selection();
         let units = selection.start.max(row.units.start)..selection.end.min(row.units.end);
-        if units.is_empty() || !contains(rows.frame(units, false), press.point) {
+        if units.is_empty() || !contains(rows.frame(units.clone(), false), press.point) || !row.places.covers(units, press.point.x) {
             return false;
         }
         let spot = FieldSpot { offset, line, at_glyph: true };
@@ -495,7 +497,7 @@ impl Typing {
         let keeps_view = match input {
             Typed::Focus(..) | Typed::Find(..) | Typed::CancelSearch(_) | Typed::Drag(_) | Typed::Caret { .. } | Typed::Reach(_) | Typed::Place { .. } => true,
             Typed::Key { code, letter, flags } => matches!(editor_command(system, code, letter, flags), None | Some("copy:")),
-            Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::Unmark | Typed::Drop { .. } | Typed::Land { .. } => false,
+            Typed::Text(_) | Typed::Paste(_) | Typed::Marked { .. } | Typed::Replace { .. } | Typed::Select(_) | Typed::SelectUpstream(_) | Typed::Unmark | Typed::Drop { .. } | Typed::Land { .. } => false,
         };
         if !keeps_view {
             self.drag.show_caret();
@@ -543,9 +545,12 @@ impl Typing {
                 }
                 self.editing.reset_selection();
             }
-            Typed::Select([start, end]) => {
+            Typed::Select([start, end]) | Typed::SelectUpstream([start, end]) => {
                 self.editor.edit.select(unit(start)?, unit(end)?);
                 self.editing.reset_selection();
+                if matches!(input, Typed::SelectUpstream(_)) {
+                    self.editing.set_caret(Caret { index: self.editor.edit.caret(), upstream: true });
+                }
             }
             Typed::Unmark => self.editor.edit.unmark(rules)?,
             Typed::Focus(..) | Typed::Find(..) | Typed::CancelSearch(_) => {
@@ -673,8 +678,11 @@ impl Typing {
                 }
                 let hidden;
                 let geometry = if secure {
+                    let whole = std::iter::once(Ok(0..edit.length()));
+                    let line = |row: &Row| Ok(edit.utf16_for_character(rules, row.units.start)?..edit.utf16_for_character(rules, row.units.end)?);
+                    let lines: Result<Vec<Range<usize>>, FieldError> = if rows.rows.len() > 1 { rows.rows.iter().map(line).collect() } else { whole.collect() };
                     hidden = Rows {
-                        rows: vec![Row { units: 0..edit.length(), ..Default::default() }],
+                        rows: lines?.into_iter().map(|units| Row { units, ..Default::default() }).collect(),
                         ..Default::default()
                     };
                     &hidden
@@ -1121,6 +1129,22 @@ mod tests {
     }
 
     #[test]
+    fn a_drop_of_only_line_breaks_does_not_split_a_search_query() {
+        for system in [System::Linux, System::Windows] {
+            let mut field = Typing::new(InstanceId(1), "telegram", false, 0, system);
+            field.is_search = true;
+            let drop = |text| Typed::Land { point: Point::default(), offset: Some(4), text };
+            for text in ["\n", "\r\n", "\n\n"] {
+                let result = field.apply(&AsciiCharacters, &Rows::default(), system, drop(text)).unwrap();
+                assert_eq!(field.editor.edit.text(), "telegram");
+                assert!(!result.handled);
+            }
+            field.apply(&AsciiCharacters, &Rows::default(), system, drop("a\r\nb")).unwrap();
+            assert_eq!(field.editor.edit.text(), "telea bgram");
+        }
+    }
+
+    #[test]
     fn dragging_the_selection_moves_the_text_once_and_can_be_undone() {
         use super::Press;
         for system in [System::Linux, System::Windows] {
@@ -1211,6 +1235,39 @@ mod tests {
             }
             field.secret = false;
             assert_eq!(field.apply(&AsciiCharacters, &rows, system, command(8, "c")).unwrap().copied.as_deref(), Some("alpha"));
+        }
+    }
+
+    #[test]
+    fn a_text_from_the_host_forgets_the_goal_column() {
+        let rows = Rows {
+            rows: vec![row(0..2, 0.), row(3..4, 16.), row(5..9, 32.)],
+            area: Frame { x: 0., y: 0., width: 100., height: 48. },
+        };
+        let down = Typed::Key { code: 125, letter: None, flags: 0 };
+        for (told, caret) in [(None, 7), (Some("ab\nd\nefgh"), 6)] {
+            let mut field = Typing::new(InstanceId(1), "ab\nc\nefgh", true, 0, System::Linux);
+            field.editor.edit.select(2, 2);
+            field.apply(&AsciiCharacters, &rows, System::Linux, down).unwrap();
+            if let Some(text) = told {
+                field.follow(&AsciiCharacters, text).unwrap();
+                field.editor.edit.select(4, 4);
+            }
+            field.apply(&AsciiCharacters, &rows, System::Linux, down).unwrap();
+            assert_eq!(field.editor.edit.caret(), caret, "{told:?}");
+        }
+    }
+
+    #[test]
+    fn home_and_end_follow_the_lines_of_a_wrapped_password() {
+        for system in [System::Linux, System::Windows] {
+            let rows = Rows { rows: vec![row(0..6, 0.), row(6..10, 16.)], area: Frame { x: 0., y: 0., width: 100., height: 32. } };
+            let mut field = Typing::field(InstanceId(1), "alpha beta", false, 0, system, true);
+            for (start, code, caret) in [(0, 119, 6), (10, 115, 6), (3, 115, 0), (8, 119, 10)] {
+                field.apply(&AsciiCharacters, &rows, system, Typed::Select([start, start])).unwrap();
+                field.apply(&AsciiCharacters, &rows, system, Typed::Key { code, letter: None, flags: 0 }).unwrap();
+                assert_eq!(field.editor.edit.selection(), caret..caret, "{start} {code}");
+            }
         }
     }
 

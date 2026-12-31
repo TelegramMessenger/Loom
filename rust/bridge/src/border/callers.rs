@@ -12,7 +12,20 @@ fn field_keys_and_commands_come_from_the_same_complete_selector() {
     let submit = read(b"insertNewline:");
     assert_eq!(submit.command, editing::FieldCommand::Submit);
     assert!(submit.key.is_null());
-    for name in [b"cancelOperation:\0ignored".as_slice(), b"moveUp:\xff", b""] {
+    assert_eq!(read(b"deleteBackward:").command, editing::FieldCommand::DeleteBackward);
+    for (selector, key) in [("moveUp:", "up"), ("moveDown:", "down"), ("insertTab:", "tab"), ("insertBacktab:", "tab"), ("scrollPageUp:", "pageUp"),
+        ("pageUp:", "pageUp"), ("scrollPageDown:", "pageDown"), ("pageDown:", "pageDown"), ("cancelOperation:", "escape")] {
+        let &(_, named) = editing::FIELD_KEYS.iter().find(|(name, _)| name.to_bytes() == selector.as_bytes()).unwrap();
+        assert_eq!(named.to_str(), Ok(key), "{selector}");
+        assert_eq!(read(selector.as_bytes()).key, named.as_ptr(), "{selector}");
+    }
+    for name in ["insertNewline:", "deleteBackward:", "moveLeft:", "moveUp", &format!("moveUp:{}", "a".repeat(65_536))] {
+        assert!(read(name.as_bytes()).key.is_null(), "{name}");
+    }
+    for name in ["insertLineBreak:", "moveUp:", "insertNewline"] {
+        assert_eq!(read(name.as_bytes()).command, editing::FieldCommand::Other, "{name}");
+    }
+    for name in [b"cancelOperation:\0ignored".as_slice(), b"moveUp:\0extra", b"moveUp:\xff", b""] {
         let unused = read(name);
         assert_eq!(unused.command, editing::FieldCommand::Other);
         assert!(unused.key.is_null());
@@ -34,7 +47,7 @@ fn a_retained_drawing_leaves_the_wheel_with_the_live_editor() {
 
 fn checked(speller: u64, text: &str) -> Vec<u32> {
     let letters = text.encode_utf16().collect::<Vec<u16>>();
-    numbers(loom_spelling_check(speller, letters.as_ptr(), letters.len(), 0, letters.len(), usize::MAX, usize::MAX, u64::MAX, true, 0))
+    numbers(spelling::check(speller, Some(&letters), &loom_spelling::Turn::whole(&letters), true))
 }
 
 fn numbers(answer: LoomBridgeAnswer) -> Vec<u32> {
@@ -68,7 +81,7 @@ fn numbers_are_the_whole_words_of_the_bytes() {
     for length in (0..=9usize).chain([254, 255]) {
         let input = (0..length).map(|at| (((at + length) as u64).wrapping_mul(0x9E37_79B9) >> 13) as u8 & 0x7F);
         let input = input.collect::<Vec<u8>>();
-        let copied = loom_shown_copy(input.as_ptr(), input.len(), 0, length as isize, false);
+        let copied = crate::bytes(|| Some(input.clone()));
         assert_eq!(numbers(copied), whole_words(&input), "{length}");
     }
 }
@@ -120,9 +133,13 @@ fn dictionary_open_check_and_free_cross_the_border_cleanly() {
     let text = "hello worlds wrold world-wrold привет";
     assert_eq!(checked(opened.id, text), [1, 0, 0, 37, u32::MAX, u32::MAX, 13, 18, 25, 30]);
     let wrold = "wrold".encode_utf16().collect::<Vec<u16>>();
-    let found = numbers(loom_spelling_suggestions(opened.id, wrold.as_ptr(), wrold.len(), 1, false, false, 0));
-    assert_eq!(found, "world\nworld\n".encode_utf16().map(u32::from).collect::<Vec<u32>>());
-    assert_eq!(numbers(loom_spelling_suggestions(opened.id, wrold.as_ptr(), wrold.len(), 0, true, false, 0)), [2]);
+    let search = spelling::search(crate::find(opened.id), wrold.clone());
+    while search.get().is_none() {
+        std::thread::yield_now();
+    }
+    let world = "world".encode_utf16().collect::<Vec<u16>>();
+    assert_eq!(search.get().map(|(found, meant)| (found.first(), meant)), Some((Some(&world), &world)));
+    assert_eq!(spelling::accept(opened.id, &wrold, false), Some(2));
     assert_eq!(checked(opened.id, text)[6..], [19, 30]);
     assert!(loom_bridge_free(opened.id));
 }

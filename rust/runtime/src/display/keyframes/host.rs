@@ -119,7 +119,7 @@ pub(super) fn options(
     let phase = field(found, "phase").and_then(|value| text(values, value));
     let options = KeyframeOptions {
         times: positions(times, count),
-        duration: bound(number("duration").unwrap_or(1.0), 0.01, 60.0),
+        duration: bound(number("duration").unwrap_or(1.0), 0.01, MotionLimits::TRUSTED.duration),
         repeat_count: match field(found, "repeat") {
             Some(Value::Bool(true)) => f32::INFINITY,
             Some(Value::Bool(false)) | None => 0.0,
@@ -201,7 +201,7 @@ fn numeric(input: Input<'_>) -> Option<Plan<'_>> {
     };
     for &(name, value) in fields {
         match (name, value) {
-            ("duration", n) => plan.options.duration = bound(number(&n)?, 0.01, 60.),
+            ("duration", n) => plan.options.duration = bound(number(&n)?, 0.01, MotionLimits::TRUSTED.duration),
             ("curve", Input::Text(s)) => {
                 plan.options.timing = super::super::timing::named_timing(s)?
             }
@@ -411,6 +411,17 @@ mod tests {
     }
 
     #[test]
+    fn a_duration_is_finite_and_no_longer_than_the_longest_limit() {
+        let frames = [Input::Int(0), Input::Int(1)];
+        for (duration, kept) in [(0., 0.01), (-1., 0.01), (59., 59.), (180., 180.), (600., 600.), (5000., 600.), (f64::INFINITY, 600.), (f64::NAN, 600.)] {
+            for restart in [None, Some(("restart", Input::Int(1)))] {
+                let fields: Vec<_> = [("x", Input::List(&frames)), ("duration", Input::Double(duration))].into_iter().chain(restart).collect();
+                assert_eq!(with_plan(Input::Record(&fields), |_, plan| plan.options.duration), Some(kept), "{duration}");
+            }
+        }
+    }
+
+    #[test]
     fn a_record_of_the_host_keeps_its_tracks_and_times() {
         use Input::{Double, Int, List};
         let numbers = |fields: &[(&str, Input<'_>)]| {
@@ -487,5 +498,42 @@ mod tests {
         assert_eq!(begin(&[]), (0., None));
         assert_eq!(begin(&[("delay", Input::Double(0.1))]), (0.1, None));
         assert_eq!(begin(&[("since", Input::Int(12))]), (0., Some(12.)));
+    }
+
+    #[test]
+    fn a_record_of_the_host_clamps_its_times_and_reads_the_phase() {
+        use Input::{Double, Int, List, Text};
+        let read = |extra: &[(&'static str, Input<'static>)]| {
+            let mut fields = vec![("scale", List(&[Int(1), Int(2)]))];
+            fields.extend_from_slice(extra);
+            with_plan(Input::Record(&fields), |_, plan| (plan.options.offset, plan.options.is_global, plan.settle)).unwrap()
+        };
+        assert_eq!(read(&[("offset", Double(-3.))]).0, 0.);
+        assert_eq!(read(&[("offset", Double(1e9))]).0, 3600.);
+        assert!(read(&[("phase", Text("global"))]).1);
+        assert!(!read(&[("phase", Text("global")), ("since", Double(42.))]).1);
+        assert!(!read(&[("phase", Text("local"))]).1);
+        assert_eq!(read(&[("settle", Double(-1.))]).2, 0.);
+        assert_eq!(read(&[("settle", Double(1e9))]).2, 60.);
+        with_plan(Input::Record(&[("blur", List(&[Int(0), Int(3)]))]), |_, plan| {
+            assert_eq!(plan.numbers, [("blur", vec![0., 3.])]);
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_record_of_the_host_drops_bad_matrix_and_mask_frames() {
+        use Input::{Int, List};
+        let wide = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1].map(Int);
+        let fields = [
+            ("matrix", List(&[List(&wide), List(&[Int(1), Int(0), Int(0), Int(1), Int(5), Int(0)]), List(&[Int(1)])])),
+            ("maskRect", List(&[List(&[Int(0), Int(0), Int(10), Int(10)]), List(&[Int(0), Int(5), Int(10), Int(10)])])),
+            ("duration", Int(1)),
+        ];
+        with_plan(Input::Record(&fields), |_, plan| {
+            let counts: Vec<_> = plan.lists.iter().map(|(name, rows)| (*name, rows.len())).collect();
+            assert_eq!(counts, [("matrix", 2), ("maskRect", 2)]);
+        })
+        .unwrap();
     }
 }

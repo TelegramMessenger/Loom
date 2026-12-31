@@ -7,7 +7,6 @@ public extension LoomView {
     var pageEnvironment: LoomEnvironment? { runtime.environment }
     var pageLibraries: LoomLibraries? { runtime.libraries }
     var secretSlotNames: Set<String> { runtime.secretSlotNames }
-    var isHandlingDirectInput: Bool { runtime.isHandlingDirectInput }
     var userActionUptime: Double { runtime.userActionUptime }
     var pageError: String? { runtime.lastActionError }
     var limitExceeded: String? { pageSession.exceeded }
@@ -137,16 +136,4 @@ extension TextSystem {
 }
 
 public extension LoomRustSession {
-    func inspectLayout(_ body: (String, CGRect, Bool, String?, FontSpec) -> Void) {
-        func visit(_ node: Element, _ origin: CGPoint) {
-            var point = origin
-            if !node.kind.isTransparent {
-                let frame = node.frame.offsetBy(dx: origin.x, dy: origin.y)
-                body(node.style.id, frame, node.children.isEmpty, node.kind == .text ? node.style.text : nil, node.style.font)
-                point = frame.origin
-            }
-            for child in node.children { visit(child, point) }
-        }
-        visit(root, .zero)
-    }
 }

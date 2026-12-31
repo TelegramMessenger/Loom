@@ -1,10 +1,14 @@
 use crate::arguments::{Arguments, Configured, OPTIONS};
 use crate::{
     check::{Environment, Report, input_files},
-    docs::{quote, reference::{DEFAULT_COLORS, DEFAULT_FONTS}},
+    docs::{
+        quote,
+        reference::{DEFAULT_COLORS, DEFAULT_FONTS},
+    },
+    driver::exit,
     files::{entry_path, report_path},
 };
-use loom_compiler::ThemeVocabulary;
+use loom_compiler::{ThemeVocabulary, command::finish};
 use std::{
     collections::BTreeMap,
     path::{Component, Path, PathBuf},
@@ -71,12 +75,14 @@ fn outcome(
     )
 }
 
-fn standalone_theme(config: &Configured) -> Option<ThemeVocabulary> {
-    let engine = config.profile.as_ref().is_none_or(|p| p.name == "Loom");
-    (engine && config.env.themes.is_empty()).then(|| ThemeVocabulary {
-        colors: DEFAULT_COLORS.iter().map(|&name| name.into()).collect(),
-        fonts: DEFAULT_FONTS.iter().map(|&name| name.into()).collect(),
-    })
+impl Configured {
+    pub(crate) fn standalone_theme(&self) -> Option<ThemeVocabulary> {
+        let engine = self.profile.as_ref().is_none_or(|p| p.name == "Loom");
+        (engine && self.env.themes.is_empty()).then(|| ThemeVocabulary {
+            colors: DEFAULT_COLORS.iter().map(|&name| name.into()).collect(),
+            fonts: DEFAULT_FONTS.iter().map(|&name| name.into()).collect(),
+        })
+    }
 }
 
 fn target(
@@ -114,11 +120,11 @@ fn check(args: &[String], json: bool) -> Result<(bool, String), String> {
             config = config.discover_repository()?;
         }
         if let Some(root) = config.root.as_deref() {
-            let theme = standalone_theme(&config);
+            let theme = config.standalone_theme();
             return repository(&config.env, theme.as_ref(), root, id, fix, dry, json);
         }
     }
-    let theme = standalone_theme(&config);
+    let theme = config.standalone_theme();
     let raw = id.unwrap_or(".");
     let path =
         entry_path(Path::new(raw)).map_err(|_| format!("screen or path not found: {raw}"))?;
@@ -138,20 +144,17 @@ pub fn run(args: &[String]) -> ExitCode {
 
     match check(args, json) {
         Ok((ok, text)) => {
-            println!("{text}");
-            if ok {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            }
+            let status = exit(ok);
+            finish(&format!("{text}\n"), status)
         }
         Err(error) => {
             if json {
-                println!("{{\"error\":{},\"ok\":false}}", quote(&error))
+                let text = format!("{{\"error\":{},\"ok\":false}}\n", quote(&error));
+                finish(&text, ExitCode::FAILURE)
             } else {
-                eprintln!("{error}")
+                eprintln!("{error}");
+                ExitCode::FAILURE
             }
-            ExitCode::FAILURE
         }
     }
 }

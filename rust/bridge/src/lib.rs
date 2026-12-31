@@ -5,6 +5,9 @@ mod audio;
 mod border;
 mod code_editor;
 mod compiler;
+mod context;
+#[cfg(target_os = "macos")]
+mod core_text;
 mod editor_history;
 mod labels;
 mod language_server;
@@ -20,27 +23,37 @@ pub use loom_runtime::{
         Point,
         caret_places::{CaretPlaces, GlyphEdges, Letter},
         paging::Fling,
+        pointer::PressTravel,
         typing::{Row, Rows},
     },
     identity::InstanceId,
 };
 pub use page::{
     Hosted, PageFonts, PageStyle, PageText, PageTexts, TypingHost, effect_seen, letters_arrived,
-    letters_measured, page_fonts, page_presented, page_shown, page_wait, picture_shown,
-    set_page_texts, set_text_queries, set_typing_host, window_pointer, window_scroll,
+    letters_measured, media_played, page_fonts, page_presented, page_shown, page_wait, picture_shown, shows_edit_menu,
+    PageSpots, set_dictionary, set_page_spots, set_page_texts, set_text_queries, set_typing_host, wake_for_every_frame, window_finger, window_pointer, window_scroll,
     with_detached_page, with_page_snapshot, with_painted_page, with_presented_page,
 };
+pub use page::commands;
+pub use page::spelling::{Spelled, spell_page};
+pub use page::program::{
+    CallKind, Opening, PageCall, SpokenItem, View, act_on_spoken, ask_page, command_page, input_page, menu_rows, open_page, page_calls, selected_text, set_page_pictures, spoken_items, with_page,
+};
+pub use loom_motion::{Point as MenuPoint, Rect as MenuRect, Size as MenuSize, menu as menu_places};
+pub use loom_runtime::controls::{edit_menu, field_speech, keyboard::{self, KeyChord}, menu::{MenuKey, UnicodeMenuText}, menu_stack as menu_levels, submenu};
+pub use loom_runtime::{
+    access::{Allowed, spoken_word}, display::{Sign, Theme}, environment::Environment, host::{Kind as FunctionKind, NamedBinding, TextStyles}, layout::{box_model::Size, tree::Kind as ElementKind}, model::{Frame, Trust},
+    page::{Page, Snapshot}, session::Input,
+};
 mod pixels;
-mod dust;
 mod overlay;
-mod radial;
 mod reels;
 mod signatures;
 mod split;
 mod shader;
-mod shader_chain;
 mod shapes;
 mod spelling;
+pub use audio::open_sounds;
 pub use loom_spelling::{Surroundings, SystemChecker, report as spelling_report};
 pub use spelling::open_speller;
 mod text_editor;
@@ -49,12 +62,11 @@ mod text_tools;
 mod wire_bytes;
 mod svg;
 mod vectors;
-mod terrain_particles;
 
 #[doc(hidden)]
 pub use border::{answer, answer_into, loom_bridge_free, loom_page_advance, loom_page_open, physics_2d_kernels, physics_kernels};
 #[doc(hidden)]
-pub use border::{loom_bridge_read, loom_page_answer, loom_page_input, loom_page_motion, loom_page_observe, loom_page_open_hosted, loom_page_point_out};
+pub use border::{loom_page_told, loom_page_accessibility_action, loom_bridge_read, loom_page_answer, loom_page_input, loom_page_motion, loom_page_observe, loom_page_open_hosted};
 pub use page::pointer_lock::{PointerCaptureHost, set_pointer_capture};
 
 use std::{
@@ -97,7 +109,7 @@ const REFUSED_ANSWER: LoomBridgeAnswer = LoomBridgeAnswer::empty(REFUSED);
 const FAILED_ANSWER: LoomBridgeAnswer = LoomBridgeAnswer::empty(FAILED);
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LoomBridgeAnswer {
     pub id: u64,
     length: usize,
@@ -255,15 +267,15 @@ mod tests {
 
 mod prelude_cache;
 mod picture;
-pub use picture::with_decoded_picture;
+pub use picture::{VectorPlacement, with_decoded_picture};
 
 mod picture_layer;
+pub use picture_layer::Rect as PictureRect;
 mod clock;
 pub use clock::{FiniteTrack, continue_window_track, window_track};
 mod scroll;
 mod menu;
 mod menu_stack;
-mod surface_menu;
 mod find_text;
 mod flight;
 pub use flight::drop_look;

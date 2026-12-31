@@ -75,27 +75,6 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertEqual(editor.accessibility.label, "Message")
     }
 
-    func testKeysTakeOneWordOfATextWithoutSpaces() {
-        editor.insert("我们周末去公园散步", replacing: NSRange(location: NSNotFound, length: 0))
-        XCTAssertTrue(key("backspace", word))
-        XCTAssertEqual(editor.string, "我们周末去公园")
-        XCTAssertTrue(key("z", main))
-        XCTAssertEqual(editor.string, "我们周末去公园散步")
-        editor.select(NSRange(location: 2, length: 0))
-        XCTAssertTrue(key("delete", word))
-        XCTAssertEqual(editor.string, "我们去公园散步")
-        XCTAssertTrue(key("right", word))
-        XCTAssertEqual(editor.selection, NSRange(location: 3, length: 0))
-        XCTAssertTrue(key("right", word.union(.shift)))
-        XCTAssertEqual(editor.selection, NSRange(location: 3, length: 2))
-        XCTAssertTrue(key("left", word))
-        XCTAssertTrue(key("left", word))
-        XCTAssertEqual(editor.selection, NSRange(location: 2, length: 0))
-        pointer(.primaryDown, at: 5, clicks: 2)
-        pointer(.primaryUp, at: 5, clicks: 2)
-        XCTAssertEqual(editor.selection, NSRange(location: 5, length: 2))
-    }
-
     func testWordKeysEraseAndUndo() {
         for (system, left) in [(LoomSystem.windows, "one three"), (.linux, "one  three"), (.current, LoomSystem.current == .windows ? "one three" : "one  three")] {
             editor.lines.system = system
@@ -446,7 +425,9 @@ final class PortableTextEditorTests: XCTestCase {
         editor.mark("ni", selecting: NSRange(location: 2, length: 0), replacing: place)
         XCTAssertEqual(editor.markedRange, NSRange(location: 1, length: 2))
         XCTAssertEqual(drawn, "ani")
-        XCTAssertEqual(layout?.editor?.underlines, [.list([.int(1), .int(3), .bool(false)])])
+        XCTAssertEqual(layout?.editor?.id, editor.typeset.editor?.id)
+        XCTAssertEqual(editor.typeset.underlines.map(\.range), [NSRange(location: 1, length: 2)])
+        XCTAssertEqual(editor.typeset.underlines.map(\.value), [.marked])
         XCTAssertEqual(try XCTUnwrap(editor.rect(for: editor.selection)).rect, editor.caretRect(at: 3))
         XCTAssertTrue(key("backspace"))
         XCTAssertEqual(editor.string, "a")
@@ -543,13 +524,10 @@ final class PortableTextEditorTests: XCTestCase {
         XCTAssertNil(view.documentTextInput)
     }
 
-    func testABlinkMovesOnlyTheCaret() {
+    func testACaretMoveLeavesThePage() {
         editor.setAttributedText(NSAttributedString(string: "one two", attributes: editor.typingAttributes))
         var updates = 0
         page.onUpdate = { _ in updates += 1 }
-        editor.blinkCaret()
-        XCTAssertTrue(shapes.isEmpty)
-        editor.blinkCaret()
         XCTAssertEqual(shapes.map(\.frame), [editor.caretRect(at: 7)])
         key("left")
         XCTAssertEqual(shapes.map(\.frame), [editor.caretRect(at: 6)])

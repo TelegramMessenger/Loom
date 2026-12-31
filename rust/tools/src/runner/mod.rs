@@ -1,8 +1,10 @@
 pub use loom_mockups as mockups;
+pub mod answers;
 pub mod ast;
 pub mod bench;
 pub mod budget;
 mod commands;
+pub mod elements;
 pub mod contract_rules;
 pub mod contracts;
 pub mod deliveries;
@@ -10,9 +12,12 @@ pub mod drive;
 pub mod profile;
 pub mod run;
 pub mod expression;
+pub mod live;
 mod locale;
 mod lookup;
+pub mod menus;
 mod mocks;
+mod surroundings;
 pub mod preview;
 pub mod previews;
 mod screen;
@@ -38,7 +43,7 @@ use loom_runtime::environment::{Translations, asks_letters};
 use screen::Screen;
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Arc,
 };
 pub use viewport::{Fonts, LayoutHost};
@@ -72,10 +77,10 @@ impl Report {
         let mut lines = vec![format!("{} passed, {failed} failed", self.0.len() - failed)];
         for test in &self.0 {
             if let Some(e) = &test.error {
-                lines.push(format!("{}:{} {}: {e}", test.file, test.line, test.name))
+                lines.push(format!("{}:{} {}: {e}", files::readable(&test.file), test.line, test.name))
             }
             for note in test.notes() {
-                lines.push(format!("{}:{} {}: {note}", test.file, test.line, test.name))
+                lines.push(format!("{}:{} {}: {note}", files::readable(&test.file), test.line, test.name))
             }
         }
         lines.join("\n")
@@ -87,7 +92,7 @@ impl Report {
             .iter()
             .map(|test| {
                 let mut data = object([
-                    ("file", Value::string(&test.file)),
+                    ("file", Value::string(&files::readable(&test.file))),
                     ("name", Value::string(&test.name)),
                     ("line", Value::Int(test.line.into())),
                 ]);
@@ -118,7 +123,7 @@ impl Report {
 use crate::check::discovery::test_files;
 
 #[derive(Clone, Default)]
-struct Site {
+pub(crate) struct Site {
     place: Option<Value>,
     components: Vec<Value>,
 }
@@ -328,20 +333,37 @@ pub(crate) fn run_as(
     Ok(report)
 }
 
-fn nearby(screen: &Path, name: &str) -> Option<PathBuf> {
+pub fn nearby(screen: &Path, name: &str) -> Option<PathBuf> {
+    nearby_with(screen, name, &Path::is_file)
+}
+
+fn nearby_with(screen: &Path, name: &str, exists: &impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    let mut screen = std::path::absolute(screen).ok()?;
+    if screen.components().any(|part| part == Component::ParentDir) {
+        screen = files::entry_path(&screen).ok()?;
+    }
     screen
         .ancestors()
         .skip(1)
         .take(4)
         .flat_map(|folder| [folder.join(name), folder.join("assets").join(name)])
-        .find(|path| path.is_file())
+        .find(|path| exists(path))
 }
 
-fn nearby_prelude(screen: &Path, env: &Environment) -> Option<PathBuf> {
+pub(crate) fn nearby_prelude(screen: &Path, env: &Environment) -> Option<PathBuf> {
+    nearby_prelude_with(screen, env, Path::is_file)
+}
+
+pub(crate) fn nearby_prelude_with(
+    screen: &Path,
+    env: &Environment,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
     if env.trust != loom_compiler::Trust::App || env.prelude.is_some() {
         return None;
     }
-    nearby(screen, "prelude/prelude.loom").or_else(|| nearby(screen, "prelude.loom"))
+    nearby_with(screen, "prelude/prelude.loom", &exists)
+        .or_else(|| nearby_with(screen, "prelude.loom", &exists))
 }
 
 fn screen_inputs(file: &Path, env: &mut Environment) -> Result<(), String> {
@@ -369,10 +391,21 @@ fn compiled_with(
     libraries: &Libraries,
     symbols: bool,
 ) -> Result<loom_compiler::Compiled, String> {
-    compiled_with_observer(file, source, env, libraries, symbols, &|_| {}).map_err(|e| e.to_string())
+    compiled_with_observer(file, source, env, libraries, symbols, &|_| {})
+        .map_err(|error| placed(&error))
 }
 
-fn compiled_with_observer(
+fn placed(error: &loom_compiler::CompileError) -> String {
+    match &error.file {
+        Some(file) => {
+            let file = files::report_path(file.into());
+            format!("{}:{error}", files::readable(&file.to_string_lossy()))
+        }
+        None => error.to_string(),
+    }
+}
+
+pub(crate) fn compiled_with_observer(
     file: &Path,
     source: &str,
     env: &Environment,
@@ -385,7 +418,10 @@ fn compiled_with_observer(
         observe(&path);
         let source = crate::profile::read_text(&path)
             .map_err(|e| loom_compiler::CompileError::new(format!("{}: {e}", path.display()), 1, 1))?;
-        local = loom_compiler::Prelude::parse(&source)?;
+        local = loom_compiler::Prelude::parse(&source).map_err(|mut error| {
+            error.file.get_or_insert_with(|| path.to_string_lossy().into_owned());
+            error
+        })?;
         Some(&local)
     } else {
         env.prelude.as_ref()
@@ -409,7 +445,7 @@ fn compiled_with_observer(
     }
 }
 
-fn sites(compiled: &loom_compiler::Compiled, name: impl Fn(Option<&str>) -> String) -> Vec<Site> {
+pub(crate) fn sites(compiled: &loom_compiler::Compiled, name: impl Fn(Option<&str>) -> String) -> Vec<Site> {
     const COMPONENTS: usize = 12;
     let mut sites = vec![Site::default(); compiled.document.nodes.len()];
     let Some(symbols) = &compiled.symbols else {
@@ -432,7 +468,7 @@ fn sites(compiled: &loom_compiler::Compiled, name: impl Fn(Option<&str>) -> Stri
     sites
 }
 
-fn registry<'a>(
+pub(crate) fn registry<'a>(
     screen: &Path,
     env: &'a Environment,
 ) -> Result<std::borrow::Cow<'a, Libraries>, String> {

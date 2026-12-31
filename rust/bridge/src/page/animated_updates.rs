@@ -1,6 +1,6 @@
 use super::{look::Look, queries::query, stage::{Stage, eased, near, within}};
 use loom_motion::Curve;
-use loom_runtime::{access::AccessHost, model::Frame, session::{Input, Input::{Bool, Int}}};
+use loom_runtime::{access::AccessHost, model::Frame, session::{Input, Input::{Bool, Int, Text}}};
 use std::collections::{BTreeMap, BTreeSet};
 
 const DAY: [f64; 4] = [1.; 4];
@@ -607,6 +607,43 @@ fn a_color_starts_from_the_theme_that_came_while_the_view_rested() {
 }
 
 #[test]
+fn a_new_theme_recolors_the_page_behind_a_literal_color() {
+    let mut stage = Stage::open(r##"
+        VStack(spacing: 0) {
+            Rect().frame(width: 40, height: 20).background("#ff0000").id("box")
+            HStack { Spacer() }.frame(height: 10)
+        }.fillWidth().fillHeight().background("background").id("page")
+    "##);
+    for (time, page) in [(0., DAY), (1., NIGHT), (2., DAY)] {
+        stage.wear(&[("background", page)]);
+        stage.draw(time, &[]);
+        assert_eq!([stage.look("page").fill, stage.look("box").fill], [page, RED], "{time}");
+    }
+}
+
+#[test]
+fn a_literal_color_stays_until_the_view_takes_a_theme_color_again() {
+    let mut stage = Stage::open(r#"
+        state color = "accent"
+        VStack {
+            Rect().frame(width: 20, height: 20).background(color).id("first")
+            Rect().frame(width: 20, height: 20).background("surface").id("second")
+        }
+    "#);
+    let fills = |stage: &Stage| [stage.look("first").fill, stage.look("second").fill];
+    stage.wear(&[("accent", GREEN), ("surface", DAY)]);
+    stage.draw(0., &[]);
+    assert_eq!(fills(&stage), [GREEN, DAY]);
+    stage.draw(1., &[("color", Text("#ff0000"))]);
+    assert_eq!(fills(&stage), [RED, DAY]);
+    stage.wear(&[("accent", BLUE), ("surface", NIGHT)]);
+    stage.draw(2., &[]);
+    assert_eq!(fills(&stage), [RED, NIGHT]);
+    stage.draw(3., &[("color", Text("accent"))]);
+    assert_eq!(fills(&stage), [BLUE, NIGHT]);
+}
+
+#[test]
 fn only_views_under_shown_parents_start_from_their_last_place() {
     for hidden in [[false, true, false, true], [true, false, true, false], [true, true, false, false]] {
         let rows: String = hidden.into_iter().enumerate().map(|(at, hidden)| {
@@ -762,4 +799,74 @@ fn a_selection_that_travels_out_of_view_leaves_its_old_row_after_a_late_frame() 
     stage.draw(6., &[("selected", Int(2))]);
     stage.draw(8., &[]);
     assert_eq!(shown(&stage), [136.]);
+}
+
+#[test]
+fn a_flight_and_a_move_of_the_same_view_end_together() {
+    use loom_runtime::page::flights::{FlightDelivery, FlightDeliveryRequest};
+    let mut stage = Stage::open(r##"
+        state on = false
+        ZStack(alignment: .topLeading) {
+            if on { Rect().fill("#0000ff").frame(width: 80, height: 60).margin(leading: 100, top: 40).matchedGeometry("m").flightTarget("m", hold: 0.3).animation("linear", duration: 0.5).id("new") }
+            else { Rect().fill("#0000ff").frame(width: 40, height: 20).matchedGeometry("m").flightSource("m").id("old") }
+        }.fillWidth().fillHeight()
+    "##);
+    stage.size = [200., 160.];
+    stage.draw(0., &[]);
+    let old = stage.identity("old");
+    stage.draw(1., &[("on", Bool(true))]);
+    let new = stage.identity("new");
+    let source = Frame { width: 40., height: 20., ..Frame::default() };
+    let known = [old].into();
+    let request = FlightDeliveryRequest {
+        name: "m", since: 1., source, snapshot: source, corner_radius: 0., ghost: None, anchors: &[],
+        visible: Frame { width: 200., height: 160., ..Frame::default() }, known: &known, deadline: Some(2.), reduces_motion: false, limit: 8,
+    };
+    let FlightDelivery::Landed { spots, .. } = stage.page(|live| live.page.deliver_flight(&request)).unwrap() else { panic!("the flight must land") };
+    assert_eq!(spots.iter().map(|spot| (spot.identity.0, spot.hold)).collect::<Vec<_>>(), [(new, 0.3)]);
+    assert!(stage.page(|live| live.page.place_flights([], [spots[0].identity], [0.; 2], Vec::new())));
+    let drawn = |stage: &Stage| {
+        stage.page(|live| {
+            let at = live.page.named_instance("new").unwrap();
+            let snapshot = live.page.snapshot().unwrap();
+            let (index, layer) = snapshot.display.layers.iter().enumerate().find(|(_, layer)| layer.instance == at).unwrap();
+            let group = snapshot.display.flight_groups().iter().find(|group| (group.start..group.start + group.count).contains(&(index as u32)));
+            group.map_or(layer.frame, |group| group.transform.bounds(layer.frame))
+        })
+    };
+    for tick in 11..=30 {
+        let time = f64::from(tick) / 10.;
+        if tick == 13 {
+            assert!(stage.page(|live| live.page.place_flights([], [], [0.; 2], Vec::new())));
+        }
+        let wake = stage.drawn_until(time, &[]);
+        let moves = stage.page(|live| live.page.snapshot().unwrap().moves_on);
+        assert_eq!(moves, tick < 15, "at {time}");
+        assert!(tick < 15 || wake.is_none(), "at {time}: {wake:?}");
+        let part = ((time - 1.) / 0.5).min(1.);
+        let (shown, wanted) = (drawn(&stage), [100. * part, 40. * part, 40. + 40. * part, 20. + 40. * part]);
+        let near = [shown.x, shown.y, shown.width, shown.height].iter().zip(wanted).all(|(got, wanted)| (got - wanted).abs() < 0.01);
+        assert!(near, "at {time}: {shown:?}, expected {wanted:?}");
+    }
+}
+
+#[test]
+fn a_page_can_close_in_the_middle_of_a_move() {
+    let mut stage = Stage::open(r##"
+        state on = false
+        ZStack(alignment: .topLeading) {
+            if on { ZStack(alignment: .topLeading) { Rect().fill("#0000ff").frame(width: 80, height: 60).cornerRadius(20).matchedGeometry("m").animation("linear", duration: 1).id("new") }.margin(leading: 100, top: 40) }
+            else { Rect().fill("#0000ff").frame(width: 40, height: 20).cornerRadius(4).margin(leading: 10, top: 20).matchedGeometry("m").animation("linear", duration: 1).id("old") }
+        }.fillWidth().fillHeight()
+    "##);
+    stage.size = [200., 160.];
+    stage.draw(0., &[]);
+    stage.draw(1., &[("on", Bool(true))]);
+    assert!(stage.drawn_until(1.3, &[]).is_some());
+    let page = std::sync::Arc::downgrade(&crate::find::<super::PageHandle>(stage.id).unwrap());
+    assert!(page.upgrade().is_some());
+    assert!(crate::free(stage.id));
+    assert!(page.upgrade().is_none());
+    assert!(query(stage.id, &[Input::Text("nextWake")]).is_none());
+    assert!(!crate::free(stage.id));
 }

@@ -211,33 +211,6 @@ final class LoomLayerHostTests: XCTestCase {
         XCTAssertEqual(player.playable, [true, false])
     }
 
-    func testHostedLayersGetTheOwnersVisibilityView() throws {
-        var made: [VisibilityPlayer] = []
-        let host = LoomLayerHost(document: try document("""
-        state count = 1
-        HStack(spacing: 0) { for i in range(count) key i { Media("status:\\(i)").frame(width: 16, height: 16) } }
-        """), size: CGSize(width: 64, height: 16), layers: { _ in
-            let player = VisibilityPlayer()
-            made.append(player)
-            return player
-        })
-        let first = try XCTUnwrap(made.first)
-        XCTAssertEqual(first.owners.count, 1)
-        XCTAssertNil(first.owners.last ?? nil)
-        let row = NSView()
-        host.mediaVisibilityView = row
-        XCTAssertTrue(first.owners.last ?? nil === row)
-        host.set("count", .int(2))
-        host.updateNow()
-        let second = try XCTUnwrap(made.last)
-        XCTAssertFalse(second === first)
-        XCTAssertEqual(second.owners.count, 1)
-        XCTAssertTrue(second.owners.last ?? nil === row)
-        host.mediaVisibilityView = nil
-        XCTAssertNil(first.owners.last ?? nil)
-        XCTAssertNil(second.owners.last ?? nil)
-    }
-
     private let green = LoomTheme(colors: ["accent": color(0, 1, 0)], isDark: false)
     private func rgb(_ element: Element) throws -> [Double]? {
         let layer = try XCTUnwrap(element.renderObject as? CALayer)
@@ -355,7 +328,7 @@ final class LoomLayerHostTests: XCTestCase {
         for (hosted, updates) in [(false, true), (false, false), (true, true), (true, false)] {
             let name = "\(hosted ? "Host" : "Plain") text drawn \(updates ? "before" : "by") the capture"
             let string = NSAttributedString(string: name, attributes: [.font: NSFont.systemFont(ofSize: 20), .foregroundColor: NSColor.black])
-            let generation = registry.register("label", try XCTUnwrap(TextSystem.prepareParagraph(string, maxWidth: 400, centered: false)).withFixedColors())
+            let generation = registry.register("label", try XCTUnwrap(TextSystem.shapeAttributedText(string, maxWidth: 400, alignment: .leading)).withFixedColors())
             var span: LoomRecord = ["text": .string(name)]
             if hosted { span["host"] = .string("label"); span["gen"] = .int(Int(generation)) }
             let label = try document("state spans = []\nText(spans: spans).size(20).foreground(\"#000000\")"), state = ["spans": Value.list([.record(span)])]

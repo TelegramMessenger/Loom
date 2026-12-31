@@ -222,7 +222,7 @@ impl CodeEditor {
             "key" => self.key(text(value(0)), &Keys::new(items(values.last())), page),
             "edit" => self.entry(values.first(), page),
             "gutter" => {
-                let row = ((number(value(0)) - INSET.height) / CodeLayout::ROW_HEIGHT) as i64;
+                let row = ((number(value(0)) - INSET.height) / CodeLayout::ROW_HEIGHT).floor() as i64;
                 let line = usize::try_from(row).ok().and_then(|row| self.layout.rows().get(row)).map(|row| row.line);
                 if let Some(line) = line.filter(|line| self.marks.lines().contains_key(line)) {
                     self.reveal(line as i64, 1, page);
@@ -425,8 +425,8 @@ impl CodeEditor {
                 } else {
                     let clicks = value("clicks").map_or(1, |clicks| place(Some(clicks)));
                     let unit = self.buffer.unit(clicks, offset);
-                    self.drag = (clicks > 1).then_some((unit, clicks));
                     self.buffer.select(unit);
+                    self.drag = (clicks > 1).then_some((self.buffer.selection(), clicks));
                 }
                 self.moved(None, page);
             }
@@ -435,8 +435,12 @@ impl CodeEditor {
                 match self.drag {
                     Some((start, clicks)) => {
                         let unit = self.buffer.unit(clicks, offset);
-                        let location = start.location.min(unit.location);
-                        self.buffer.select(NsRange::new(location, start.max().max(unit.max()) - location));
+                        if unit.location < start.location {
+                            self.buffer.move_head(start.max(), false);
+                            self.buffer.move_head(unit.location, true);
+                        } else {
+                            self.buffer.select(NsRange::new(start.location, start.max().max(unit.max()) - start.location));
+                        }
                     }
                     None => self.buffer.move_head(offset, true),
                 }
@@ -608,7 +612,7 @@ impl CodeEditor {
     }
 
     fn find_matches(&mut self) {
-        self.matches = Some(CodeMatches::new(&self.query, &self.buffer));
+        self.matches = Some(CodeMatches::search(&self.query, &self.buffer, true));
     }
 
     fn find(&mut self, is_forward: bool, offset: usize, page: &mut EditorAnswer) {
@@ -787,7 +791,7 @@ impl CodeEditor {
     fn reveal_completion(&mut self, page: &mut EditorAnswer) {
         let Some(popup) = &self.popup else { return };
         let top = popup.selected as f64 * CompletionList::ROW_HEIGHT;
-        let height = popup.list.size().height - 8.;
+        let height = popup.list.size().height.min(self.size.height) - 8.;
         self.scroll_list(top.min(self.list_offset.max(top + CompletionList::ROW_HEIGHT - height)), page);
     }
 

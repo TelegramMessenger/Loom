@@ -215,12 +215,6 @@ let twoFields = """
     }
     """
 
-class PictureTestCase: XCTestCase {
-    func shot(_ body: String) throws -> Data {
-        return try pictureData("ZStack { \(body) }.fillWidth().fillHeight().background(\"#ffffff\")", CGSize(width: 120, height: 80))
-    }
-}
-
 class OpenStageTestCase: DesktopStageTextTestCase {
     var window: LoomViewWindow!
     var stage: DesktopStage!
@@ -352,9 +346,8 @@ class TestRenderWindow: LoomRenderWindow {
 
     func redraw(_ reason: UInt32) { redraws += 1 }
     func wake(after seconds: Double, reason: UInt32) { wake = seconds }
-    func pace(_ seconds: Double) { loom_host_pace(seconds) }
     func retitle(_ title: String) {}
-    func show(cursor: UInt32) { cursors.append(cursor) }
+    func show(cursor: UInt32, held: Bool) { cursors.append(cursor) }
     func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
     func dragText(_ text: String) { offers.append(text) }
     func publish(_ field: RenderedField) {
@@ -402,7 +395,7 @@ func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)?
     defer { capture = nil; try? FileManager.default.removeItem(at: file) }
     XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { width, height, scale, time in
         if let paint = capture?.frame { paint(Double(scale)) } else { LoomDesktop.frame(width, height, scale, time) }
-    }, mouse, { scroll($0, $1, $2, $3, $4) }, key, { capture?.step(Int($0)) ?? false }))
+    }, mouse, scroll, key, { capture?.step(Int($0)) ?? false }))
     return try Data(contentsOf: file)
 }
 

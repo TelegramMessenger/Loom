@@ -1,20 +1,15 @@
 import Foundation
 import LoomCore
-#if LOOM_PORTABLE
 import CLoomBridge
-#endif
 
 extension Screen {
     private func isReadable(_ sensitive: Bool) -> Bool { !(isOutsideAccess && !hidesHostedViews || isWithheld(sensitive)) }
 
-    #if LOOM_PORTABLE
     func finishRustPage(at time: Double) {
         answerRustWishes()
         if Self.rustTypist == nil { publish() } else { publishRustField() }
         if parent == nil { (GlassHost.size, GlassHost.scale) = (size, scale) }
-        renderPageMedia { screen in
-            if screen.hostedPage?.sendMediaEvents() == true { redraw(196) }
-        }
+        if mediaPlayed { renderPageMedia { if $0.hostedPage?.hearMedia() == true { redraw(196) } } }
         if hostedPage != nil, parent == nil, let next = describe(at: time) { RenderWindows.current.wake(after: next, reason: 105) }
     }
 
@@ -54,9 +49,6 @@ extension Screen {
             } else { return [] }
         }
         guard reader.isAtEnd else { return [] }
-        if !protected, let editor = painter.field?.element, editor.kind == .textField || editor.kind == .searchField, let held = owner.handles([editor]).first {
-            for i in nodes.indices where nodes[i].screen === self { nodes[i].focused = nodes[i].hostedInstance == UInt64(truncatingIfNeeded: held.id) && nodes[i].part == 0 }
-        }
         guard !secrets.isEmpty else { return nodes }
         for i in nodes.indices {
             (nodes[i].label, nodes[i].value, nodes[i].help) = (LoomSpokenContent.recite(nodes[i].label, nonce, secrets), LoomSpokenContent.recite(nodes[i].value, nonce, secrets), LoomSpokenContent.recite(nodes[i].help, nonce, secrets))
@@ -71,9 +63,9 @@ extension Screen {
         let element = !isReadSecretly && document.uses(.panel3d) ? runtime.projectedElement(instance: whole[0]) : nil
         var node = Access.Node(element: element ?? runtime.root, screen: self, part: UInt32(whole[1]), role: role, frame: placement.bounds(CGRect(x: numbers[7], y: numbers[8], width: numbers[9], height: numbers[10])),
                                label: texts[12], value: texts[13], help: texts[14], enabled: flags[4] == true, on: flags[5], selected: flags[6], range: range.count == 3 ? (range[0], range[1], range[2]) : nil,
-                               allowed: .init(rawValue: UInt32(whole[3])), names: offers.compactMap { ($0.asList?.last ?? $0).asString }, link: row.count == 17 ? row[16].asString : nil, owner: owner, hostedID: 1 << 61 | (page & 0xffff) << 40 | whole[0], hostedInstance: whole[0])
+                               allowed: .init(rawValue: UInt32(whole[3] & 0x1ffff)), names: offers.compactMap { ($0.asList?.last ?? $0).asString }, link: row.count == 17 ? row[16].asString : nil, owner: owner, hostedID: 1 << 61 | (page & 0xffff) << 40 | whole[0], hostedInstance: whole[0])
         node.focused = row.count == 17 && flags[16] == true
-        if node.allowed.contains(.select) {
+        if whole[3] & 1 << 17 != 0 {
             guard let runs = LoomFieldTextRuns(reading: &speech), let focused = speech.byte() else { return nil }
             node.text = FieldSpeech(runs: runs)
             if focused == 1 {
@@ -111,7 +103,4 @@ extension Screen {
         }
         return node
     }
-    #else
-    func rustNodes(readsSensitive _: Bool, in _: CGRect) -> [Access.Node] { [] }
-    #endif
 }

@@ -1,4 +1,5 @@
-use super::{clipboard::file_path, workspace::{PATIENCE, worker}};
+use super::{clipboard::file_path, dialog_rules::disallowed, workspace::{PATIENCE, worker}};
+use icu_properties::{CodePointMapData, props::GeneralCategory};
 use loom_win32_shell::Picture;
 use safer_ffi::prelude::*;
 use std::{
@@ -10,7 +11,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use winsafe::{GetDriveType, HFILE, co};
+use winsafe::{GetDriveType, HFILE, SHGetFileInfo, co};
 
 const WORKERS: usize = 2;
 const MAX_NATIVE_CALLS: usize = 2 * WORKERS;
@@ -321,7 +322,7 @@ fn hold(picture: Option<Picture>) -> LoomShellPicture {
     LoomShellPicture { width, height }
 }
 
-fn local_item(path: &str) -> bool {
+pub(super) fn local_item(path: &str) -> bool {
     let Some((root, name)) = path.split_at_checked(3) else { return false };
     root.as_bytes()[0].is_ascii_alphabetic() && root.ends_with(r":\")
         && !name.is_empty() && path.encode_utf16().count() < 32768
@@ -380,11 +381,46 @@ fn find_thumbnail(
     (same(final_state) && active()).then_some(picture)
 }
 
+fn icon_side(width: f64, height: f64) -> Option<u32> {
+    let edge = width.max(height);
+    let is_drawn = width > 0. && height > 0. && edge.is_finite();
+    is_drawn.then(|| [16, 32, 48].into_iter().find(|side| edge <= f64::from(*side)).unwrap_or(256))
+}
+
+fn icon_item(path: &str) -> Option<String> {
+    let path = path.replace('/', r"\");
+    let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
+    let item = path.strip_suffix('\\').unwrap_or(path);
+    local_item(item).then(|| item.to_owned())
+}
+
+fn icon_type(extension: &str) -> Option<String> {
+    let category = CodePointMapData::<GeneralCategory>::new();
+    let is_unfit = |letter: char| letter == '.' || letter.is_whitespace() || disallowed(letter) || category.get(letter) == GeneralCategory::Format;
+    let name = extension.strip_prefix('.').unwrap_or(extension).to_lowercase();
+    (!name.is_empty() && name.encode_utf16().count() < 255 && !name.contains(is_unfit)).then(|| format!("file.{name}"))
+}
+
+fn icon(item: Option<String>, flags: co::SHGFI, side: Option<u32>) -> LoomShellPicture {
+    let picture = item.zip(side).and_then(|(item, side)| {
+        let (send, answer) = mpsc::channel();
+        worker(move || {
+            let found = SHGetFileInfo(&item, co::FILE_ATTRIBUTE::NORMAL, co::SHGFI::SYSICONINDEX | flags).ok();
+            _ = send.send(found.and_then(|(_, found)| loom_win32_shell::icon(found.iIcon, side).ok()));
+        });
+        answer.recv_timeout(PATIENCE).ok().flatten()
+    });
+    hold(picture)
+}
+
 #[ffi_export]
-pub fn loom_file_icon_picture(index: i32, side: u32) -> LoomShellPicture {
-    let (send, answer) = mpsc::channel();
-    worker(move || _ = send.send(loom_win32_shell::icon(index, side).ok()));
-    hold(answer.recv_timeout(PATIENCE).ok().flatten())
+pub fn loom_shell_file_icon(path: char_p::Ref<'_>, width: f64, height: f64) -> LoomShellPicture {
+    icon(icon_item(path.to_str()), co::SHGFI::default(), icon_side(width, height))
+}
+
+#[ffi_export]
+pub fn loom_shell_type_icon(extension: char_p::Ref<'_>, width: f64, height: f64) -> LoomShellPicture {
+    icon(icon_type(extension.to_str()), co::SHGFI::USEFILEATTRIBUTES, icon_side(width, height))
 }
 
 fn thumbnail_path(address: &str) -> Option<String> {
@@ -423,7 +459,7 @@ mod tests {
     use super::*;
     use image::{Rgba, RgbaImage};
     use std::{env, path::PathBuf, process, sync::Once};
-    use winsafe::{CoCreateInstance, IPersistFile, IShellLink, IUnknown, SHGetFileInfo, SetFileAttributes, prelude::*};
+    use winsafe::{CoCreateInstance, IPersistFile, IShellLink, IUnknown, SetFileAttributes, prelude::*};
 
     const ONLY: i32 = 0x08;
 
@@ -565,7 +601,74 @@ mod tests {
         }
         let small = drawn(&folder.picture("small.ico", 48, 48), 256);
         assert_eq!((small.width, ends(&small)), (48, vec![255, 0, 0, 255, 0, 0, 128, 128]));
-        assert_eq!(loom_file_icon_picture(-1, 48), LoomShellPicture::default());
+        assert!(shell(|| loom_win32_shell::icon(-1, 48).is_err()));
+    }
+
+    #[test]
+    fn an_icon_comes_from_the_smallest_list_that_is_large_enough() {
+        let sides = [1., 16., 16.5, 32., 33., 48., 49., 512.].map(|edge| icon_side(10., edge));
+        assert_eq!(sides, [16, 16, 32, 32, 48, 48, 256, 256].map(Some));
+        assert_eq!((icon_side(40., 20.), icon_side(20., 40.)), (Some(48), Some(48)));
+        for edge in [0., -1., f64::NAN, f64::INFINITY] {
+            assert_eq!((icon_side(16., edge), icon_side(edge, 16.)), (None, None), "{edge}");
+        }
+    }
+
+    #[test]
+    fn only_local_files_and_folders_have_icons() {
+        for (path, item) in [
+            (r"C:\a.txt", r"C:\a.txt"),
+            (r"C:\Docs\", r"C:\Docs"),
+            ("C:/Docs/a.txt", r"C:\Docs\a.txt"),
+            (r"\\?\C:\Docs", r"C:\Docs"),
+            ("C:\\\u{301}NUL.txt", "C:\\\u{301}NUL.txt"),
+            (r"C:\COM四.txt", r"C:\COM四.txt"),
+            (r"C:\LPT④.txt", r"C:\LPT④.txt"),
+            (r"C:\COM١.txt", r"C:\COM١.txt"),
+        ] {
+            assert_eq!(icon_item(path).as_deref(), Some(item));
+        }
+        for path in [
+            "", "relative", r"C:\", r"\\host\share\a", r"\\?\UNC\host\share\a", r"C:\a:stream", r"C:\NUL.pdf", r"C:\COM1", r"C:\com9.txt", r"C:\LPT².txt",
+            r"C:\CONIN$", r"C:\conout$.txt", "C:\\a\n", "C:\\Docs\\a\u{7f}b.html", "C:\\bad.\\\u{301}photo.jpg",
+        ] {
+            assert_eq!(icon_item(path), None, "{path:?}");
+        }
+    }
+
+    #[test]
+    fn a_type_is_a_plain_extension_in_any_case() {
+        for (extension, item) in [(".PdF", "file.pdf"), ("PDF", "file.pdf"), ("\u{301}PDF", "file.\u{301}pdf"), (".\u{301}PDF", "file.\u{301}pdf")] {
+            assert_eq!(icon_type(extension).as_deref(), Some(item));
+        }
+        assert!(icon_type(&"z".repeat(254)).is_some());
+        for extension in ["", ".", "..txt", "a/b", r"a\b", "a:b", "a*", "a b", "a\u{a0}b", "a\u{202e}b", "a\n", &"z".repeat(255)] {
+            assert_eq!(icon_type(extension), None, "{extension:?}");
+        }
+    }
+
+    #[test]
+    fn files_folders_and_types_have_icons_of_every_size() {
+        let folder = Folder::new("types");
+        let text = folder.path("текст.txt");
+        fs::write(&text, "text").unwrap();
+        drawn(&text, 48);
+        let [text, own] = [text, folder.0.to_str().unwrap().to_owned()].map(char_p::new);
+        let [known, unknown] = ["PNG", ".unknownloomtype"].map(char_p::new);
+        for edge in [16, 32, 48, 256] {
+            for (is_type, item) in [(false, &text), (false, &own), (true, &known), (true, &unknown)] {
+                let ask = if is_type { loom_shell_type_icon } else { loom_shell_file_icon };
+                let picture = ask(item.as_ref(), f64::from(edge), 10.);
+                let pixels = PIXELS.take();
+                assert!(picture.width == picture.height && (picture.width == edge || edge == 256 && picture.width == 48), "{item:?} {picture:?}");
+                assert_eq!(pixels.len(), picture.width as usize * picture.height as usize * 4);
+                let alpha = || pixels.iter().skip(3).step_by(4);
+                assert!(alpha().any(|alpha| *alpha == 255) && alpha().any(|alpha| *alpha == 0), "{item:?} {edge}");
+            }
+        }
+        let missing = char_p::new(folder.path("missing.txt"));
+        assert_eq!(loom_shell_file_icon(missing.as_ref(), 48., 48.), LoomShellPicture::default());
+        assert_eq!(loom_shell_file_icon(text.as_ref(), 0., 48.), LoomShellPicture::default());
     }
 
     #[test]
@@ -938,5 +1041,149 @@ mod tests {
         assert!(!loom_shell_picture_read(pixels.as_mut_slice().into()));
         hold(Some(Picture { width: 1, height: 1, pixels: vec![1, 2, 3, 4] }));
         assert!(!loom_shell_picture_read([0; 3].as_mut_slice().into()));
+    }
+
+    fn traced(calls: &RefCell<Vec<(i32, i32)>>, answer: impl Fn(i32) -> bool) -> impl Fn(&str, i32, i32) -> Option<Picture> {
+        move |_, side, flags| {
+            calls.borrow_mut().push((side, flags));
+            answer(flags).then(|| Picture { width: side as u32, ..Default::default() })
+        }
+    }
+
+    #[test]
+    fn a_thumbnail_is_asked_for_in_pixels_and_shown_in_points() {
+        let target = || Target::new(40.0, 30.0, 2.0).unwrap();
+        assert_eq!(target().pixels, 80);
+        for (width, height, scale) in [(80, 60, 2.0), (160, 120, 4.0), (20, 10, 2.0)] {
+            assert_eq!(target().fitted(&Picture { width, height, ..Default::default() }), scale);
+        }
+        for (width, height, scale, pixels) in [(10.0, 33.0, 1.5, 50), (5000.0, 10.0, 2.0, 1024)] {
+            assert_eq!(Target::new(width, height, scale).unwrap().pixels, pixels);
+        }
+        for (width, height, scale) in [(0.0, 10.0, 2.0), (10.0, -1.0, 2.0), (f64::INFINITY, 10.0, 2.0), (10.0, 10.0, 0.0), (10.0, 10.0, f64::NAN)] {
+            assert!(Target::new(width, height, scale).is_none(), "{width} {height} {scale}");
+        }
+    }
+
+    #[test]
+    fn a_cached_picture_of_a_replaced_or_lost_file_is_discarded() {
+        use std::cell::Cell;
+        let state = |_: &str| Some(FileState { written: 10, size: 40, attributes: 0 });
+        for (next, shown) in [(Some((1, 7, 3)), true), (Some((1, 8, 3)), false), (None, false)] {
+            let (current, calls) = (Cell::new(Some((1, 7, 3))), RefCell::new(Vec::new()));
+            let draw = traced(&calls, |_| { current.set(next); true });
+            assert_eq!(sample_thumbnail("file", 80, state, |_| current.get(), draw).is_some(), shown, "{next:?}");
+            assert_eq!(calls.take(), [(80, 0x18)]);
+        }
+    }
+
+    #[test]
+    fn a_file_that_takes_the_place_of_an_equal_one_has_another_identity() {
+        use std::time::SystemTime;
+        let folder = Folder::new("identity");
+        let [path, next] = ["a.pdf", "next.pdf"].map(|name| folder.path(name));
+        for (path, bytes) in [(&path, [1, 2, 3, 4]), (&next, [8, 7, 6, 5])] {
+            fs::write(path, bytes).unwrap();
+            let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
+            fs::File::options().write(true).open(path).unwrap().set_times(fs::FileTimes::new().set_modified(time)).unwrap();
+        }
+        let facts = |path: &str| state(path).map(|file| (file.written, file.size));
+        let (seen, first) = (facts(&path), identity(&path));
+        assert!(first.is_some());
+        assert_eq!((facts(&next), identity(&path)), (seen, first));
+        let replaced = |_: &str, _: i32, flags: i32| {
+            fs::rename(&next, &path).unwrap();
+            (flags == CACHE_ONLY).then(|| Picture { width: 64, ..Default::default() })
+        };
+        assert!(sample_thumbnail(&path, 64, state, identity, replaced).is_none());
+        assert_eq!(facts(&path), seen);
+        assert!(identity(&path).is_some_and(|found| Some(found) != first));
+    }
+
+    #[test]
+    fn a_folder_a_missing_file_and_a_cloud_file_are_never_opened() {
+        let opened = |_: &str| -> Option<FileIdentity> { panic!("the file was opened") };
+        for file in [None, Some(FileState { written: 1, size: 0, attributes: DIRECTORY })] {
+            assert!(Snapshot::capture("file", |_| file, opened).is_none());
+        }
+        for attribute in [0x1000, 0x4_0000, 0x40_0000] {
+            let state = |_: &str| Some(FileState { written: 1, size: 10, attributes: attribute | 0x20 });
+            for cached in [false, true] {
+                let calls = RefCell::new(Vec::new());
+                assert_eq!(sample_thumbnail("file", 80, state, opened, traced(&calls, |_| cached)).is_some(), cached);
+                assert_eq!(calls.take(), [(80, 0x18)], "{attribute:#x}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_is_made_and_shown_only_while_its_file_stays_the_same() {
+        use std::cell::Cell;
+        let file = |written, size, attributes| Some(FileState { written, size, attributes });
+        let (asked, made) = ((80, 0x18), (80, 0x09));
+        for (next, same) in [
+            (file(1, 10, 0x80), true), (file(2, 10, 0x20), false), (file(1, 11, 0x20), false), (file(1, 10, DIRECTORY), false), (None, false),
+        ] {
+            let show = |changes: i32, answers: i32| {
+                let (current, calls) = (Cell::new(file(1, 10, 0x20)), RefCell::new(Vec::new()));
+                let draw = traced(&calls, |flags| {
+                    if flags == changes { current.set(next); }
+                    flags == answers
+                });
+                let shown = sample_thumbnail("file", 80, |_| current.get(), |_| None, draw).is_some();
+                (shown, calls.take())
+            };
+            assert_eq!(show(CACHE_ONLY, CACHE_ONLY), (same, vec![asked]));
+            assert_eq!(show(CACHE_ONLY, EXTRACT), (same, if same { vec![asked, made] } else { vec![asked] }));
+            assert_eq!(show(EXTRACT, EXTRACT), (same, vec![asked, made]));
+        }
+        for attribute in [0x1000, 0x4_0000, 0x40_0000] {
+            let (current, calls) = (Cell::new(file(1, 10, 0x20)), RefCell::new(Vec::new()));
+            let draw = traced(&calls, |flags| { current.set(file(1, 10, attribute)); flags == EXTRACT });
+            assert!(sample_thumbnail("file", 80, |_| current.get(), |_| None, draw).is_none());
+            assert_eq!(calls.take(), [asked], "{attribute:#x}");
+        }
+    }
+
+    #[test]
+    fn a_request_that_times_out_after_the_cache_is_not_made() {
+        use std::cell::Cell;
+        let file = FileState { written: 1, size: 10, attributes: 0x20 };
+        for during_the_check in [false, true] {
+            let (active, reads, calls) = (Cell::new(true), Cell::new(0), RefCell::new(Vec::new()));
+            let state = |_: &str| {
+                reads.set(reads.get() + 1);
+                active.set(!during_the_check);
+                Some(file)
+            };
+            let draw = traced(&calls, |flags| { active.set(during_the_check); flags == EXTRACT });
+            let found = find_thumbnail("file", 80, Snapshot { file, identity: None }, || active.get(), state, |_| None, draw);
+            assert!(found.is_none());
+            assert_eq!((reads.get(), calls.take()), (i32::from(during_the_check), vec![(80, 0x18)]));
+        }
+    }
+
+    #[test]
+    fn a_request_that_times_out_before_its_turn_is_never_read() {
+        let mut queue = Queue::new();
+        ask(&mut queue, 0..3, reply);
+        let now = Instant::now();
+        assert!((0..3).all(|number| queue.active(number, now)));
+        queue.pending.iter_mut().for_each(|pending| pending.until = now);
+        assert!((0..3).all(|number| !queue.active(number, now)));
+        let expired: Vec<_> = iter::from_fn(|| queue.expired(now)).map(|pending| pending.id).collect();
+        assert_eq!(expired, [0, 1, 2]);
+        assert!(queue.start(|_| panic!("an expired file was read"), |_| panic!("an expired picture was made")).is_empty());
+    }
+
+    #[test]
+    fn a_stream_a_device_and_a_root_have_no_thumbnail() {
+        assert_eq!(thumbnail_path("file:///C:/Docs/a%20b.pdf").as_deref(), Some(r"C:\Docs\a b.pdf"));
+        for address in ["file://server/share/a.pdf", "file:///C:/Docs/NUL.pdf", "file:///C:/a.pdf%3Astream", "file:///a.pdf", "file:///C:/", "https://example.test/a.pdf"] {
+            assert_eq!(thumbnail_path(address), None, "{address}");
+        }
+        for path in ["relative.pdf", r"C:\", r"\\server\share\preview.tmp", "C:\\temp\\bad\u{7f}.pdf"] {
+            assert!(!local_item(path), "{path}");
+        }
     }
 }

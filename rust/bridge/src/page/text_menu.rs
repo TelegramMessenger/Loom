@@ -1,4 +1,4 @@
-use super::{frame::Writer, input::*, interaction::scalar, selection::union};
+use super::{frame::Writer, input::*, interaction::{scalar, shown_word}, selection::union};
 use crate::find_text;
 use loom_runtime::{controls::shown_text, session::Input};
 use std::ops::Range;
@@ -24,7 +24,7 @@ pub(super) fn answer(request: &[Input<'_>]) -> Option<Option<Vec<u8>>> {
     }
 }
 
-fn menu(args: &[Input<'_>]) -> Option<Vec<u8>> {
+pub(super) fn menu(args: &[Input<'_>]) -> Option<Vec<u8>> {
     let &[Input::Text(text), Input::Bool(anywhere), selected, link, word, Input::Bool(selection_only), Input::Bool(paragraph), Input::Bool(disabled), Input::Bool(selectable)] = args else {
         return None;
     };
@@ -95,7 +95,7 @@ fn drag(args: &[Input<'_>]) -> Option<Vec<u8>> {
                 let word = |at, index: isize| {
                     let (lower, upper) = line(at)?;
                     let index = usize::try_from(index.min(upper - 1).max(lower)).ok()?.min(last);
-                    shown_text::word(text, index, true)
+                    shown_word(text, index, true)
                 };
                 Some(union(word(a, i)?, word(b, j)?))
             } else {

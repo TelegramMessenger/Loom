@@ -16,6 +16,8 @@ pub struct Text {
     text: String,
     lines: Vec<Line>,
     units: usize,
+    has_bare_cr: bool,
+    editor: bool,
 }
 
 impl Text {
@@ -24,13 +26,23 @@ impl Text {
             text,
             lines: Vec::new(),
             units: 0,
+            has_bare_cr: false,
+            editor: false,
         };
         this.index();
         this
     }
 
+    pub(super) fn from_editor(text: String) -> Self {
+        Self {
+            editor: true,
+            ..Self::new(text)
+        }
+    }
+
     fn index(&mut self) {
         self.lines.clear();
+        self.has_bare_cr = false;
         let mut current = Line::default();
         let mut offset = 0;
         let mut chars = self.text.char_indices().peekable();
@@ -39,6 +51,7 @@ impl Text {
                 current.end = offset;
                 self.lines.push(current);
                 let crlf = c == '\r' && chars.next_if(|(_, next)| *next == '\n').is_some();
+                self.has_bare_cr |= c == '\r' && !crlf;
                 offset += 1 + usize::from(crlf);
                 current = Line {
                     start: offset,
@@ -61,6 +74,44 @@ impl Text {
         self.units
     }
 
+    // Files read from disk have already lost one BOM. In a live buffer it still
+    // occupies one UTF-16 unit for edits, but is not part of the compiler input.
+    pub(super) fn source(&self) -> &str {
+        if self.editor {
+            self.text.strip_prefix('\u{feff}').unwrap_or(&self.text)
+        } else {
+            &self.text
+        }
+    }
+
+    pub(super) fn bom_units(&self) -> usize {
+        usize::from(self.source().len() != self.text.len())
+    }
+
+    pub(super) fn diagnostic_line(&self, row: usize) -> (usize, &str) {
+        let line = if self.has_bare_cr {
+            self.lines
+                .iter()
+                .filter(|l| l.byte == 0 || self.text.as_bytes()[l.byte - 1] == b'\n')
+                .nth(row)
+        } else {
+            self.lines.get(row)
+        };
+        let Some(line) = line else {
+            return (self.units - self.bom_units(), "");
+        };
+        let rest = if line.byte == 0 {
+            self.source()
+        } else {
+            &self.text[line.byte..]
+        };
+        let raw = rest.split('\n').next().unwrap();
+        (
+            line.start.saturating_sub(self.bom_units()),
+            raw.strip_suffix('\r').unwrap_or(raw),
+        )
+    }
+
     pub fn offset(&self, p: Position) -> usize {
         self.lines
             .get(p.line)
@@ -81,9 +132,31 @@ impl Text {
         }
     }
 
-    fn boundary(&self, offset: usize, line: Line) -> (usize, bool) {
+    fn boundary(&self, offset: usize, number: usize) -> (usize, bool) {
+        let line = self.lines[number];
+        // A line break takes the same number of bytes and UTF-16 units.
+        let end = self
+            .lines
+            .get(number + 1)
+            .map_or(self.text.len(), |next| next.byte - (next.start - line.end));
+        if offset == line.end {
+            return (end, false);
+        }
+        // Only ASCII can have equal byte and UTF-16 lengths.
+        if end - line.byte == line.end - line.start {
+            return (line.byte + (offset - line.start), false);
+        }
+        if line.end - offset < offset - line.start {
+            let mut units = line.end;
+            for (byte, c) in self.text[line.byte..end].char_indices().rev() {
+                units -= c.len_utf16();
+                if units <= offset {
+                    return (line.byte + byte, units < offset);
+                }
+            }
+        }
         let mut units = line.start;
-        for (byte, c) in self.text[line.byte..].char_indices() {
+        for (byte, c) in self.text[line.byte..end].char_indices() {
             if units == offset {
                 return (line.byte + byte, false);
             }
@@ -92,7 +165,34 @@ impl Text {
                 return (line.byte + byte, true);
             }
         }
-        (self.text.len(), false)
+        (end, false)
+    }
+
+    fn replace_breaks(
+        &mut self,
+        first: usize,
+        last: usize,
+        mut byte: usize,
+        mut offset: usize,
+        new: &str,
+    ) -> usize {
+        let mut current = self.lines[first];
+        let suffix = self.lines.len() - last;
+        let breaks = new.split_inclusive('\n').filter_map(|part| {
+            let content = part.strip_suffix('\n')?;
+            byte += part.len();
+            offset += part.encode_utf16().count();
+            current.end = offset - 1 - usize::from(content.ends_with('\r'));
+            let line = current;
+            current.byte = byte;
+            current.start = offset;
+            Some(line)
+        });
+        self.lines.splice(first..last, breaks);
+        let changed = self.lines.len() - suffix;
+        self.lines[changed].byte = current.byte;
+        self.lines[changed].start = current.start;
+        changed
     }
 
     pub fn replace(&mut self, from: Position, to: Position, new: &str) -> bool {
@@ -102,8 +202,13 @@ impl Text {
             return false;
         }
         let line = self.line(start);
-        let (a, split_a) = self.boundary(start, self.lines[line]);
-        let (b, split_b) = self.boundary(end, self.lines[self.line(end)]);
+        let last = self.line(end);
+        let (a, split_a) = self.boundary(start, line);
+        let (b, split_b) = if start == end {
+            (a, split_a)
+        } else {
+            self.boundary(end, last)
+        };
         let after = if split_b {
             b + self.text[b..].chars().next().unwrap().len_utf8()
         } else {
@@ -125,19 +230,30 @@ impl Text {
             self.text.replace_range(a..b, new);
             let units = new.encode_utf16().count();
             let removed = end - start;
-            if end <= self.lines[line].end
+            let changed = if line == last
                 && !new.contains(['\r', '\n'])
                 && self.lines[line].end - self.lines[line].start + units > removed
             {
-                self.units = self.units - removed + units;
-                self.lines[line].end = self.lines[line].end - removed + units;
-                for l in &mut self.lines[line + 1..] {
-                    l.start = l.start - removed + units;
-                    l.end = l.end - removed + units;
-                    l.byte = l.byte - (b - a) + new.len();
-                }
+                line
+            } else if self.has_bare_cr
+                || new.len() >= self.text.len() / 2
+                || new.split('\r').skip(1).any(|part| !part.starts_with('\n'))
+            {
+                self.index();
+                return true;
             } else {
-                self.index()
+                self.replace_breaks(line, last, a, start, new)
+            };
+            self.units = self.units - removed + units;
+            self.lines[changed].end = self.lines[changed].end - removed + units;
+            // Later lines move only if a byte or UTF-16 offset changes.
+            if b - a == new.len() && removed == units {
+                return true;
+            }
+            for l in &mut self.lines[changed + 1..] {
+                l.start = l.start - removed + units;
+                l.end = l.end - removed + units;
+                l.byte = l.byte - (b - a) + new.len();
             }
         }
         true

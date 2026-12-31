@@ -1,4 +1,4 @@
-use super::{Effect, Grid, Ink, Paint, Shell, Step, Theme, effects::Fields, scene::Pen, slider::put};
+use super::{Effect, Grid, Ink, Leaf, Paint, Playing, Rgba, Shell, Step, Theme, effects::Fields, motion::FRAME, scene::Pen, slider::put};
 use crate::{
     layout::{box_model::Insets, page::input, style::COORDINATE},
     model::{Frame, Value},
@@ -36,6 +36,39 @@ pub(super) struct Motion {
     end: Option<LinearParts>,
     glide: Option<LinearGlide>,
     knob: Knob,
+    line: Option<std::sync::Arc<LineLoop>>,
+}
+
+pub struct LineLoop {
+    pub track: Frame,
+    run: LinearPlayback,
+    media: f64,
+    scale: f64,
+    radius: f64,
+    color: Rgba,
+}
+
+impl LineLoop {
+    fn width(&self, media: f64) -> f64 {
+        (self.track.width * self.run.fraction(media) * self.scale).floor() / self.scale
+    }
+
+    pub fn sample(&self, elapsed: f64) -> Leaf {
+        let media = self.media + elapsed;
+        let frame = Frame { width: self.width(media), ..self.track };
+        Leaf {
+            offset: [0.; 2],
+            opacity: 1.,
+            step: Step::Fill { shell: rounded(frame, self.radius), color: self.color },
+            path: None,
+            wait: self.run.wait(media, self.track.width * self.scale).map_or(f64::INFINITY, |wait| if wait > FRAME { wait } else { 0. }),
+        }
+    }
+}
+
+fn rounded(frame: Frame, radius: f64) -> Shell {
+    let most = frame.width.min(frame.height).max(0.) / 2.;
+    Shell { frame, radii: [radius.max(0.).min(most); 4], smooth: false }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,6 +263,8 @@ impl Bar {
             },
         };
         let visible = !pen.unseen;
+        let is_native = pen.native_cycle();
+        let mut line = None;
         let view = animation.as_ref().map(|a| a.view);
         let mut motion = animation.map(|a| {
             let state = pen.bar(a.view);
@@ -265,6 +300,13 @@ impl Bar {
         let mut knob_from = Vec::new();
         if let Some((animation, state)) = motion {
             state.wait = None;
+            if let (Some(line), Some(shown)) = (state.line.take(), &mut state.shown) {
+                shown.progress.size.width = line.width(animation.media);
+                if let Some(spot) = &mut state.knob.to {
+                    spot.progress = shown.progress.width();
+                    spot.playback_center = Some(spot.track.min_x() + spot.track.width() * line.run.fraction(animation.media));
+                }
+            }
             if scrubbed.is_some() {
                 state.shown = Some(parts);
             } else if let Some(played) = played {
@@ -280,6 +322,9 @@ impl Bar {
                 state.end = None;
                 state.shown = Some(parts);
                 state.wait = wait.filter(|_| visible);
+                let edges = self.options.ranges.iter().flat_map(|range| [range.start, range.end]).chain(self.options.preview);
+                line = state.wait.filter(|_| !is_native && self.scrubber.is_empty() && played > 0.)
+                    .and_then(|wait| Some((state.run, animation.media, wait, state.run.until(animation.media, edges)?)));
             } else {
                 state.run = LinearPlayback::default();
                 let target = if frame.width == animation.target.width
@@ -301,23 +346,20 @@ impl Bar {
                 }
             }
             state.ranges.clear();
-            if let Some(wait) = state.wait {
+            if let Some(wait) = line.map(|(.., until)| until).or(state.wait) {
                 pen.again(wait);
             }
         }
         let track = parts.container;
-        let shell = |x: f64, y: f64, rect: Rect, radius: f64| Shell {
-            frame: Frame {
+        let shell = |x: f64, y: f64, rect: Rect, radius: f64| rounded(
+            Frame {
                 x: x + rect.min_x(),
                 y: y + rect.min_y(),
                 width: rect.width(),
                 height: rect.height(),
             },
-            radii: [radius
-                .max(0.)
-                .min(rect.size.width.min(rect.size.height).max(0.) / 2.); 4],
-            smooth: false,
-        };
+            radius,
+        );
         if track.width() > 0. && track.height() > 0. {
             let radius = geometry.radius();
             let clip = shell(frame.x, frame.y, track, radius);
@@ -343,10 +385,17 @@ impl Bar {
             }
             let progress = fill(parts.progress, geometry.progress_radius());
             let color = theme.color(paint.tint, "accent");
-            if pen.native_cycle() {
+            if is_native {
                 pen.put(Step::Fill { shell: progress, color });
             } else {
+                let first = pen.reached();
                 put(pen, progress, color);
+                if let (Some((run, media, wait, _)), Some(view)) = (line, view) {
+                    let track = Frame { width: track.width(), ..progress.frame };
+                    let line = std::sync::Arc::new(LineLoop { track, run, media, scale, radius: geometry.progress_radius(), color });
+                    pen.bar(view).line = Some(line.clone());
+                    pen.plays(first, (None, [track.x, track.y]), Playing::Line(line), wait);
+                }
             }
             pen.close(level);
         }
@@ -489,6 +538,7 @@ mod tests {
             ("align", Input::Text("center")),
             ("round", Input::Bool(true)),
             ("radius", Input::Int(0)),
+            ("minimum", Input::Bool(true)),
             ("preview", Input::Double(0.6)),
             ("previewColor", Input::Text("#ff0000")),
             ("ranges", Input::List(&ranges)),
@@ -509,6 +559,7 @@ mod tests {
         assert_eq!(bar.options.align, Align::Center);
         assert!(bar.options.round);
         assert_eq!(bar.options.radius, Some(0.));
+        assert!(bar.options.minimum);
         assert_eq!(
             bar.options.ranges,
             [Range {
@@ -518,6 +569,41 @@ mod tests {
         );
         assert_eq!(bar.options.preview, Some(0.6));
         assert_eq!(theme.rgba(bar.preview), [1., 0., 0., 1.]);
+    }
+
+    #[test]
+    fn endless_ranges_are_clamped_and_ranges_without_a_number_are_dropped() {
+        let constants = Constants::default();
+        let mut arena = Arena::default();
+        let ranges = [
+            Input::List(&[Input::Text("-inf"), Input::Text("inf")]),
+            Input::List(&[Input::Text("nan"), Input::Int(1)]),
+            Input::List(&[Input::Int(0), Input::Double(f64::NAN)]),
+        ];
+        let record = Input::Record(&[("ranges", Input::List(&ranges))]).value(&constants, &mut arena).unwrap();
+        let mut theme = Theme::standard(false);
+        for (record, ranges) in [(record, vec![Range { start: -1e7, end: 1e7 }]), (Value::Null, vec![])] {
+            let bar = Bar::read(Values { constants: &constants, arena: &arena }, record, None, &mut theme).unwrap();
+            assert_eq!(bar.options, LinearOptions { ranges, ..Default::default() });
+        }
+    }
+
+    #[test]
+    fn playback_needs_a_duration_and_truncates_a_seek_that_fits() {
+        let constants = Constants::default();
+        let read = |fields: &[(&str, Input<'_>)]| {
+            let mut arena = Arena::default();
+            let record = Input::Record(fields).value(&constants, &mut arena).unwrap();
+            Bar::read_playback(Values { constants: &constants, arena: &arena }, Some(record)).unwrap()
+        };
+        assert_eq!(read(&[("begin", Input::Int(1))]), None);
+        let whole = Playback { duration: 30., begin: Some(9.), offset: 3., speed: 2., seek: Some(7) };
+        let fields = [("duration", Input::Int(30)), ("speed", Input::Int(2)), ("begin", Input::Int(9)), ("seek", Input::Int(7)), ("offset", Input::Int(3))];
+        assert_eq!(read(&fields), Some(whole));
+        let plain = Playback { duration: 10., begin: None, offset: 0., speed: 1., seek: None };
+        for (seek, whole) in [(2.9, Some(2)), (1e300, None), (-1e300, None), (f64::INFINITY, None), (f64::NAN, None)] {
+            assert_eq!(read(&[("seek", Input::Double(seek)), ("duration", Input::Int(10))]), Some(Playback { seek: whole, ..plain }));
+        }
     }
 
     #[test]

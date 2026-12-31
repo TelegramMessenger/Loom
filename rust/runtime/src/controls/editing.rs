@@ -93,7 +93,7 @@ impl Unit {
     }
 }
 
-pub const FIELD_KEYS: &[(&CStr, &CStr)] = &[
+pub static FIELD_KEYS: &[(&CStr, &CStr)] = &[
     (c"moveUp:", c"up"),
     (c"moveDown:", c"down"),
     (c"insertTab:", c"tab"),
@@ -286,7 +286,13 @@ pub fn vertical_goal(
 }
 
 impl Editing {
-    pub(super) fn click_range(&mut self, edit: &TextEdit, rules: &impl Characters, offset: usize, clicks: i64) -> Result<Range<usize>, FieldError> {
+    pub fn click_range(
+        &mut self,
+        edit: &TextEdit,
+        rules: &impl Characters,
+        offset: usize,
+        clicks: i64,
+    ) -> Result<Range<usize>, FieldError> {
         if clicks < 2 {
             return Ok(offset..offset);
         }

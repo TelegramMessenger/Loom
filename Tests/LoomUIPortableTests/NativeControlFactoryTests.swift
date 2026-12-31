@@ -7,7 +7,7 @@ import LoomNavigation
 import XCTest
 
 final class NativeControlFactoryTests: XCTestCase {
-    private final class Input: LoomSecretInput, LoomHostProvider, LoomFocusProvider {
+    private final class Input: LoomNativeTextInput, LoomHostProvider, LoomFocusProvider {
         let field: LoomHostView
         var nativeHost: LoomHost { field }
         var focusTarget: LoomFocusTarget? { field }
@@ -17,7 +17,6 @@ final class NativeControlFactoryTests: XCTestCase {
         var texts: [String] = []
         var themes: [Bool] = []
         var shakes: [Bool] = []
-        var secretText = ""
 
         init(_ element: Element, _ field: LoomHostView, _ changed: @escaping (Value) -> Void) { (self.element, self.field, self.changed) = (element.style.id, field, changed) }
 
@@ -28,8 +27,6 @@ final class NativeControlFactoryTests: XCTestCase {
 
         func shake() { shakes.append(false) }
         func shake(silent: Bool) { shakes.append(silent) }
-        func setSecretText(_ text: String) { secretText = text }
-        func submitSecretText() { onSubmit?(secretText) }
     }
 
     private let window = LoomViewWindow(size: CGSize(width: 300, height: 200))
@@ -72,36 +69,11 @@ final class NativeControlFactoryTests: XCTestCase {
         XCTAssertEqual(made.map(\.element), ["name"])
         XCTAssertTrue(input.field.superview === view)
         XCTAssertTrue(view.nativeView(for: element) === input.field)
-        XCTAssertEqual(input.field.frame, view.rect(of: element))
-        let above = view.rect(of: try XCTUnwrap(view.element(id: "above")))
-        XCTAssertEqual([input.field.frame.minX, input.field.frame.minY - above.maxY, input.field.frame.height], [0, 0, 33])
         XCTAssertEqual(input.texts.last, "Ann")
         view.runtime.set("name", .string("Bob"))
         view.updateNow()
         XCTAssertEqual(input.texts.last, "Bob")
         XCTAssertEqual(made.count, 1)
-    }
-
-    func testAHostedViewStandsInsideThePaddingWhereTheMacTakesItOff() throws {
-        let slot = LoomHostView(frame: .zero)
-        let view = try show("""
-        state name = ""
-        state tab = 0
-        state on = false
-        VStack(spacing: 0) {
-            Media("video").padding(h: 20).frame(width: 200, height: 40).id("video")
-            Segments(titles: ["A", "B"], binding: $tab).padding(h: 20).frame(width: 200, height: 40).id("tabs")
-            Toggle(value: on).padding(h: 20).frame(width: 200, height: 40).id("toggle")
-            TextField("Name", text: $name).padding(h: 20).frame(width: 200, height: 40).id("name")
-        }
-        """, context(.light, [.segments, .toggle, .textField]), media: { _, _ in LoomViewSlot(slot) })
-        let controls = Dictionary(uniqueKeysWithValues: made.map { ($0.element, $0.field) }).merging(["video": slot]) { $1 }
-        for (id, inset) in [("video", 20.0), ("tabs", 20), ("toggle", 20), ("name", 0)] {
-            let element = try XCTUnwrap(view.element(id: id)), field = try XCTUnwrap(controls[id]), whole = view.absoluteFrame(element)
-            XCTAssertEqual(whole.width, 200, id)
-            XCTAssertEqual(field.frame, whole.insetBy(dx: inset, dy: 0), id)
-            XCTAssertEqual(view.rect(of: element), field.frame, id)
-        }
     }
 
     func testAViewAboveNativesTakesThePressFromAHostedControl() throws {
@@ -257,24 +229,6 @@ final class NativeControlFactoryTests: XCTestCase {
         view.shake(id: "name")
         view.shake(id: "name", silent: true)
         XCTAssertEqual(made[0].shakes, [false, true])
-    }
-
-    func testASecretStaysOutOfTheDocument() throws {
-        let view = try show("""
-        state log = []
-        TextField("Password").secretField("password").onChange { log = log + [newValue] }.onTap { log = log + ["sent"] }.id("password")
-        """, context())
-        let input = try XCTUnwrap(made.first), secret = view.secretField("password")
-        var sent: [String] = []
-        secret.onSubmit = { sent.append($0) }
-        input.secretText = "hunter2"
-        input.changed(.string("hunter2"))
-        XCTAssertEqual(secret.text, "hunter2")
-        XCTAssertTrue(secret.focus())
-        XCTAssertTrue(window.focusTarget === input.field)
-        secret.submit()
-        XCTAssertEqual(sent, ["hunter2"])
-        XCTAssertEqual(value(view, "log"), .list([LoomSecretEdit.report("hunter2"), .string("sent")]))
     }
 
     func testTheDocumentTakesPressesOnlyWhereNoControlStands() throws {

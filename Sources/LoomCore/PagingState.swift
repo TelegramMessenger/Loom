@@ -49,8 +49,9 @@ package struct LoomPagingState {
     }
 
     package static func travel(_ offset: Double, adding delta: Double, selected: Int, count: Int, width: Double) -> (offset: Double, neighbor: Int) {
-        let move = loom_paging_offset(offset, delta, Int64(selected), Int64(count), width)
-        return (move.offset, Int(move.neighbor))
+        let moved = min(max(offset + delta, selected == (count > .min ? count - 1 : .min) ? 0 : -width), selected == 0 ? 0 : width)
+        let next = moved > 0 ? (selected > .min ? selected - 1 : -1) : moved < 0 && selected < .max ? selected + 1 : -1
+        return (moved, next >= 0 && next < count ? next : -1)
     }
 
     static func offset(_ offset: Double, adding delta: Double, selected: Int, count: Int, width: Double) -> Double {
@@ -58,17 +59,8 @@ package struct LoomPagingState {
     }
 
     static func target(selected: Int, offset: Double, width: Double, velocity: Double) -> Int {
-        Int(loom_paging_target(Int64(selected), offset, width, velocity))
-    }
-
-    package mutating func record(_ pager: Element, offset: CGFloat, at now: TimeInterval) -> Int {
-        let selected = Int64(pager.selectedPage)
-        return motion()?.use { Int(loom_paging_record($0, now, selected, pager.pagerOffset, offset)) } ?? -1
-    }
-
-    package mutating func finish(_ pager: Element, width: CGFloat, at now: TimeInterval) -> (selected: Int, target: Int) {
-        let frame = LoomPagingFrame(pager, width: width)
-        return (Int(frame.selected), Int(motion()?.use { loom_paging_release($0, now, frame) } ?? frame.selected))
+        guard let next = offset > 0 ? (selected > .min ? selected - 1 : nil) : offset < 0 && selected < .max ? selected + 1 : nil else { return selected }
+        return (abs(velocity) > 180 ? (velocity > 0) == (offset > 0) : abs(offset) > width * 0.35) ? next : selected
     }
 }
 
