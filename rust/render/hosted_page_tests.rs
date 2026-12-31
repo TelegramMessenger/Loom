@@ -29,6 +29,8 @@ mod pointer;
 mod rows;
 #[path = "hosted_still_tests.rs"]
 mod stills;
+#[path = "hosted_text_tests.rs"]
+mod texts;
 #[path = "hosted_time_tests.rs"]
 mod time;
 #[path = "hosted_transition_tests.rs"]
@@ -174,7 +176,10 @@ impl Page {
     }
 
     fn hosted(source: &str, size: [f64; 2], values: &[(&str, Vec<u8>)], fonts: Vec<u8>, app: extern "C" fn(u64, u32, u64, usize)) -> Self {
-        let (id, slots) = test_page::open(source, values, fonts, app);
+        Self::shown(size, test_page::open(source, values, fonts, app))
+    }
+
+    fn shown(size: [f64; 2], (id, slots): (u64, Vec<String>)) -> Self {
         let mut page = Self {
             id,
             size,

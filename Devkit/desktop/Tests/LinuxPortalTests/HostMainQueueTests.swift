@@ -46,7 +46,7 @@ final class HostMainQueueTests: XCTestCase {
         assertWakes("media seek") { player.receive(LoomPlayerEvent(kind: .seek, connection: 0, seconds: 12)) }
     }
 
-    func testPendingPortalRepliesAreAnsweredWhenBusDisconnects() throws {
+    func testPendingPortalRepliesAreAnsweredWhenBusDisconnects() {
         final class Collector: @unchecked Sendable {
             private let lock = NSLock()
             var values: [String] = []
@@ -57,25 +57,20 @@ final class HostMainQueueTests: XCTestCase {
         let filePanels = HostFilePanels.make(bus: bus, deliver: { $0() }, cancel: { _ in })
         let location = HostLocation(bus: bus, deliver: { $0() }, cancel: { _ in })
         let answers = Collector()
-        let shortcut = try XCTUnwrap(PortalShortcut(id: "talk", description: "Talk", preferredTrigger: nil))
         kept.append(filePanels.open(PlatformOpenPanelRequest(), host: .modal) {
             if case .failed = $0 { answers.append("chooser:failed") } else { answers.append("chooser:other") }
         })
         kept.append(location.requestFix(accuracy: .street) {
             answers.append($0 == .failure(.unavailable) ? "loc:unavailable" : "loc:other")
         })
-        bus.inhibitIdle(token: "idle", reason: "Video") { answers.append($0 == nil ? "inhibit:nil" : "inhibit:ok") }
         bus.accessCamera(token: "cam") { answers.append($0 == nil ? "cam:nil" : "cam:ok") }
-        bus.createSession(token: "sc", sessionToken: "ss") { answers.append($0 == nil ? "sc:nil" : "sc:ok") }
-        bus.bind(session: "/s", shortcut: shortcut, parent: "", token: "bind") { answers.append($0 == nil ? "bind:nil" : "bind:ok") }
-        bus.readNetworkStatus { answers.append($0 == nil ? "net:nil" : "net:ok") }
         bus.availableSourceTypes { answers.append($0 == nil ? "cast:nil" : "cast:ok") }
         bus.lookUpProxies(for: "https://example.org") {
             if case .failed = $0 { answers.append("proxy:failed") } else { answers.append("proxy:other") }
         }
 
-        XCTAssertEqual(sent.count, 9)
-        XCTAssertEqual(bus.pendingReplyCount, 9)
+        XCTAssertEqual(sent.count, 5)
+        XCTAssertEqual(bus.pendingReplyCount, 5)
         XCTAssertTrue(answers.values.isEmpty)
 
         var wakes = 0
@@ -86,18 +81,18 @@ final class HostMainQueueTests: XCTestCase {
 
         XCTAssertEqual(bus.pendingReplyCount, 0)
         XCTAssertEqual(answers.values.sorted(), [
-            "bind:nil", "cam:nil", "cast:nil", "chooser:failed",
-            "inhibit:nil", "loc:unavailable", "net:nil", "proxy:failed", "sc:nil",
+            "cam:nil", "cast:nil", "chooser:failed",
+            "loc:unavailable", "proxy:failed",
         ])
         XCTAssertGreaterThan(wakes, 0)
 
         var lateAnswered = false
-        bus.readNetworkStatus {
+        kept.append(bus.watchNetwork {
             XCTAssertNil($0)
             lateAnswered = true
-        }
+        })
         XCTAssertTrue(lateAnswered)
-        XCTAssertEqual(sent.count, 9)
+        XCTAssertEqual(sent.count, 5)
         XCTAssertEqual(bus.pendingReplyCount, 0)
     }
 
@@ -385,7 +380,7 @@ final class HostMainQueueTests: XCTestCase {
     }
 }
 
-private final class ClosedPortal: PortalBus, PortalWorkspaceBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus, PortalNetworkBus, PortalProxyBus, @unchecked Sendable {
+private final class ClosedPortal: PortalBus, PortalWorkspaceBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus, PortalProxyBus, @unchecked Sendable {
     let uniqueName = ":1.1"
     private var isDark = false
     private var changed: ((PortalAppearanceSignal) -> Void)?
@@ -401,15 +396,12 @@ private final class ClosedPortal: PortalBus, PortalWorkspaceBus, PortalInhibitBu
     }
 
     func send(_ request: PortalFileChooserRequest, reply: @escaping (String?) -> Void) { reply(nil) }
-    func inhibitIdle(token: String, reason: String, reply: @escaping (String?) -> Void) { reply(nil) }
     func accessCamera(token: String, reply: @escaping (String?) -> Void) { reply(nil) }
     func onResponse(handle: String, _ handler: @escaping (PortalFileChooserResponse) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
     func onResponse(handle: String, _ handler: @escaping (UInt32) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
     func onServiceLoss(_ handler: @escaping () -> Void) -> PlatformObservation { PlatformBlockObservation {} }
     func close(handle: String) {}
     func onLowMemoryWarning(_ handler: @escaping (UInt8) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
-    func readNetworkStatus(_ reply: @escaping (PortalNetworkStatus?) -> Void) { reply(nil) }
-    func onNetworkChange(_ handler: @escaping () -> Void) -> PlatformObservation { PlatformBlockObservation {} }
     func lookUpProxies(for uri: String, _ reply: @escaping @Sendable (PortalProxyReply) -> Void) { reply(.failed) }
     func openURI(_ uri: String) -> Bool { false }
     func openFile(_ path: String) -> Bool { false }

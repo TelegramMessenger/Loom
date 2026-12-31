@@ -173,6 +173,17 @@ fn pass<I: Number, J: Number, K: Number, O: Number, const N: usize>(
     })
 }
 
+fn short_answer(data: Option<Vec<u8>>, out: *mut u8, capacity: usize) -> LoomBridgeAnswer {
+    let Some(data) = data else { return REFUSED_ANSWER };
+    let length = data.len();
+    if length > capacity { return crate::bytes(|| Some(data)) }
+    lend_mut(out, capacity, |out| {
+        let Some(dest) = out.and_then(|v| v.get_mut(..length)) else { return FAILED_ANSWER };
+        dest.copy_from_slice(&data);
+        LoomBridgeAnswer { length, ..LoomBridgeAnswer::empty(DONE) }
+    })
+}
+
 fn lend_short<R>(data: *const u8, length: usize, work: impl FnOnce(Option<&[u8]>) -> R) -> R {
     match length {
         0 => work(Some(&[])),
@@ -286,7 +297,6 @@ crate::border! {
     answer loom_shader_diagnostic = crate::shader::metal_diagnostic;
     answer loom_page_compile_plan = crate::page::compile_plan;
     answer loom_color_transform = crate::page::color::transform;
-    answer loom_property_aliases = crate::page::style::aliases;
     answer loom_markdown_rich = crate::markdown::rich;
     answer loom_spans_parse = crate::page::spans::parse;
     answer loom_text_feature_tags = crate::page::fonts::features;
@@ -553,33 +563,27 @@ extern "C" fn loom_spelling_check(
     most: usize,
     longest_ns: u64,
     waits: bool,
+    place: u64,
 ) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
         let turn = Turn { range: start..end, caret, most, longest: Duration::from_nanos(longest_ns) };
+        if place != 0 {
+            let place = find::<std::sync::Arc<loom_render::text::editor::Place>>(place);
+            return spelling::check(speller, place.as_ref().map(|p| p.letters.as_slice()), &turn, waits);
+        }
         lend(text, length, |text| spelling::check(speller, text, &turn, waits))
     })
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_spelling_suggestions(speller: u64, word: *const u16, length: usize, limit: usize, accepts: bool, keeps: bool) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || lend(word, length, |word| spelling::spelling_word(speller, word, limit, accepts, keeps)))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_vector_effect(
-    source: *const u8,
-    count: usize,
-    numbers: *const f64,
-    number_count: usize,
-    output: *mut u8,
-    length: usize,
-) -> u32 {
-    fill_from_two(
-        (source, count),
-        (numbers, number_count),
-        (output, length),
-        crate::vectors::effect,
-    )
+extern "C" fn loom_spelling_suggestions(speller: u64, word: *const u16, length: usize, limit: usize, accepts: bool, keeps: bool, place: u64) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        if place != 0 {
+            let place = find::<std::sync::Arc<loom_render::text::editor::Place>>(place);
+            return spelling::spelling_word(speller, place.as_ref().map(|p| p.letters.as_slice()), limit, false, false);
+        }
+        lend(word, length, |word| spelling::spelling_word(speller, word, limit, accepts, keeps))
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -3993,14 +3997,14 @@ mod spelling_tests {
         assert_eq!(opened.state, DONE);
 
         let word: Vec<u16> = "wrold".encode_utf16().collect();
-        let check = |text| loom_spelling_check(opened.id, text, word.len(), 0, word.len(), usize::MAX, usize::MAX, u64::MAX, true);
+        let check = |text| loom_spelling_check(opened.id, text, word.len(), 0, word.len(), usize::MAX, usize::MAX, u64::MAX, true, 0);
         assert_eq!(check(null()).state, REFUSED);
-        assert_eq!(loom_spelling_suggestions(opened.id, null(), 1, 0, true, true).state, REFUSED);
-        assert_eq!(loom_spelling_suggestions(opened.id, null(), 1, 4, false, false).state, REFUSED);
+        assert_eq!(loom_spelling_suggestions(opened.id, null(), 1, 0, true, true, 0).state, REFUSED);
+        assert_eq!(loom_spelling_suggestions(opened.id, null(), 1, 4, false, false, 0).state, REFUSED);
         let answers = [
             check(word.as_ptr()),
-            loom_spelling_suggestions(opened.id, word.as_ptr(), word.len(), 4, false, false),
-            loom_spelling_suggestions(opened.id, word.as_ptr(), word.len(), 0, true, true),
+            loom_spelling_suggestions(opened.id, word.as_ptr(), word.len(), 4, false, false, 0),
+            loom_spelling_suggestions(opened.id, word.as_ptr(), word.len(), 0, true, true, 0),
         ];
         for answer in answers {
             assert!(answer.state == DONE && loom_bridge_free(answer.id));
@@ -4364,9 +4368,6 @@ use crate::clock::ParsedCurve;
 
 control_calls! {
     fn loom_overlay_path(flight:crate::overlay::LoomOverlayFlight) -> crate::overlay::LoomOverlayPath = Default::default(), crate::overlay::path(flight);
-    fn loom_mask_strips(band:loom_runtime::display::MaskBand,bounds:crate::dust::Strip,scale:f64,by:f64,from:f64,out:*mut crate::dust::Strip,capacity:usize) -> usize = 0, {
-        lend_mut(out, capacity, |out| out.map_or(0, |out| crate::dust::strips(band, bounds, scale, by, from, out)))
-    };
     fn loom_mask_sample(name:*const u8,count:usize,width:f64,time:f64,band:f64,alpha:f64,period:f64) -> loom_runtime::display::MaskBand = Default::default(), {
         code_text(name, count, Default::default(), |name| {
             loom_runtime::display::MaskOperand::moving(name, Some(band), Some(alpha), Some(period))
@@ -4399,22 +4400,14 @@ control_calls! {
     fn loom_overlay_limit(app:bool) -> usize = 0, {
         crate::overlay::limit(app)
     };
+    fn loom_layer_tracks(input:*const u8,count:usize,surface:loom_runtime::display::layer_tracks::LayerSurface,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        short_answer(lend(input, count, |input| crate::page::keyframes::tracks(input?, surface)), out, capacity)
+    };
     fn loom_host_keyframes(input:*const u8,count:usize,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        let Some(data) = lend(input, count, |input| crate::page::keyframes::frames(input?)) else { return REFUSED_ANSWER };
-        let length = data.len();
-        if length > capacity { return crate::bytes(|| Some(data)) }
-        lend_mut(out, capacity, |out| {
-            let Some(dest) = out.and_then(|v| v.get_mut(..length)) else { return FAILED_ANSWER };
-            dest.copy_from_slice(&data);
-            LoomBridgeAnswer { length, ..LoomBridgeAnswer::empty(DONE) }
-        })
+        short_answer(lend(input, count, |input| crate::page::keyframes::frames(input?)), out, capacity)
     };
     fn loom_clock_timeline_new() -> u64 = 0, clock::create();
     fn loom_clock_timeline_free(handle:u64) -> bool = false, clock::destroy(handle);
-    fn loom_host_timing(name:*const u8,count:usize) -> clock::HostTiming = clock::HostTiming::default(),
-        code_text(name, count, clock::HostTiming::default(), |text| clock::HostTiming {
-            points: loom_motion::Timing::named(text).control_points(),
-        });
     fn loom_timing_value(a:f64,b:f64,c:f64,d:f64,progress:f64) -> f64 = 0.,
         loom_motion::TimingCurve::new([a,b,c,d]).value(progress);
     fn loom_host_spring(omega:f64,damping:f64) -> loom_motion::SpringCurve = loom_motion::SpringCurve::new(0.,1.), loom_motion::SpringCurve::new(omega,damping);
@@ -4425,8 +4418,6 @@ control_calls! {
         lend_optional(text, count, |bytes| ParsedCurve::name(bytes, timing));
     fn loom_curve_value(data:*const u8,count:usize) -> ParsedCurve = ParsedCurve::default(),
         lend_optional(data, count, ParsedCurve::value);
-    fn loom_curve_bezier(a:f64,b:f64,c:f64,d:f64) -> ParsedCurve = ParsedCurve::default(),
-        ParsedCurve::bezier([a, b, c, d]);
     fn loom_curve_continue(curve:ParsedCurve,distance:f64,remaining:f64,next:f64) -> ParsedCurve = ParsedCurve::default(),
         curve.continuing(distance, remaining, next);
 }
@@ -4442,6 +4433,13 @@ control_calls! {
 use loom_runtime::controls::{editing, input_keys};
 use std::ffi::{CStr, c_char};
 
+#[repr(C)]
+#[derive(Default)]
+struct FieldKey {
+    command: editing::FieldCommand,
+    key: *const c_char,
+}
+
 control_calls! {
     fn loom_editor_command(mac:bool, windows:bool, code:u16, letter:u8, flags:u32) -> *const c_char = std::ptr::null(), {
         let system = if mac { input_keys::System::Mac } else if windows { input_keys::System::Windows } else { input_keys::System::Linux };
@@ -4449,11 +4447,12 @@ control_calls! {
         input_keys::editor_selector(system, code, std::str::from_utf8(&byte).ok(), flags)
             .map_or(std::ptr::null(), CStr::as_ptr)
     };
-    fn loom_field_key_count() -> usize = 0, editing::FIELD_KEYS.len();
-    fn loom_field_key_selector(index:usize) -> *const c_char = c"".as_ptr(),
-        editing::FIELD_KEYS.get(index).map_or(c"", |entry| entry.0).as_ptr();
-    fn loom_field_key_value(index:usize) -> *const c_char = c"".as_ptr(),
-        editing::FIELD_KEYS.get(index).map_or(c"", |entry| entry.1).as_ptr();
+    fn loom_field_key(selector:*const c_char,length:usize) -> FieldKey = FieldKey::default(),
+        shown_string(selector.cast(), length, |name| Some(FieldKey {
+            command: editing::FieldCommand::named(name),
+            key: editing::FIELD_KEYS.iter().find(|(selector, _)| selector.to_bytes() == name.as_bytes())
+                .map_or(std::ptr::null(), |(_, key)| key.as_ptr()),
+        })).unwrap_or_default();
 }
 
 mod field_edit {
@@ -4880,11 +4879,12 @@ control_calls! {
 use crate::menu;
 mod text_checking {
     use super::{FAILED_ANSWER, LoomBridgeAnswer, guard, lend, lend_optional, lend_written, spelling};
+    use crate::text_editor;
     use loom_runtime::controls::text_checking::{self as checking, CORRECTION, DASH, DOT, QUOTE, REPLACEMENT, Span};
 
     #[repr(C)]
     #[derive(Default)]
-    struct Flags { count: usize, skips: bool, skipped: Span }
+    struct Flags { count: usize, skips: bool, marked: bool, skipped: Span, next: Span }
 
     #[repr(C)]
     #[derive(Default)]
@@ -4892,18 +4892,35 @@ mod text_checking {
 
     control_calls! {
         fn loom_checking_clamp(range:Span,length:isize) -> Span = Span::default(), range.clamp(length);
-        fn loom_checking_record(waits:bool,pending:Span,edited:Span,delta:isize,length:isize) -> Span = Span::default(),
-            checking::record_edit(waits.then_some(pending), edited, delta, length);
+        fn loom_checking_record(editor:u64,waits:bool,pending:Span,edited:Span,delta:isize,length:isize) -> Span = Span::default(), {
+            if editor != 0 {
+                let old = Span::new(edited.location, edited.length.saturating_sub(delta)).clamp(length.saturating_sub(delta));
+                text_editor::edit(editor, |editor| {
+                    editor.marks.replace(old, delta, 0);
+                    if length == 0 { editor.corrections.forget_places() }
+                });
+            }
+            checking::record_edit(waits.then_some(pending), edited, delta, length)
+        };
         fn loom_checking_rechecks(skipped:Span,selection:Span) -> bool = false, checking::rechecks(skipped, selection);
-        fn loom_checking_classify(rows:*mut isize,count:usize,typing:bool,caret:isize,length:isize) -> Flags = Flags::default(),
+        fn loom_checking_classify(editor:u64,scope:Span,rows:*mut isize,count:usize,typing:bool,caret:isize,length:isize,selection:Span) -> Flags = Flags::default(),
             lend_written(rows, count.saturating_mul(4), |rows| {
-                let (count, skipped) = checking::classify(rows.unwrap_or_default(), typing.then_some(caret), length);
-                Flags { count, skips: skipped.is_some(), skipped: skipped.unwrap_or_default() }
+                let rows = rows.unwrap_or_default();
+                let (count, skipped) = checking::classify(rows, typing.then_some(caret), length);
+                let marked = editor != 0 && text_editor::edit(editor, |editor| {
+                    editor.marks.checked(scope.clamp(length), &rows[..count * 4]);
+                    !editor.marks.runs().is_empty()
+                });
+                let next = if selection.location < 0 {
+                    None
+                } else {
+                    let words = rows[..count * 4].as_chunks::<4>().0.iter().filter(|row| row[0] == checking::SPELLING);
+                    checking::next(words.map(|row| Span::new(row[1], row[2])), selection)
+                };
+                Flags { count, skips: skipped.is_some(), marked, skipped: skipped.unwrap_or_default(), next: next.unwrap_or_default() }
             });
-        fn loom_checking_mark(state:isize) -> isize = 0, checking::mark(state);
-        fn loom_checking_next(locations:*const isize,count:usize,selection:Span) -> isize = -1,
-            lend_optional(locations, count, |locations| checking::next(locations?, selection))
-                .and_then(|found| isize::try_from(found).ok()).unwrap_or(-1);
+        fn loom_checking_mark(editor:u64,index:isize) -> text_editor::Mark = text_editor::Mark::default(), text_editor::mark(editor, index);
+        fn loom_editor_spelling_frames(editor:u64,x:f64,y:f64) -> LoomBridgeAnswer = FAILED_ANSWER, text_editor::spelling_frames(editor,x,y);
         fn loom_checking_dots(line_min_y:f64,line_max_y:f64,baseline:f64,min_x:f64,max_x:f64,inset:f64,origin_y:f64,places:*mut f64,count:usize)
             -> Dots = Dots::default(), lend_written(places, count, |places| {
                 let (y, count) = checking::dots([line_min_y, line_max_y], baseline, [min_x, max_x], inset, origin_y, places.unwrap_or_default());
@@ -4917,8 +4934,17 @@ mod text_checking {
             lend_optional(rows, count.saturating_mul(3), |rows| lend_written(order, count, |order| {
                 Some(checking::plan(rows?, caret, typed, order?))
             })).unwrap_or(0);
-        fn loom_typing_caret(caret:isize,rows:*const isize,count:usize,length:isize) -> isize = caret,
-            lend_optional(rows, count.saturating_mul(3), |rows| rows.map(|rows| checking::adjusted_caret(caret, rows, length))).unwrap_or(caret);
+        fn loom_editor_completed_word(editor:u64,caret:usize,typed:bool) -> text_editor::Proposal = text_editor::Proposal::NONE,
+            text_editor::completed(editor, caret, typed);
+        fn loom_editor_correction(editor:u64,token:u64,caret:usize,start:usize,length:usize) -> bool = false,
+            text_editor::correction(editor, token, caret, start..start.saturating_add(length));
+        fn loom_typing_caret(caret:isize,rows:*const isize,count:usize,length:isize,editor:u64,token:u64) -> isize = caret,
+            lend_optional(rows, count.saturating_mul(3), |rows| rows.map(|rows| {
+                if token != 0 && let [start, length, _] = rows {
+                    text_editor::corrected(editor, token, *start as usize..start.saturating_add(*length) as usize)
+                }
+                checking::adjusted_caret(caret, rows, length)
+            })).unwrap_or(caret);
         fn loom_typing_substitutions(letters:*const u16,count:usize,shift:usize,quotes:bool,dashes:bool,marks:*const u16,marks_count:usize)
             -> LoomBridgeAnswer = FAILED_ANSWER, lend(letters, count, |letters| lend_optional(marks, marks_count, |marks| {
                 spelling::substitutions(letters, shift, quotes, dashes, marks)
@@ -4928,24 +4954,26 @@ mod text_checking {
     #[test]
     fn rows_are_read_in_place_and_null_buffers_only_count() {
         let mut rows = [1, 0, 2, 3, 2, 10, 1, 2, 1, 0, 30, 4, 7, 7, 7, 7];
-        let found = loom_checking_classify(rows.as_mut_ptr(), 3, true, 31, 20);
+        let found = loom_checking_classify(0, Span::default(), rows.as_mut_ptr(), 3, true, 31, 20, Span::default());
         assert_eq!((found.count, found.skips, found.skipped), (2, true, Span::new(30, 4)));
         assert_eq!(rows[..8], [1, 2, 3, 0, 2, 11, 2, 0]);
         assert_eq!(rows[12..], [7, 7, 7, 7]);
-        assert_eq!(loom_checking_classify(std::ptr::null_mut(), 2, false, 0, 20).count, 0);
+        let empty = loom_checking_classify(0, Span::default(), std::ptr::null_mut(), 2, false, 0, 20, Span::default());
+        assert_eq!((empty.count, empty.next), (0, Span::default()));
         let counted = loom_checking_dots(10., 30., 14., 0., 20., 0., 0., std::ptr::null_mut(), 0);
         let mut places = [0.; 6];
         let filled = loom_checking_dots(10., 30., 14., 0., 20., 0., 0., places.as_mut_ptr(), 6);
         assert_eq!((counted.count, counted.y, counted.size), (5, 26., 2.5));
         assert_eq!((filled.count, places), (5, [0., 4., 8., 12., 16., 0.]));
-        assert_eq!(loom_checking_next(std::ptr::null(), 0, Span::default()), -1);
-        assert_eq!(loom_checking_next([5, 15].as_ptr(), 2, Span::new(18, 2)), 0);
+        let mut words = [1, 0, 5, 3, 1, 0, 15, 1];
+        let wrap = loom_checking_classify(0, Span::default(), words.as_mut_ptr(), 2, false, 0, 20, Span::new(18, 2));
+        assert_eq!(wrap.next, Span::new(5, 3));
         let mut order = [9; 3];
         let plan = [2, 0, 4, 0, 4, 1, 1, 2, 2];
         assert_eq!(loom_typing_plan(plan.as_ptr(), 3, 5, 1, order.as_mut_ptr()), 2);
         assert_eq!(order, [1, 0, 9]);
         assert_eq!(loom_typing_plan(std::ptr::null(), 3, 5, 1, order.as_mut_ptr()), 0);
-        assert_eq!(loom_typing_caret(10, [0, 3, 5, 10, 2, 9].as_ptr(), 2, 99), 19);
+        assert_eq!(loom_typing_caret(10, [0, 3, 5, 10, 2, 9].as_ptr(), 2, 99, 0, 0), 19);
         assert_eq!(loom_typing_kinds(false, true, true, true, true, false), 6);
     }
 }
@@ -5124,65 +5152,55 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_label_line(clusters:*const line_fit::Shaped, count:usize, shaped:*const line_fit::Shaped, shapes:usize,
-                       parts:*const line_fit::Reading, readings:usize, length:isize, question:line_geometry::Question,
-                       levels:*mut isize, directions:usize, moved:*mut line_fit::Shaped, copies:usize,
-                       placed:*mut Placed, places:usize)
+    fn loom_label_line(id:u64, question:line_geometry::Question, letters:*const label::Letter, count:usize,
+                       row:*mut label::Row, placed:*mut Placed, places:usize, runs:*mut Run, room:usize)
         -> Found = Found { line: Laid { kept: -1, ..Default::default() }, ..Default::default() }, {
-        let apart = apart(&[span(clusters, count), span(shaped, shapes), span(parts, readings)],
-                          &[span(levels, directions), span(moved, copies), span(placed, places)]);
-        lend(parts, readings, |ps| {
-            let ps = ps.unwrap_or_default();
-            let refused = || {
-                let reads_rtl = line_fit::Reading::right_to_left(ps, question.start);
-                Found { line: Laid { kept: -1, reads_rtl, ..Default::default() }, ..Default::default() }
-            };
-            if !apart { return refused(); }
-            lend(clusters, count, |cs| lend(shaped, shapes, |fresh| lend_written(levels, directions, |levels| {
-                lend_written(moved, copies, |moved| lend_written(placed, places, |placed| {
-                    let levels = levels.or_else(|| (directions == 0).then(Default::default))?;
-                    let moved = moved.or_else(|| (copies == 0).then(Default::default))?;
-                    let placed = placed.or_else(|| (places == 0).then(Default::default))?;
-                    let text = line_geometry::Paragraph { clusters: cs?, parts: ps, length, shaped: fresh.unwrap_or_default() };
-                    Some(line_geometry::found(text, question, levels, moved, placed))
+        let rows = usize::from(!row.is_null());
+        if !apart(&[span(letters, count)], &[span(row, rows), span(placed, places), span(runs, room)]) {
+            Found { line: Laid { kept: -1, ..Default::default() }, ..Default::default() }
+        } else {
+            lend_optional(letters, count, |letters| lend_optional_written(row, rows, |rows| {
+                lend_optional_written(placed, places, |placed| lend_optional_written(runs, room, |runs| {
+                    Some(labels::line(id, question, letters?, labels::Buffers { rows: rows?, placed: placed?, runs: runs? }))
                 }))
-            }))).unwrap_or_else(refused)
-        })
+            })).unwrap_or(Found { line: Laid { kept: -1, ..Default::default() }, ..Default::default() })
+        }
     };
     fn loom_label_stack(stack:label_stack::Stack, alignment:u8, height:f64, spacing:f64, lift:f64)
         -> label_stack::Stacking = Default::default(),
         stack.stacking(alignment, height, spacing, lift);
     fn loom_label_lift(height:f64, spacing:f64, cap:f64, reference_height:f64, reference_cap:f64) -> f64 = 0.,
         label_stack::lift(height, spacing, cap, reference_height, reference_cap);
-    fn loom_label_clip(clusters:*const line_fit::Shaped, count:usize, levels:*const isize, directions:usize,
-                       mark:*const line_fit::Shaped, marks:usize, styles:isize, room:f64, truncation:u8, rtl:bool,
-                       location:isize, length:isize, kept:*mut line_fit::Shaped, order:*mut isize, capacity:usize,
-                       placed:*mut Placed, places:usize)
-        -> Clipped = Clipped { line: Laid { kept: -1, ..Default::default() }, ..Default::default() }, {
-        let ordered = if directions == 0 { 0 } else { capacity };
-        let apart = apart(&[span(clusters, count), span(levels, directions), span(mark, marks)],
-                          &[span(kept, capacity), span(order, ordered), span(placed, places)]);
-        let refused = Clipped { line: Laid { kept: -1, ..Default::default() }, ..Default::default() };
-        if !apart { refused } else { lend(clusters, count, |cs| lend_optional(levels, directions, |levels| lend(mark, marks, |mark| {
-            lend_written(kept, capacity, |kept| lend_written(order, ordered, |order| {
-                lend_written(placed, places, |placed| {
-                    line_geometry::cut(
-                        line_geometry::Line { clusters: cs?, levels: levels?, rtl, location, length },
-                        line_geometry::Mark { clusters: mark?, styles }, room, truncation,
-                        line_geometry::Kept {
-                            clusters: kept?,
-                            levels: order.or_else(|| (ordered == 0).then(Default::default))?,
-                            placed: placed.or_else(|| (places == 0).then(Default::default))?,
-                        })
-                })
-            }))
-        }))).unwrap_or(refused) }
+    fn loom_label_lay(id:u64, ask:label::Ask, mark:labels::Marked, wanted_start:isize, wanted_length:isize,
+                      letters:*const label::Letter, count:usize, rows:*mut label::Row, row_room:usize,
+                      placed:*mut Placed, places:usize, runs:*mut Run, run_room:usize)
+        -> labels::Lay = labels::Lay::default(), {
+        if !apart(&[span(letters, count)], &[span(rows, row_room), span(placed, places), span(runs, run_room)]) {
+            labels::Lay::default()
+        } else {
+            let wanted = label::Wanted { start: wanted_start, length: wanted_length };
+            lend_optional(letters, count, |letters| lend_optional_written(rows, row_room, |rows| {
+                lend_optional_written(placed, places, |placed| lend_optional_written(runs, run_room, |runs| {
+                    Some(labels::lay(id, ask, mark, wanted, letters?, labels::Buffers { rows: rows?, placed: placed?, runs: runs? }))
+                }))
+            })).unwrap_or_default()
+        }
     };
 }
 
 use loom_render::text::glyph_reuse;
-use loom_render::text::line_geometry::{self, Caret, Clipped, Extent, Found, Hit, Laid, Placed, Run};
-numbers!(Placed Run);
+use loom_render::text::label;
+use crate::labels;
+use loom_render::text::line_geometry::{self, Caret, Extent, Found, Hit, Laid, Placed, Run};
+numbers!(Placed Run label::Letter label::Span label::Look label::Row);
+
+fn lend_optional_written<T: Number, R>(data: *mut T, length: usize, work: impl FnOnce(Option<&mut [T]>) -> R) -> R {
+    if length == 0 {
+        work(Some(&mut []))
+    } else {
+        lend_written(data, length, work)
+    }
+}
 
 fn span<T>(data: *const T, count: usize) -> std::ops::Range<usize> {
     data.addr()..data.addr().saturating_add(count.saturating_mul(size_of::<T>()))
@@ -5206,39 +5224,37 @@ control_calls! {
         lend(placed, count, |gs| line_geometry::hit(gs.unwrap_or_default(), x, fallback));
     fn loom_label_extent(placed:*const Placed, count:usize, location:isize, length:isize) -> Extent = Extent::default(),
         lend(placed, count, |gs| gs.map(|gs| line_geometry::extent(gs, location, length)).unwrap_or_default());
-    fn loom_label_runs(placed:*const Placed, count:usize, runs:*mut Run) -> isize = -1, {
-        let mut found = None;
-        change((placed, count), (no_input(), 0), (no_input(), 0), (runs, count), |gs, _, _, runs| {
-            found = line_geometry::runs(gs, runs);
-            found.is_some()
-        });
-        found.map_or(-1, |found| found as isize)
-    };
 }
 
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-fn exact_line(clusters: *const line_fit::Shaped, count: usize, location: isize, length: isize, parts: *const line_fit::Reading,
-           readings: usize, levels: *mut isize, directions: usize, moved: *mut line_fit::Shaped, copies: usize,
-           placed: *mut Placed, places: usize) -> Found {
+fn held(advances: &[f64], parts: &[line_fit::Reading]) -> labels::Held {
+    let units = vec![97u16; advances.len()];
+    let letters: Vec<_> = advances.iter().enumerate()
+        .map(|(location, &advance)| label::Letter { location: location as isize, length: 1, advance, color: false }).collect();
+    let spans = [label::Span { end: advances.len() as isize, style: 0 }];
+    let looks = [label::Look { attached: true, ..Default::default() }];
+    loom_label_open(0, 0, units.as_ptr(), units.len(), letters.as_ptr(), letters.len(), spans.as_ptr(), 1, looks.as_ptr(), 1,
+                    std::ptr::null(), 0, std::ptr::null(), 0, parts.as_ptr(), parts.len())
+}
+
+#[cfg(test)]
+fn held_line(id: u64, location: isize, length: isize, row: &mut label::Row, placed: &mut [Placed], runs: &mut [Run]) -> Found {
     let question = line_geometry::Question { start: location, count: length, exact: true, ..Default::default() };
-    loom_label_line(clusters, count, std::ptr::null(), 0, parts, readings, location.saturating_add(length), question,
-                    levels, directions, moved, copies, placed, places)
+    loom_label_line(id, question, std::ptr::null(), 0, row, placed.as_mut_ptr(), placed.len(), runs.as_mut_ptr(), runs.len())
 }
 
 #[cfg(test)]
 #[test]
 fn loom_label_geometry_refuses_missing_and_short_buffers() {
-    let cs = [(0, 4.), (1, 6.)].map(|(location, advance)| line_fit::Shaped { location, advance, length: 1, ..Default::default() });
-    let mut placed = [Placed::default(); 2];
+    let text = held(&[4., 6.], &[]);
+    let (mut row, mut placed, mut runs) = (label::Row::default(), [Placed::default(); 2], [Run::default(); 2]);
     let none = std::ptr::null();
-    let place = |levels: &mut [isize], placed: *mut Placed| {
-        exact_line(cs.as_ptr(), 2, 0, 2, [].as_ptr(), 0, levels.as_mut_ptr(), levels.len(), [].as_mut_ptr(), 0, placed, 2).line.kept
-    };
-    assert_eq!(place(&mut [], placed.as_mut_ptr()), 2);
+    assert_eq!(held_line(text.id, 0, 2, &mut row, &mut placed, &mut runs).line.kept, 2);
     assert_eq!((placed[1].x, placed[1].logical), (4., 1));
-    assert_eq!(place(&mut [], std::ptr::null_mut()), -1);
-    assert_eq!(place(&mut [0], placed.as_mut_ptr()), -1);
+    assert_eq!((row.glyphs, row.runs, runs[0].max), (2, 1, 10.));
+    assert_eq!(held_line(text.id, 0, 2, &mut row, &mut [], &mut []).line.kept, 0);
+    assert_eq!(held_line(text.id, 0, 2, &mut row, &mut placed[..1], &mut runs).line.kept, -1);
+    assert_eq!(held_line(0, 0, 2, &mut row, &mut placed, &mut runs).line.kept, -1);
     assert_eq!(loom_label_caret(placed.as_ptr(), 2, 2, 0, 2, 1), Caret { primary: 4., secondary: 4. });
     assert_eq!(loom_label_caret(placed.as_ptr(), 2, 9, 0, 2, 1), Caret::default());
     assert_eq!(loom_label_caret(none, 2, 2, 0, 2, 1), Caret::default());
@@ -5247,35 +5263,82 @@ fn loom_label_geometry_refuses_missing_and_short_buffers() {
                (Hit { character: 1, location: 0, found: true }, Hit { character: -7, ..Default::default() }));
     assert_eq!(loom_label_extent(placed.as_ptr(), 2, 0, 2), Extent { min: 0., max: 10., found: true });
     assert_eq!(loom_label_extent(none, 2, 0, 2), Extent::default());
-    let mut runs = [Run::default(); 2];
-    assert_eq!((loom_label_runs(placed.as_ptr(), 2, runs.as_mut_ptr()), runs[0].max), (1, 10.));
-    assert_eq!(loom_label_runs(placed.as_ptr(), 2, std::ptr::null_mut()), -1);
+    assert!(loom_bridge_free(text.id));
 }
 
 #[cfg(test)]
 #[test]
 fn loom_label_line_uses_only_the_requested_slice() {
-    let cs = [(0, 5.), (1, 7.), (2, 8.), (3, 20.)]
-        .map(|(location, advance)| line_fit::Shaped { location, advance, length: 1, ..Default::default() });
-    let mut placed = [Placed::default(); 2];
-    let measure = |location, placed: &mut [Placed]| {
-        let mut levels = [0, 0];
-        let parts = [line_fit::Reading { end: 4, level: 1, paragraph: 0 }];
-        exact_line(cs.as_ptr(), cs.len(), location, 2, parts.as_ptr(), 1, levels.as_mut_ptr(), 2, [].as_mut_ptr(), 0,
-                           placed.as_mut_ptr(), placed.len())
-    };
+    let parts = [line_fit::Reading { end: 4, level: 1, paragraph: 0 }];
+    let text = held(&[5., 7., 8., 20.], &parts);
+    let (mut row, mut placed, mut runs) = (label::Row::default(), [Placed::default(); 2], [Run::default(); 2]);
+    let mut measure = |location, placed: &mut [Placed]| held_line(text.id, location, 2, &mut row, placed, &mut runs);
     assert_eq!(measure(1, &mut placed).line.width, 15.);
     assert_eq!(placed.map(|g| g.advance), [8., 7.]);
     assert_eq!((measure(3, &mut placed).count, measure(3, &mut placed).line.width), (1, 20.));
     assert_eq!((measure(isize::MAX, &mut placed).count, measure(isize::MAX, &mut placed).line.width), (0, 0.));
     assert_eq!(measure(1, &mut placed[..1]).line, Laid { kept: -1, ..Default::default() });
-    let plain = |directions, copies, places| {
-        let none = std::ptr::null_mut();
-        exact_line(cs.as_ptr(), cs.len(), 0, 2, [].as_ptr(), 0, none, directions, std::ptr::null_mut(), copies,
-                           std::ptr::null_mut(), places).line
+    let plain = held(&[5., 7., 8., 20.], &[]);
+    let found = held_line(plain.id, 0, 2, &mut row, &mut [], &mut []);
+    assert_eq!((found.line.width, found.line.kept), (12., 0));
+}
+
+#[cfg(test)]
+#[test]
+fn loom_label_reuse_requires_a_held_text() {
+    let text = held(&[7.], &[]);
+    let keeps = |id| {
+        let question = line_geometry::Question { width: 7., count: 1, exact: true, ..Default::default() };
+        loom_label_line(id, question, std::ptr::null(), 0, std::ptr::null_mut(), std::ptr::null_mut(), 0, std::ptr::null_mut(), 0).keeps
     };
-    assert_eq!((plain(0, 0, 0).width, plain(0, 0, 0).kept), (12., 0));
-    assert_eq!([plain(2, 0, 0).kept, plain(0, 2, 0).kept, plain(0, 0, 2).kept], [-1; 3]);
+    assert_eq!(keeps(0).upper, 0.);
+    assert_eq!(keeps(text.id).lower, 7.);
+    let line = |limit| {
+        let question = line_geometry::Question { width: 100., wraps: true, reshaped: true, limit, ..Default::default() };
+        loom_label_line(text.id, question, std::ptr::null(), 0, std::ptr::null_mut(), std::ptr::null_mut(), 0, std::ptr::null_mut(), 0).end
+    };
+    assert_eq!((line(usize::MAX), line(0)), (1, 0));
+}
+
+#[cfg(test)]
+#[test]
+fn loom_label_refuses_a_freed_or_foreign_text() {
+    let text = held(&[5.], &[]);
+    let other = crate::keep(|_| 0, || Some(7u32)).id;
+    let (mut row, mut placed, mut runs) = (label::Row::default(), [Placed::default(); 1], [Run::default(); 1]);
+    assert_eq!(held_line(text.id, 0, 1, &mut row, &mut placed, &mut runs).line.kept, 1);
+    assert!(loom_bridge_free(text.id));
+    assert!(!loom_bridge_free(text.id));
+    let next = held(&[9.], &[]);
+    assert!(next.id != text.id);
+    for id in [text.id, other, 0, u64::MAX] {
+        row = label::Row::default();
+        assert_eq!(held_line(id, 0, 1, &mut row, &mut placed, &mut runs).line.kept, -1);
+        let ask = label::Ask { length: -1, width: 100., ..Default::default() };
+        let lay = loom_label_lay(id, ask, labels::Marked::default(), 0, 0, std::ptr::null(), 0, &mut row, 1,
+                                 placed.as_mut_ptr(), 1, runs.as_mut_ptr(), 1);
+        assert_eq!((lay.laid, lay.lines, row.length), (false, 0, 0));
+    }
+    assert!(loom_bridge_free(next.id) && loom_bridge_free(other));
+}
+
+#[cfg(test)]
+#[test]
+fn loom_label_open_refuses_missing_storage() {
+    let units = [9u16];
+    let letters = [label::Letter { length: 1, ..Default::default() }];
+    let spans = [label::Span { end: 1, style: 0 }];
+    let looks = [label::Look::default()];
+    let open = |units: *const u16, breaks: *const isize, offset| {
+        loom_label_open(0, offset, units, 1, letters.as_ptr(), 1, spans.as_ptr(), 1, looks.as_ptr(), 1, breaks, 1,
+                        std::ptr::null(), 0, std::ptr::null(), 0)
+    };
+    assert_eq!(open(std::ptr::null(), [1].as_ptr(), 0).id, 0);
+    assert_eq!(open(units.as_ptr(), std::ptr::null(), 0).id, 0);
+    assert_eq!(open(units.as_ptr(), [1].as_ptr(), 1).id, 0);
+    let text = open(units.as_ptr(), [1].as_ptr(), 0);
+    assert!(text.id != 0 && text.tabs && text.count == 1);
+    assert!(loom_bridge_free(text.id));
 }
 
 use crate::navigation::{self as nav, DragInput};
@@ -5292,8 +5355,8 @@ control_calls! {
         text_drop::target(index,text_tools::dragged(start,count).as_ref(),same).map_or(-1, |i| i as isize);
     fn loom_drop_removed(start:isize,count:usize,moved:bool,length:usize) -> bool = false,
         text_drop::removed(text_tools::dragged(start,count),moved,length).is_some();
-    fn loom_drop_follow(start:usize,count:usize,location:usize,length:usize,delta:isize) -> isize = -1,
-        text_tools::follow_drag(start,count,location,length,delta).unwrap_or(-1);
+    fn loom_editor_follow(positions:text_tools::EditorPositions,delta:isize,length:isize,original:isize,external:bool) -> text_tools::EditorPositions = positions,
+        positions.follow(delta,length,original,external);
     fn loom_drop_begin(index:usize,start:isize,count:usize,moving:bool,length:usize) -> Transfer = Transfer{finished:true,..Default::default()},
         Transfer::new(index,text_drop::removed(text_tools::dragged(start,count),moving,length));
     fn loom_drop_reply(step:Transfer,accepted:bool) -> Transfer = Transfer{finished:true,..Default::default()}, step.reply(accepted);
@@ -5317,24 +5380,20 @@ use loom_render::text::line_fit;
 numbers!(isize line_fit::Shaped line_fit::Scalar line_fit::Reading);
 
 control_calls! {
-    fn loom_cluster_prepare(clusters:*mut line_fit::Shaped, count:usize, kept_earlier:usize,
-                            units:*const u16, length:usize, offset:isize, breaks:*const isize,
-                            total:usize, fallback:*const line_fit::Scalar, scalars:usize,
-                            parts:*const line_fit::Reading, readings:usize,
-                            earlier:*const line_fit::Reading, earlier_readings:usize) -> line_fit::Prepared = Default::default(), {
-        let mut prepared = None;
-        let mut joined = count;
-        lend(parts, readings, |now| lend(earlier, earlier_readings, |before| {
-            let (Some(now), Some(before)) = (now, before) else { return };
-            change((units, length), (breaks, total), (fallback, scalars), (clusters, count), |units, breaks, fallback, cs| {
-                let Some((kept, held)) = line_fit::join(cs, kept_earlier, offset) else { return false };
-                joined = held;
-                let cs = &mut cs[..held];
-                prepared = line_fit::prepare(cs, kept, units, offset, breaks, fallback).map(|plan| plan.prepared(cs, now, before));
-                prepared.is_some()
-            });
-        }));
-        prepared.unwrap_or(line_fit::Prepared { count: joined, ..Default::default() })
+    fn loom_label_open(earlier:u64, offset:isize, units:*const u16, length:usize, letters:*const label::Letter, count:usize,
+                       spans:*const label::Span, span_count:usize, looks:*const label::Look, look_count:usize,
+                       breaks:*const isize, total:usize, fallback:*const line_fit::Scalar, scalars:usize,
+                       parts:*const line_fit::Reading, readings:usize) -> labels::Held = labels::Held::default(), {
+        lend_optional(units, length, |units| lend_optional(letters, count, |letters| {
+            lend_optional(spans, span_count, |spans| lend_optional(looks, look_count, |looks| {
+                lend_optional(breaks, total, |breaks| lend_optional(fallback, scalars, |fallback| {
+                    lend_optional(parts, readings, |readings| Some(labels::open(earlier, label::Source {
+                        offset, units: units?, letters: letters?, spans: spans?, looks: looks?, breaks: breaks?,
+                        fallback: fallback?, readings: readings?,
+                    })))
+                }))
+            }))
+        })).unwrap_or_default()
     };
     fn loom_text_span_font(data:*const u8,count:usize,scalar:bool,out:*mut u32,length:usize) -> usize = 0,
         if overlaps(data,count,out,length) { 0 } else {
@@ -5356,95 +5415,6 @@ control_calls! {
         lend(design,d,|a|lend(truncation,t,|b|crate::page::fonts::font(n,kern,name,style,markdown,a.unwrap_or_default(),b.unwrap_or_default())));
 }
 
-#[cfg(test)]
-mod cluster_tests {
-    use loom_render::text::line_geometry;
-    use super::*;
-    use std::ptr::null;
-
-    #[test]
-    fn loom_cluster_prepare_rejects_missing_or_overlapping_storage() {
-        let mut cs = [line_fit::Shaped { length: 1, tab: 1, ..Default::default() }];
-        let ptr = cs.as_mut_ptr();
-        let fallback = [line_fit::Scalar::default()];
-        let prepare = |input| loom_cluster_prepare(ptr, 1, 0, input, 1, 0, [1].as_ptr(), 1, fallback.as_ptr(), 0, [].as_ptr(), 0, [].as_ptr(), 0);
-        assert!(!prepare(null()).tabs);
-        assert!(!prepare(ptr.cast()).tabs);
-        assert_eq!(cs[0].allowed, 0);
-        assert!(prepare([9].as_ptr()).tabs);
-        assert_eq!(cs[0].allowed, 1);
-    }
-
-    fn read(clusters: *const line_fit::Shaped, total: usize, location: isize, length: isize, parts: &[line_fit::Reading],
-            levels: *mut isize, directions: usize) -> Laid {
-        let question = line_geometry::Question { start: location, count: length, exact: true, ..Default::default() };
-        loom_label_line(clusters, total, std::ptr::null(), 0, parts.as_ptr(), parts.len(), location + length, question,
-                        levels, directions, std::ptr::null_mut(), 0, std::ptr::null_mut(), 0).line
-    }
-
-    #[test]
-    fn loom_label_line_reads_the_direction_of_the_line_with_its_levels() {
-        let cs = [0, 1, 2].map(|location| line_fit::Shaped { location, length: 1, ..Default::default() });
-        let parts = [line_fit::Reading { end: 1, level: 0, paragraph: 0 }, line_fit::Reading { end: 3, level: 1, paragraph: 1 }];
-        let mut levels = [9; 2];
-        let found = read(cs.as_ptr(), 3, 0, 2, &parts, levels.as_mut_ptr(), 2);
-        assert_eq!((found.reads_rtl, found.ordered, levels), (false, true, [0, 1]));
-        assert!(read(cs.as_ptr(), 3, 1, 2, &parts, levels.as_mut_ptr(), 2).reads_rtl);
-        let short = read(cs.as_ptr(), 3, 0, 2, &parts[..1], levels.as_mut_ptr(), 2);
-        assert_eq!((short.reads_rtl, short.ordered, short.kept), (false, false, 0));
-    }
-
-    #[test]
-    fn an_empty_line_of_a_right_to_left_paragraph_still_reads_right_to_left() {
-        let cs = [0, 1, 2].map(|location| line_fit::Shaped { location, length: 1, ..Default::default() });
-        let parts = [line_fit::Reading { end: 1, level: 0, paragraph: 0 }, line_fit::Reading { end: 3, level: 1, paragraph: 1 }];
-        let mut levels = [9; 0];
-        let empty = |clusters, total, location, levels| read(clusters, total, location, 0, &parts, levels, 0);
-        assert!(empty(cs.as_ptr(), 3, 1, levels.as_mut_ptr()).reads_rtl);
-        assert!(empty(cs.as_ptr(), 3, 2, levels.as_mut_ptr()).reads_rtl);
-        assert!(empty(NonNull::dangling().as_ptr(), 0, 1, levels.as_mut_ptr()).reads_rtl);
-        assert!(empty(std::ptr::null(), 3, 1, levels.as_mut_ptr()).reads_rtl);
-        assert!(empty(std::ptr::null(), 0, 1, std::ptr::null_mut()).reads_rtl);
-    }
-
-    #[test]
-    fn loom_label_clip_refuses_missing_short_and_overlapping_storage() {
-        let mut cs = [0, 1].map(|location| line_fit::Shaped { location, length: 1, advance: 6., ..Default::default() });
-        let mark = [line_fit::Shaped { length: 1, advance: 2., ..Default::default() }];
-        let (mut kept, mut placed) = ([line_fit::Shaped::default(); 3], [Placed::default(); 3]);
-        let (source, spots) = (cs.as_mut_ptr(), placed.as_mut_ptr());
-        let mut none = [0; 0];
-        let order = none.as_mut_ptr();
-        let clip = |kept: *mut line_fit::Shaped, capacity| {
-            loom_label_clip(source, 2, [].as_ptr(), 0, mark.as_ptr(), 1, 4, 6., 0, false, 0, 2, kept, order, capacity, spots, 3)
-        };
-        let cut = clip(kept.as_mut_ptr(), 3);
-        assert_eq!((cut.count, cut.start, cut.end, cut.line.width, cut.line.kept), (2, 1, 2, 8., 1));
-        assert_eq!((kept[1].style, kept[1].token), (4, 1));
-        for refused in [clip(std::ptr::null_mut(), 3), clip(kept.as_mut_ptr(), 1), clip(source, 2)] {
-            assert_eq!((refused.count, refused.line.kept), (0, -1));
-        }
-    }
-
-    #[test]
-    fn loom_cluster_reuse_requires_readable_clusters() {
-        let cs = [line_fit::Shaped { length: 1, advance: 7., ..Default::default() }];
-        let keeps = |clusters| {
-            let question = line_geometry::Question { width: 7., count: 1, exact: true, ..Default::default() };
-            loom_label_line(clusters, 1, null(), 0, NonNull::dangling().as_ptr(), 0, 1, question,
-                            std::ptr::null_mut(), 0, std::ptr::null_mut(), 0, std::ptr::null_mut(), 0).keeps
-        };
-        assert_eq!(keeps(null()).upper, 0.);
-        assert_eq!(keeps(cs.as_ptr()).lower, 7.);
-        let line = |limit| {
-            let question = line_geometry::Question { width: 100., wraps: true, reshaped: true, limit, ..Default::default() };
-            loom_label_line(cs.as_ptr(), 1, null(), 0, NonNull::dangling().as_ptr(), 0, 1, question,
-                            std::ptr::null_mut(), 0, std::ptr::null_mut(), 0, std::ptr::null_mut(), 0).end
-        };
-        assert_eq!((line(usize::MAX), line(0)), (1, 0));
-    }
-}
-
 use crate::find_text;
 
 control_calls! {
@@ -5456,7 +5426,7 @@ use crate::flight;
 
 use loom_render::word_dust::{HostedWord as DustWord, native as dust_native};
 const _: () = assert!(size_of::<DustWord>() == 8 * size_of::<u64>());
-numbers!(ControlRect DustWord crate::dust::Strip);
+numbers!(ControlRect DustWord);
 
 control_calls! {
     fn loom_reorder_offset(index:isize,delta:isize,low:isize,high:isize) -> isize = -1, nav::reorder_offset(index,delta,low,high);
@@ -5589,7 +5559,8 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_wheel_release(value:f64,limit:f64,v:f64) -> f64 = f64::NAN, scroll::release_bounce(value,limit,v);
+    fn loom_editor_wheel(id:u64,offset:f64,limit:f64,delta:f64,phase:u64,momentum:u64,bouncing:bool) -> scroll::EditorScroll = Default::default(),
+        crate::text_editor::edit(id, |editor| editor.wheel.turn(offset,limit,delta,phase,momentum,bouncing));
     fn loom_scroll_placed(over:f64,old:f64,offset:f64,placed:f64) -> bool = false, (over-old).abs()<0.5 && (over!=0. || offset==placed);
     fn loom_scroll_bounce_speed(delta:f64,now:f64,last:f64) -> f64 = 0., scroll::bounce_speed(delta,now,last);
     fn loom_scroll_shown(value:f64,delta:f64,limit:f64) -> f64 = 0., loom_motion::clamped(value+delta,limit);
@@ -5659,15 +5630,16 @@ control_calls! {
 use crate::editor_history::{self, State as HistoryState};
 
 control_calls! {
-    fn loom_history_new(limit:usize) -> u64 = 0, editor_history::new(limit);
     fn loom_history_continues(kind:u8,prior:u8,end:isize,start:usize,length:usize,empty:bool) -> bool = false,
         editor_history::continues(kind,prior,end,start,length,empty);
-    fn loom_history_group(id:u64,begin:bool) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.group(begin));
-    fn loom_history_add(id:u64,owner:u64,action:u64) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.add(owner,action));
+    fn loom_history_group(id:u64,limit:usize,begin:bool) -> HistoryState = HistoryState::default(), editor_history::update(editor_history::opened(id,limit), |s| s.group(begin));
+    fn loom_history_add(id:u64,limit:usize,owner:u64,action:u64,edit:editor_history::Edit,text:*const u8,bytes:usize,runs:*const usize,count:usize)
+        -> HistoryState = HistoryState::default(), lend_optional(text, bytes, |text| lend_optional(runs, count, |runs| {
+            let (Some(text), Some(runs)) = (text, runs) else { return HistoryState::default() };
+            editor_history::update(editor_history::opened(id,limit), |s| s.add(owner,action,edit,text,runs))
+        }));
     fn loom_history_remove(id:u64,owner:u64) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.remove(owner));
-    fn loom_history_start(id:u64,undo:bool) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.start(undo));
-    fn loom_history_next(id:u64) -> HistoryState = HistoryState::default(), editor_history::update(id, editor_history::Stack::next);
-    fn loom_history_discarded(id:u64) -> u64 = 0, editor_history::update(id, |_| 0).discarded;
+    fn loom_history_next(id:u64,undo:bool) -> HistoryState = HistoryState::default(), editor_history::update(id, |s| s.next(undo));
 }
 
 control_calls! {

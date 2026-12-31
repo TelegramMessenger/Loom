@@ -32,6 +32,14 @@ impl Dictionary {
     }
 }
 
+pub(crate) fn nears_word(dictionary: &Dictionary, word: &[u16], left: usize) -> (bool, usize) {
+    let mut reader = Reader::new(dictionary);
+    let mut own = Suggester::with_budget(&mut reader, left as i64, 0);
+    own.stops_at_first = true;
+    own.edit(word, false);
+    (!own.found.is_empty(), own.left.max(0) as usize)
+}
+
 pub(crate) struct WordPool {
     units: Vec<u16>,
     ends: Vec<u32>,
@@ -169,6 +177,7 @@ struct Suggester<'a, 'b> {
     joined: usize,
     reserve: i64,
     left: i64,
+    stops_at_first: bool,
 }
 
 impl<'a, 'b> Suggester<'a, 'b> {
@@ -184,6 +193,7 @@ impl<'a, 'b> Suggester<'a, 'b> {
             joined: 0,
             reserve,
             left,
+            stops_at_first: false,
         }
     }
 
@@ -258,10 +268,16 @@ impl<'a, 'b> Suggester<'a, 'b> {
             }
         }
         if result.is_empty() {
-            self.pieces(&parts, limit)
-        } else {
-            result
+            return self.pieces(&parts, limit);
         }
+        if parts.len() > 1 && !result.iter().any(|found| found.contains(&0x2D)) {
+            let mut corrected = self.pieces(&parts, limit);
+            corrected.retain(|found| found != source && self.works(|reader| reader.accepts(found)));
+            corrected.append(&mut result);
+            corrected.truncate(limit);
+            return corrected;
+        }
+        result
     }
 
     fn add_found(
@@ -292,7 +308,14 @@ impl<'a, 'b> Suggester<'a, 'b> {
         result: &mut Vec<Vec<u16>>,
     ) {
         let rules = &self.reader.dictionary.rules;
-        let cased_word = cased(rules, candidate, shape);
+        let mut cased_word = cased(rules, candidate, shape);
+        if rules.keeps_case != 0
+            && cased_word.as_ref() != candidate
+            && !candidate.contains(&0x20)
+            && !self.works(|reader| reader.accepts(&cased_word))
+        {
+            cased_word = Cow::Borrowed(candidate);
+        }
         let shown = if rules.output.may_change(&cased_word) {
             rules.output.apply(&cased_word)
         } else {
@@ -326,12 +349,9 @@ impl<'a, 'b> Suggester<'a, 'b> {
                 self.left -= budget - own.left;
                 found
             };
-            let mut next = Vec::with_capacity((result.len() * choices.len()).min(limit));
-            'heads: for head in &result {
+            let mut next = Vec::with_capacity(result.len() * choices.len());
+            for head in &result {
                 for choice in &choices {
-                    if next.len() >= limit {
-                        break 'heads;
-                    }
                     let mut combined =
                         Vec::with_capacity(head.len() + usize::from(index > 0) + choice.len());
                     combined.extend_from_slice(head);
@@ -344,7 +364,24 @@ impl<'a, 'b> Suggester<'a, 'b> {
             }
             result = next;
         }
+        self.prefer_accepted(&mut result, limit);
         result
+    }
+
+    fn prefer_accepted(&mut self, words: &mut Vec<Vec<u16>>, limit: usize) {
+        let mut accepted = Vec::new();
+        for word in words.iter() {
+            if accepted.len() >= limit {
+                break;
+            }
+            if self.works(|reader| reader.accepts(word)) {
+                accepted.push(word.clone());
+            }
+        }
+        if !accepted.is_empty() {
+            *words = accepted;
+        }
+        words.truncate(limit);
     }
 
     fn works(&mut self, question: impl FnOnce(&mut Reader<'a>) -> bool) -> bool {
@@ -409,7 +446,9 @@ impl<'a, 'b> Suggester<'a, 'b> {
     }
 
     fn done(&self, joins: bool) -> bool {
-        self.left <= 0 || (joins && self.joined >= JOINED_WORDS)
+        self.left <= 0
+            || (joins && self.joined >= JOINED_WORDS)
+            || (self.stops_at_first && !self.found.is_empty())
     }
 
     fn edit(&mut self, word: &[u16], joins: bool) {
@@ -848,7 +887,7 @@ fn dedup_in_place(slice: &mut [u16]) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::{borrow::Cow, collections::HashSet};
 
     use super::{
         ALPHABET, EFFORT, JOINED_WORDS, LONGEST, MOST_PIECES, MOST_RELATIONS, MOST_TURNS, RESERVE,
@@ -943,10 +982,17 @@ mod tests {
                 self.add(&sim, source, &word, shape, limit, &mut result);
             }
             if result.is_empty() {
-                self.pieces(&parts, limit)
-            } else {
-                result
+                return self.pieces(&parts, limit);
             }
+            if parts.len() > 1 && !result.iter().any(|found| found.contains(&0x2D)) {
+                let mut corrected = self.pieces(&parts, limit);
+                corrected
+                    .retain(|found| found != source && self.works(|reader| reader.accepts(found)));
+                corrected.append(&mut result);
+                corrected.truncate(limit);
+                return corrected;
+            }
+            result
         }
 
         fn add(
@@ -963,7 +1009,15 @@ mod tests {
                 if result.len() >= limit {
                     break;
                 }
-                let shown = rules.output.apply(&cased(rules, candidate, shape));
+                let mut cased_word = cased(rules, candidate, shape);
+                if rules.keeps_case != 0
+                    && cased_word.as_ref() != candidate
+                    && !candidate.contains(&0x20)
+                    && !self.works(|r| r.accepts(&cased_word))
+                {
+                    cased_word = Cow::Borrowed(candidate);
+                }
+                let shown = rules.output.apply(&cased_word);
                 if shown != source
                     && shown != word
                     && !result.contains(&shown)
@@ -1002,9 +1056,19 @@ mod tests {
                         next.push(combined);
                     }
                 }
-                next.truncate(limit);
                 result = next;
             }
+            let mut accepted = result.clone();
+            let mut count = 0;
+            accepted.retain(|word| {
+                let fits = count < limit && self.works(|r| r.accepts(word));
+                count += usize::from(fits);
+                fits
+            });
+            if !accepted.is_empty() {
+                result = accepted;
+            }
+            result.truncate(limit);
             result
         }
 

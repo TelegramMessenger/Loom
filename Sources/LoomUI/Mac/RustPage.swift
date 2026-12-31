@@ -5,6 +5,57 @@ import LoomBridge
 import LoomCore
 import LoomCoreAnimation
 
+extension LoomSlotTrack {
+    static let trackKeys = ["transform", "position", "bounds", "path", "opacity"].map(trackKey)
+    private static func trackKey(_ path: String) -> String { path == "opacity" ? LoomNativeFollow.keyPrefix + "slot.opacity" : "loom.slot." + path }
+
+    private func drawnStart(_ place: CALayer?, near time: Double) -> Double? {
+        var found: Double?, next = place
+        while let layer = next {
+            for case let play as CAKeyframeAnimation in (layer.animationKeys() ?? []).compactMap(layer.animation) {
+                let start = layer.convertTime(play.beginTime, to: nil)
+                if abs(start - time) < abs((found ?? time + 0.1) - time) { found = start }
+            }
+            next = layer.superlayer
+        }
+        return found
+    }
+
+    func play(on layer: CALayer, mask: CALayer?, anchor: CGPoint, isFlipped: Bool, flips: Bool, height: CGFloat, place: CALayer?, frameTime: Double, stepped: Double) {
+        let (host, name) = [6: (layer, "transform"), 7: (mask, "position"), 9: (layer, "opacity")][kind] ?? (mask, "path")
+        if host?.animation(forKey: Self.trackKey(name)) != nil { return }
+        var played: [(CALayer?, String, [Any])] = []
+        switch kind {
+        case 9:
+            played = [(layer, "opacity", values.map { NSNumber(value: $0[0]) })]
+        case 6:
+            played = [(layer, "transform", values.map { LoomTransform3D(loom: .list($0.map(Value.double))) ?? .identity }.map { NSValue(caTransform3D: .init($0.hostedViewPose(anchor: anchor, isFlipped: isFlipped))) })]
+        case 7:
+            let rects = values.map { CGRect(x: $0[0], y: flips ? height - $0[1] - $0[3] : $0[1], width: $0[2], height: $0[3]) }
+            played = [(mask, "position", rects.map { NSValue(point: CGPoint(x: $0.midX, y: $0.midY)) }), (mask, "bounds", rects.map { NSValue(rect: $0) })]
+            mask?.masksToBounds = true
+        default:
+            played = [(mask, "path", values.map { values in
+                let path = CGMutablePath()
+                path.addLines(between: stride(from: 0, to: values.count, by: 2).map { CGPoint(x: values[$0], y: flips ? height - values[$0 + 1] : values[$0 + 1]) })
+                path.closeSubpath()
+                return path
+            })]
+        }
+        let (began, media) = (CACurrentMediaTime() + span[0] - (span[4] == 0 ? frameTime : Date().timeIntervalSince1970), span[4])
+        let start = media > 0 ? media : media < 0 ? began : drawnStart(place, near: began) ?? (span[0] >= stepped ? 0 : began)
+        for case let (target?, path, samples) in played {
+            let animation = CAKeyframeAnimation(path, values: samples, times: times.map(NSNumber.init(value:)), seconds: span[1])
+            animation.autoreverses = span[2] != 0
+            animation.repeatCount = Float(span[3])
+            animation.isRemovedOnCompletion = target === layer
+            animation.fillMode = target === layer ? .backwards : .both
+            animation.beginTime = start == 0 ? 0 : layer.convertTime(start, from: nil)
+            target.add(animation, forKey: Self.trackKey(path))
+        }
+    }
+}
+
 struct LoomSpokenRights {
     var press: UInt8 = 0, adjust = false, menu = false, focus = false, reveal = false, unclipped = false, link = false
     var selected: Bool? = false
@@ -404,8 +455,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
     private var mediaTracks: [ObjectIdentifier: MediaTracks] = [:], rowTracks: [ObjectIdentifier: MediaTracks] = [:]
     private(set) var movingMedia = LoomPageSlots()
     private var stepped = 0.0
-    private static let trackKeys = ["transform", "position", "bounds", "path", "opacity"].map(trackKey)
-    private static func trackKey(_ path: String) -> String { path == "opacity" ? LoomNativeFollow.keyPrefix + "slot.opacity" : "loom.slot." + path }
+
 
     private func forgetRowTracks() {
         playTracks([:], in: &rowTracks)
@@ -432,23 +482,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
             if old.pose != nil && next[key]?.pose == nil { view.applyNativePose(.identity, to: old.control) }
             if let new = next[key], new.tracks == old.tracks, abs(new.anchor.x - old.anchor.x) < 0.5, abs(new.anchor.y - old.anchor.y) < 0.5 { continue }
             let layer = old.control.view.layer, mask = (view.scenePlane(of: old.control) ?? layer)?.mask
-            for name in Self.trackKeys { layer?.removeAnimation(forKey: name); mask?.removeAnimation(forKey: name) }
+            for name in LoomSlotTrack.trackKeys { layer?.removeAnimation(forKey: name); mask?.removeAnimation(forKey: name) }
             mask?.masksToBounds = false
         }
         for item in next.values { play(item) }
         mediaTracks = next
-    }
-
-    private func drawnStart(_ place: CALayer?, near time: Double) -> Double? {
-        var found: Double?, next = place
-        while let layer = next {
-            for case let play as CAKeyframeAnimation in (layer.animationKeys() ?? []).compactMap(layer.animation) {
-                let start = layer.convertTime(play.beginTime, to: nil)
-                if abs(start - time) < abs((found ?? time + 0.1) - time) { found = start }
-            }
-            next = layer.superlayer
-        }
-        return found
     }
 
     private func play(_ item: MediaTracks) {
@@ -458,37 +496,8 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
         let mask = (view.scenePlane(of: item.control) ?? layer).mask
         let flips = item.control.view.isFlipped != view.isFlipped, height = item.control.view.bounds.height
         for track in item.tracks {
-            let (host, name) = [6: (layer, "transform"), 7: (mask, "position"), 9: (layer, "opacity")][track.kind] ?? (mask, "path")
-            if host?.animation(forKey: Self.trackKey(name)) != nil { continue }
-            var played: [(CALayer?, String, [Any])] = []
-            switch track.kind {
-            case 9:
-                played = [(layer, "opacity", track.values.map { NSNumber(value: $0[0]) })]
-            case 6:
-                played = [(layer, "transform", track.values.map { LoomTransform3D(loom: .list($0.map(Value.double))) ?? .identity }.map { NSValue(caTransform3D: .init(view.nativeLayerTransform($0, for: item.control, anchor: item.anchor))) })]
-            case 7:
-                let rects = track.values.map { CGRect(x: $0[0], y: flips ? height - $0[1] - $0[3] : $0[1], width: $0[2], height: $0[3]) }
-                played = [(mask, "position", rects.map { NSValue(point: CGPoint(x: $0.midX, y: $0.midY)) }), (mask, "bounds", rects.map { NSValue(rect: $0) })]
-                mask?.masksToBounds = true
-            default:
-                played = [(mask, "path", track.values.map { values in
-                    let path = CGMutablePath()
-                    path.addLines(between: stride(from: 0, to: values.count, by: 2).map { CGPoint(x: values[$0], y: flips ? height - values[$0 + 1] : values[$0 + 1]) })
-                    path.closeSubpath()
-                    return path
-                })]
-            }
-            let (began, media) = (CACurrentMediaTime() + track.span[0] - (track.span[4] == 0 ? frameTime : Date().timeIntervalSince1970), track.span[4])
-            let start = media > 0 ? media : media < 0 ? began : drawnStart(item.place, near: began) ?? (track.span[0] >= stepped ? 0 : began)
-            for case let (target?, path, values) in played {
-                let animation = CAKeyframeAnimation(path, values: values, times: track.times.map(NSNumber.init(value:)), seconds: track.span[1])
-                animation.autoreverses = track.span[2] != 0
-                animation.repeatCount = Float(track.span[3])
-                animation.isRemovedOnCompletion = target === layer
-                animation.fillMode = target === layer ? .backwards : .both
-                animation.beginTime = start == 0 ? 0 : layer.convertTime(start, from: nil)
-                target.add(animation, forKey: Self.trackKey(path))
-            }
+            track.play(on: layer, mask: mask, anchor: item.anchor, isFlipped: view.isFlipped, flips: flips, height: height,
+                       place: item.place, frameTime: frameTime, stepped: stepped)
         }
     }
 
@@ -651,25 +660,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage {
         switch kind {
         case 0, 1, 10, 25: return textSystem.measurement(kind, request, keeping: keptSpans)
         case 18: return [LoomGlassWaves.available && LoomGlassWaves.enabled() ? 1 : 0]
-        case 14, 17, 19:
-            var style = Style()
-            let hit = kind == 14 ? nil : request.rect()
-            guard let leaf = request.readLeaf(into: &style), hit != nil || style.rawText.utf16.count <= 128 else { return nil }
-            let box = view.textSystem.box(style, font: leaf.font, foreground: leaf.foreground, maxWidth: hit?.width ?? .greatestFiniteMagnitude)
-            if let hit {
-                let o = TextLayer.origin(box, bounds: hit, inset: Insets(), align: style.pageTextFlow.align)
-                let p = CGPoint(x: hit.minX - o.x, y: hit.minY - o.y), hidden = box.spoiler(at: p)
-                if kind == 17 { return [hidden ? 1 : 0] }
-                let actions = box.actions.enumerated().map { index, action -> Value in
-                    let frames = box.actionRects(index).map { Value.list([.double($0.minX), .double($0.minY), .double($0.width), .double($0.height)]) }
-                    return .list([.bool(action.range == nil), .string(action.id), action.payload, .string(action.cursor), .list(frames)])
-                }
-                let geometry: Value = actions.isEmpty ? .null : .list([.double(o.x), .double(o.y), .list(actions)])
-                return LoomRustPacket(.list([.bool(hidden), box.link(at: p).map(Value.string) ?? .null, geometry])).bytes
-            }
-            guard let line = box.lines.first, let origin = box.origins.first else { return nil }
-            let offsets = (0 ..< box.string.length).map { Value.double(Double(line.caret(at: $0).primary)) }
-            return LoomRustPacket(.list([.double(box.size.width), .double(box.size.height), .double(origin.x), .list(offsets)])).bytes
+        case 14, 17, 19: return textSystem.measurement(kind, request)
         case 5:
             guard let width = request.double(), let height = request.double(), let id = request.integer(8), let leaf = request.hostedLeaf() else { return nil }
             let offered = CGSize(width: width.isFinite ? CGFloat(width) : .infinity, height: height.isFinite ? CGFloat(height) : .infinity)

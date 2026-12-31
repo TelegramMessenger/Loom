@@ -202,6 +202,14 @@ fn hyphenated_word_keeps_its_right_part() {
 }
 
 #[test]
+fn a_similar_word_does_not_hide_the_corrected_part() {
+    let dict = dictionary("SET UTF-8\nTRY wrodtes\n", "3\ntest\nword\ntestword\n");
+    assert!(dict.accepts("test-word"));
+    assert_eq!(dict.suggestions("test-wrod", 8), ["test-word", "testword"]);
+    assert_eq!(dict.suggestions("test-wrod", 1), ["test-word"]);
+}
+
+#[test]
 fn only_a_few_parts_are_corrected() {
     let dict = english();
     assert_eq!(
@@ -213,6 +221,17 @@ fn only_a_few_parts_are_corrected() {
     let long = vec!["wrold"; 20].join("-");
     assert!(dict.suggestions(&long, 8).is_empty());
     assert!(dict.suggestions("wrold--helllo", 8).is_empty());
+}
+
+#[test]
+fn two_corrected_parts_make_a_word_the_dictionary_accepts() {
+    let dict = dictionary(
+        "SET UTF-8\nTRY eort\nBREAK 0\n",
+        "5\nred\nrod\ncar\ncat\nrod-cat\n",
+    );
+    assert!(!dict.accepts("red-car"));
+    assert_eq!(dict.suggestions("rxd-cax", 8), ["rod-cat"]);
+    assert_eq!(dict.suggestions("rxd-cax", 1), ["rod-cat"]);
 }
 
 #[test]
@@ -368,4 +387,14 @@ fn doubts_suggest_findings_and_utf16_seam() {
     assert!(expand.suggestions(&huge, 8).is_empty());
     let stripped = format!("{}ct{}", "~".repeat(200), ".".repeat(200));
     assert_eq!(expand.suggestions(&stripped, 8), ["cat"]);
+}
+
+#[test]
+fn suggested_units_keep_a_spelling_the_dictionary_accepts() {
+    let units = dictionary("SET UTF-8\nTRY gmk\nKEEPCASE K\n", "3\nkg/K\nmm/K\nworld\n");
+    for (typed, meant) in [("Kgg", "kg"), ("KGG", "kg"), ("Mmm", "mm"), ("Wrold", "World")] {
+        let found = units.suggestions(typed, 8);
+        assert_eq!(found, [meant], "{typed}");
+        assert!(found.iter().all(|word| units.accepts(word)), "{typed}");
+    }
 }

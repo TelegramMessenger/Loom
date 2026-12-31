@@ -4,7 +4,7 @@ import HostInput
 import PlatformLinux
 import PlatformServices
 
-public final class HostPortalBus: PortalWorkspaceBus, PortalInhibitBus, PortalCameraBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus, PortalProxyBus, PortalScreenCastBus, @unchecked Sendable {
+public final class HostPortalBus: PortalCameraBus, PortalMemoryBus, PortalProxyBus, PortalScreenCastBus, @unchecked Sendable {
     static let shared = HostPortalBus()
 
     private let lock = NSLock()
@@ -32,32 +32,6 @@ public final class HostPortalBus: PortalWorkspaceBus, PortalInhibitBus, PortalCa
         events.add { if $0.kind == .answered, $0.string == handle { handler($0.code) } }
     }
 
-    public func onResponse(handle: String, _ handler: @escaping (PortalShortcutResponse) -> Void) -> PlatformObservation {
-        events.add {
-            if $0.kind == .answered, $0.string == handle {
-                handler(PortalShortcutResponse(code: $0.code, session: $0.session.map { String(cString: $0) }, shortcuts: $0.shortcuts))
-            }
-        }
-    }
-
-    public func onSignal(_ handler: @escaping (PortalShortcutSignal) -> Void) -> PlatformObservation {
-        guard let observation = lock.withLock({ isConnected ? events.add { event in
-            let session = event.session.map { String(cString: $0) } ?? ""
-            switch event.kind {
-            case .closed: handler(.closed(session: event.string))
-            case .pressed: handler(.activated(session: session, id: event.string))
-            case .released: handler(.deactivated(session: session, id: event.string))
-            case .shortcutsChanged: handler(.changed(session: event.string, shortcuts: event.shortcuts ?? []))
-            case .restarted, .lost: handler(.serviceLost)
-            default: break
-            }
-        } : nil }) else {
-            handler(.serviceLost)
-            return PlatformBlockObservation {}
-        }
-        return observation
-    }
-
     public func onLowMemoryWarning(_ handler: @escaping (UInt8) -> Void) -> PlatformObservation {
         settings.add { if $0.kind == .lowMemory { handler(UInt8(clamping: $0.code)) } }
     }
@@ -70,26 +44,30 @@ public final class HostPortalBus: PortalWorkspaceBus, PortalInhibitBus, PortalCa
         return observation
     }
 
-    public func inhibitIdle(token: String, reason: String, reply: @escaping (String?) -> Void) { askHandle(reply) { loom_portal_inhibit($0, token, reason) } }
     public func accessCamera(token: String, reply: @escaping (String?) -> Void) { askHandle(reply) { loom_portal_access_camera($0, token) } }
-    public func makeGlobalShortcuts(sessionEvents: DesktopSessionEvents) -> PortalGlobalShortcuts { PortalGlobalShortcuts(bus: self, sessionEvents: sessionEvents, deliver: HostMainQueue.async) }
-    public func createSession(token: String, sessionToken: String, reply: @escaping (String?) -> Void) { askHandle(reply) { loom_portal_create_shortcuts($0, token, sessionToken) } }
-    public func bind(session: String, shortcut: PortalShortcut, parent: String, token: String, reply: @escaping (String?) -> Void) {
-        askHandle(reply) { loom_portal_bind_shortcut($0, session, shortcut.id, shortcut.description, shortcut.preferredTrigger ?? "", parent, token) }
-    }
-
-    public func readNetworkStatus(_ reply: @escaping (PortalNetworkStatus?) -> Void) {
-        ask({
-            reply($0.code == 0 ? PortalNetworkStatus(isAvailable: $0.network.available, isMetered: $0.network.metered, connectivity: $0.network.connectivity) : nil)
+    func watchNetwork(_ handler: @escaping (LoomPortalNetwork?) -> Void) -> PlatformObservation {
+        guard let id = lock.withLock({ isConnected ? replies.add { _ in } : nil }) else {
+            handler(nil)
             HostMainQueue.wake()
-        }) { loom_portal_network($0) }
+            return PlatformBlockObservation {}
+        }
+        replies.remove(id)
+        let listening = settings.add { event in
+            guard event.kind == .networkChanged, event.id == id else { return }
+            handler(event.code == 0 ? event.network : nil)
+            HostMainQueue.wake()
+        }
+        if let post { post(id) } else { loom_portal_network(id) }
+        return PlatformBlockObservation {
+            listening.cancel()
+            loom_portal_cancel(id)
+        }
     }
 
     public func availableSourceTypes(reply: @escaping (UInt32?) -> Void) {
         ask({ reply($0.code == 0 ? $0.value : nil); HostMainQueue.wake() }) { loom_portal_screencast($0) }
     }
 
-    public func onNetworkChange(_ handler: @escaping () -> Void) -> PlatformObservation { settings.add { if $0.kind == .networkChanged { handler() } } }
     public func lookUpProxies(for uri: String, _ reply: @escaping @Sendable (PortalProxyReply) -> Void) {
         ask({ reply($0.code == 0 ? .proxies($0.texts) : $0.code == 1 ? .missing : .failed) }) { loom_portal_proxies($0, uri) }
     }
@@ -99,12 +77,6 @@ public final class HostPortalBus: PortalWorkspaceBus, PortalInhibitBus, PortalCa
     }
 
     public func close(handle: String) { loom_portal_close(handle) }
-    public func close(request: String) { loom_portal_close(request) }
-    public func close(session: String) { loom_portal_close(session) }
-    public func openURI(_ uri: String) -> Bool { loom_portal_open_uri(uri) }
-    public func openFile(_ path: String) -> Bool { loom_portal_open_file(path, false) }
-    public func openDirectory(containing path: String) { _ = loom_portal_open_file(path, true) }
-    public func showItems(_ uris: [String]) -> Bool { loom_portal_show_items(uris.joined(separator: "\n")) }
 
     private static func failedEvent() -> LoomPortalEvent {
         var event = LoomPortalEvent()
@@ -269,13 +241,7 @@ enum HostFilePanels {
 
 private extension LoomPortalEvent {
     var string: String { text.map { String(cString: $0) } ?? "" }
-    var shortcuts: [PortalBoundShortcut]? {
-        items.data == nil ? nil : (0..<items.length).map {
-            let item = loom_portal_item(items, $0)
-            return PortalBoundShortcut(id: String(cString: item.text), triggerDescription: item.trigger.map { String(cString: $0) })
-        }
-    }
-    var texts: [String] { shortcuts?.map(\.id) ?? [] }
+    var texts: [String] { items.data == nil ? [] : (0..<items.length).map { String(cString: loom_portal_item(items, $0).text) } }
 }
 
 public final class HostStatusItem: PlatformStatusItem {
@@ -821,171 +787,5 @@ public final class HostNotifications: PlatformNotifications {
             }
         }
         if let work { HostMainQueue.async(work) }
-    }
-}
-
-public final class HostPasteboard: PlatformPasteboard {
-    private static let shared = HostPasteboard()
-    private static let calls = NSLock()
-    private static let scheduleLock = NSLock()
-    private static var received: Data?
-    private static var scheduler: (@escaping () -> Void) -> Void = HostMainQueue.async
-
-    private init() {}
-
-    public static func connect(schedule: ((@escaping () -> Void) -> Void)? = nil) -> HostPasteboard? {
-        signal(SIGPIPE, SIG_IGN)
-        scheduleLock.withLock { scheduler = schedule ?? HostMainQueue.async }
-        return loom_pasteboard_connect({ offer in
-            let run = HostPasteboard.scheduleLock.withLock { HostPasteboard.scheduler }
-            run { offer() }
-        }) ? shared : nil
-    }
-
-    public static func png(_ image: PlatformImage) -> Data? {
-        guard let pixels = image.pixels?.premultipliedRGBA, let width = UInt32(exactly: image.width), let height = UInt32(exactly: image.height) else { return nil }
-        return calls.withLock {
-            received = nil
-            return loom_pasteboard_encode(width, height, [UInt8](pixels), pixels.count) { HostPasteboard.store($0) } ? received : nil
-        }
-    }
-
-    public var changeCount: Int { Int(loom_pasteboard_query_bytes(nil, 0, nil).change_count) }
-    public var hasString: Bool { loom_pasteboard_query_bytes(nil, 0, nil).has_string }
-    public var canReadImage: Bool { loom_pasteboard_query_bytes(nil, 0, nil).can_read_image }
-    public var types: [PlatformPasteboardType] { itemContents().types }
-
-    public var filePaths: [String]? {
-        let files = itemContents().files
-        return files.isEmpty ? nil : files.map(\.path)
-    }
-
-    public var pasteboardItems: [PlatformPasteboardItem] {
-        let (types, files) = itemContents()
-        if !files.isEmpty { return files.map { PlatformPasteboardItem(types: types, fileURL: $0) } }
-        return types.isEmpty ? [] : [PlatformPasteboardItem(types: types, fileURL: nil)]
-    }
-
-    public func availableType(from types: [PlatformPasteboardType]) -> PlatformPasteboardType? {
-        guard !types.isEmpty else { return nil }
-        let packed = Self.pack(types.map(\.rawValue))
-        let index = Int(loom_pasteboard_query_bytes(packed, packed.count, nil).available)
-        return index >= 0 && index < types.count ? types[index] : nil
-    }
-
-    public func string(forType type: PlatformPasteboardType) -> String? {
-        read(type, text: true).map { String(decoding: $0, as: UTF8.self) }
-    }
-
-    public func data(forType type: PlatformPasteboardType) -> Data? { read(type, text: false) }
-
-    public func declareTypes(_ types: [PlatformPasteboardType]) -> Int {
-        let packed = Self.pack(types.map(\.rawValue))
-        return Int(loom_pasteboard_declare_bytes(packed, packed.count, true))
-    }
-
-    public func addTypes(_ types: [PlatformPasteboardType]) -> Int {
-        let packed = Self.pack(types.map(\.rawValue))
-        return Int(loom_pasteboard_declare_bytes(packed, packed.count, false))
-    }
-
-    public func setData(_ data: Data?, forType type: PlatformPasteboardType) -> Bool {
-        if let data {
-            let bytes = [UInt8](data)
-            return loom_pasteboard_set_bytes(type.rawValue, true, bytes, bytes.count)
-        }
-        return loom_pasteboard_set_bytes(type.rawValue, false, nil, 0)
-    }
-
-    public func copyImage(_ image: PlatformImage) -> Bool { write(fileURLs: [], images: [image]) }
-
-    public func write(fileURLs: [URL], images: [PlatformImage]) -> Bool {
-        prepareWrite(fileURLs: fileURLs, images: images)()
-    }
-
-    public func prepareWrite(fileURLs: [URL], images: [PlatformImage]) -> () -> Bool {
-        let files = fileURLs.filter(\.isFileURL)
-        let encoded = images.first.flatMap(Self.png)
-        guard !files.isEmpty || encoded != nil else { return { false } }
-        let packedFiles = Self.pack(files: files)
-        let pngBytes = encoded.map { [UInt8]($0) } ?? []
-        return { loom_pasteboard_write_bytes(packedFiles, packedFiles.count, pngBytes, pngBytes.count) }
-    }
-
-    private func read(_ type: PlatformPasteboardType, text: Bool) -> Data? {
-        Self.calls.withLock {
-            Self.received = nil
-            return loom_pasteboard_read(type.rawValue, text) { HostPasteboard.store($0) } ? Self.received : nil
-        }
-    }
-
-    private func itemContents() -> (types: [PlatformPasteboardType], files: [URL]) {
-        let raw = Self.calls.withLock { () -> Data? in
-            Self.received = nil
-            _ = loom_pasteboard_query_bytes(nil, 0) { HostPasteboard.store($0) }
-            return Self.received
-        }
-        guard let raw else { return ([], []) }
-        return Self.unpackItems([UInt8](raw))
-    }
-
-    private static func store(_ bytes: LoomPasteboardBytes) {
-        received = bytes.length == 0 ? Data() : Data(bytes: bytes.data, count: bytes.length)
-    }
-
-    private static func appendLength(_ count: Int, to out: inout [UInt8]) {
-        let n = UInt32(count)
-        out.append(contentsOf: [UInt8(n & 255), UInt8((n >> 8) & 255), UInt8((n >> 16) & 255), UInt8(n >> 24)])
-    }
-
-    private static func pack(_ strings: [String]) -> [UInt8] {
-        strings.reduce(into: []) { out, text in
-            let utf8 = Array(text.utf8)
-            appendLength(utf8.count, to: &out)
-            out.append(contentsOf: utf8)
-        }
-    }
-
-    private static func pack(files: [URL]) -> [UInt8] {
-        files.reduce(into: []) { out, url in
-            let utf8 = Array(url.path.utf8)
-            out.append(url.hasDirectoryPath ? 1 : 0)
-            appendLength(utf8.count, to: &out)
-            out.append(contentsOf: utf8)
-        }
-    }
-
-    private static func unpackItems(_ bytes: [UInt8]) -> ([PlatformPasteboardType], [URL]) {
-        var offset = 0
-        func readCount() -> Int? {
-            guard offset + 4 <= bytes.count else { return nil }
-            let n = UInt32(bytes[offset]) | (UInt32(bytes[offset + 1]) << 8) | (UInt32(bytes[offset + 2]) << 16) | (UInt32(bytes[offset + 3]) << 24)
-            offset += 4
-            return Int(n)
-        }
-        func readString() -> String? {
-            guard let length = readCount(), offset + length <= bytes.count else { return nil }
-            let text = String(decoding: bytes[offset..<(offset + length)], as: UTF8.self)
-            offset += length
-            return text
-        }
-        guard let typeCount = readCount() else { return ([], []) }
-        var types: [PlatformPasteboardType] = []
-        types.reserveCapacity(typeCount)
-        for _ in 0..<typeCount {
-            guard let name = readString() else { return (types, []) }
-            types.append(PlatformPasteboardType(name))
-        }
-        guard let fileCount = readCount() else { return (types, []) }
-        var files: [URL] = []
-        files.reserveCapacity(fileCount)
-        for _ in 0..<fileCount {
-            guard offset < bytes.count else { return (types, files) }
-            let isDirectory = bytes[offset] != 0
-            offset += 1
-            guard let path = readString() else { return (types, files) }
-            files.append(URL(fileURLWithPath: path, isDirectory: isDirectory))
-        }
-        return (types, files)
     }
 }

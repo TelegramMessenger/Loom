@@ -971,17 +971,17 @@ typedef struct {
     bool has_accent, reduced_motion, high_contrast;
 } LoomPortalAppearance;
 typedef enum : uint32_t {
-    LoomPortalConnected, LoomPortalReplied, LoomPortalAnswered, LoomPortalClosed, LoomPortalPressed, LoomPortalReleased,
-    LoomPortalShortcutsChanged, LoomPortalLowMemory, LoomPortalAppearanceChanged,
+    LoomPortalConnected, LoomPortalReplied, LoomPortalAnswered, LoomPortalClosed, LoomPortalLowMemory,
+    LoomPortalAppearanceChanged,
     LoomPortalNetworkChanged, LoomPortalRestarted, LoomPortalLost,
 } __attribute__((enum_extensibility(closed))) LoomPortalEventKind;
-typedef struct { const char *_Nonnull text, *_Nullable trigger; } LoomPortalItem;
+typedef struct { const char *_Nonnull text; } LoomPortalItem;
 typedef struct { const LoomPortalItem *_Nullable data; size_t length; } LoomPortalItems;
-typedef struct { bool available, metered; uint32_t connectivity; } LoomPortalNetwork;
+typedef struct { bool connected, metered; } LoomPortalNetwork;
 typedef struct {
     LoomPortalEventKind kind;
     uint32_t id, code, value;
-    const char *_Nullable text, *_Nullable session;
+    const char *_Nullable text;
     LoomPortalItems items;
     LoomPortalNetwork network;
     LoomLocation place;
@@ -992,19 +992,16 @@ void loom_portal_dialog(uint32_t id, bool save, bool modal, bool multiple, bool 
                         const char *_Nonnull button, const char *_Nonnull folder, const char *_Nonnull name, const char *_Nonnull filters);
 void loom_portal_location(uint32_t id, uint32_t accuracy);
 void loom_portal_cancel(uint32_t id);
-void loom_portal_inhibit(uint32_t id, const char *_Nonnull token, const char *_Nonnull reason);
+void loom_portal_inhibit(const char *_Nonnull token, const char *_Nonnull reason);
 void loom_portal_access_camera(uint32_t id, const char *_Nonnull token);
 LoomPortalAppearance loom_portal_appearance(void);
 void loom_portal_network(uint32_t id);
 void loom_portal_screencast(uint32_t id);
 void loom_portal_proxies(uint32_t id, const char *_Nonnull uri);
-void loom_portal_create_shortcuts(uint32_t id, const char *_Nonnull token, const char *_Nonnull session);
-void loom_portal_bind_shortcut(uint32_t id, const char *_Nonnull session, const char *_Nonnull shortcut, const char *_Nonnull description,
-                               const char *_Nonnull trigger, const char *_Nonnull parent, const char *_Nonnull token);
 void loom_portal_close(const char *_Nonnull handle);
-bool loom_portal_open_uri(const char *_Nonnull uri);
-bool loom_portal_open_file(const char *_Nonnull path, bool reveal);
-bool loom_portal_show_items(const char *_Nonnull uris);
+bool loom_portal_open(const char *_Nonnull target);
+void loom_portal_reveal(const char *_Nonnull paths);
+bool loom_portal_open_settings(uint32_t page);
 typedef enum : uint32_t {
     LoomNotificationConnecting, LoomNotificationReady, LoomNotificationUnavailable, LoomNotificationCompleted,
     LoomNotificationDelivered, LoomNotificationOpened, LoomNotificationDismissed, LoomNotificationReplied,
@@ -1181,24 +1178,6 @@ static inline bool loom_secrets_take(size_t index, uint8_t *_Nonnull data, size_
 #endif
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomPasteboardBytes;
-typedef struct { uint8_t *_Nonnull data; size_t length; } LoomPasteboardBuffer;
-#ifdef _WIN32
-void loom_pasteboard_formats(void (*_Nonnull found)(const char *_Nonnull formats));
-void loom_pasteboard_add(const char *_Nonnull format, LoomPasteboardBytes bytes);
-bool loom_pasteboard_offer(void);
-int64_t loom_pasteboard_read(const char *_Nonnull format, size_t limit);
-bool loom_pasteboard_result(LoomPasteboardBuffer bytes);
-static inline void loom_pasteboard_give(const char *_Nonnull format, const uint8_t *_Nonnull data, size_t length) {
-    loom_pasteboard_add(format, (LoomPasteboardBytes){data, length});
-}
-static inline bool loom_pasteboard_take(uint8_t *_Nonnull data, size_t length) {
-    return loom_pasteboard_result((LoomPasteboardBuffer){data, length});
-}
-enum { LOOM_PASTEBOARD_OVER = 0, LOOM_PASTEBOARD_TRY = 1, LOOM_PASTEBOARD_DONE = 2 };
-uint32_t loom_pasteboard_turn(bool cancelled);
-uint32_t loom_pasteboard_sequence(void);
-bool loom_pasteboard_replace(uint32_t sequence);
-#else
 typedef struct {
     int64_t change_count;
     int64_t available;
@@ -1207,7 +1186,12 @@ typedef struct {
 } LoomPasteboardState;
 typedef void (*LoomPasteboardOffer)(void);
 typedef void (*LoomPasteboardFound)(LoomPasteboardBytes bytes);
+#ifndef _WIN32
 bool loom_pasteboard_connect(void (*_Nonnull schedule)(LoomPasteboardOffer _Nonnull offer));
+#else
+enum { LOOM_PASTEBOARD_OVER = 0, LOOM_PASTEBOARD_TRY = 1, LOOM_PASTEBOARD_DONE = 2 };
+uint32_t loom_pasteboard_turn(bool cancelled);
+#endif
 LoomPasteboardState loom_pasteboard_query(LoomPasteboardBytes wanted, LoomPasteboardFound _Nullable items);
 bool loom_pasteboard_read(const char *_Nonnull kind, bool text, LoomPasteboardFound _Nonnull found);
 int64_t loom_pasteboard_declare(LoomPasteboardBytes types, bool replace);
@@ -1234,7 +1218,6 @@ static inline bool loom_pasteboard_write_bytes(const uint8_t *_Nullable files, s
 static inline bool loom_pasteboard_encode(uint32_t width, uint32_t height, const uint8_t *_Nonnull data, size_t length, LoomPasteboardFound _Nonnull found) {
     return loom_pasteboard_png(width, height, (LoomPasteboardBytes){data, length}, found);
 }
-#endif
 #endif
 bool loom_host_drag_file(const char *_Nonnull path);
 bool loom_host_drag_text(const char *_Nonnull text);

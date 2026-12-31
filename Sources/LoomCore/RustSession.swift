@@ -321,18 +321,6 @@ public final class LoomRustSession {
         #endif
     }
 
-    @_spi(LoomTools) public func developerSources() -> [(name: String, slot: String, arguments: [Value], value: Value, connected: Bool)] {
-        let redactor = redactor()
-        return document.sources.enumerated().compactMap { index, source in
-            let function = Int(source.function), slot = Int(source.slot)
-            guard document.functions.indices.contains(function), document.state.indices.contains(slot) else { return nil }
-            let name = document.state[slot].name
-            let entry = subscriptions.indices.contains(index) ? subscriptions[index] : nil
-            let args = entry?.cancel == nil && sourcesStarted ? source.args.map { evaluate($0, []) } : entry?.args ?? []
-            return (document.functions[function], name, args.map(redactor.value), redactor.slot(name, slotValue(slot)), entry?.cancel != nil || sourcesStarted && runsInRust(source))
-        }
-    }
-
     @_spi(LoomTools) public func developerCall(function index: Int32, arguments: [Value]) -> Value? {
         guard document.exprs.indices.contains(Int(index)), arguments.count <= Int(UInt8.max) else { return nil }
         return pageSession?.evaluate(index, arguments)
@@ -1222,6 +1210,7 @@ public final class LoomRustSession {
     func prepareLayout(_ layout: LoomHostLayout) -> Bool {
         guard thread == ObjectIdentifier(Thread.current), !measuringLeaf, handle != nil, permitsPageSession else { return false }
         if owner == nil, layout.hostedSession !== self, text !== layout.measurer { text = layout.measurer; layoutRevision &+= 1 }
+        giveFonts()
         if root.subtreeInvalidated {
             guard handle?.observe([.string("invalidateLayout")]) != nil else { return false }
             root.subtreeInvalidated = false
@@ -1340,6 +1329,7 @@ public final class LoomRustSession {
             return .list([.int(slot), value])
         } ?? initialState.compactMap { name, value in document.slot(named: name).map { .list([.int($0), value]) } }
         var mode: [Value] = [.bool(true), .string(drawsPins ? "drawsPins" : "rawInputs")]
+        if text is LoomHostLinkMeasurer { mode.append(.string("drawsTexts")) }
         if let pageRules { mode += [.string("rules"), .string(pageRules)] }
         givenFonts = (nil, .null)
         if let fonts = newFonts() {

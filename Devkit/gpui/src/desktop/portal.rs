@@ -1,25 +1,23 @@
 use super::{activation, awake, bus, parent};
-use events::{Event, LoomPortalEvent, LoomPortalEventKind as Kind, LoomPortalNetwork, listen, plain, tell};
+use events::{Event, LoomPortalEvent, LoomPortalEventKind as Kind, listen, tell};
 use safer_ffi::prelude::*;
-use shortcuts::Signal;
 use std::{
     collections::{BTreeSet, HashMap},
     ffi::OsStr,
     future::Future,
     io,
-    path::Path,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use zbus::{
     blocking::{Connection, fdo::DBusProxy},
     message::{Message, Type},
-    zvariant::{DynamicType, Fd, ObjectPath, OwnedObjectPath, OwnedValue, Value},
+    zvariant::{DynamicType, ObjectPath, OwnedObjectPath, OwnedValue, Value},
 };
 
 mod dialogs;
@@ -27,12 +25,16 @@ mod events;
 mod handler;
 #[cfg(test)]
 mod handler_tests;
+mod keep;
 mod location;
 mod network;
 mod proxy;
 mod screencast;
 mod settings;
-mod shortcuts;
+mod workspace;
+
+#[cfg(test)]
+pub(super) use workspace::{loom_portal_open, loom_portal_reveal};
 
 const BUS: &str = "org.freedesktop.DBus";
 const NO_REPLY: &str = "org.freedesktop.DBus.Error.NoReply";
@@ -43,6 +45,7 @@ const INHIBIT: &str = "org.freedesktop.portal.Inhibit";
 const CAMERA: &str = "org.freedesktop.portal.Camera";
 const MEMORY: &str = "org.freedesktop.portal.MemoryMonitor";
 const IDLE: u32 = 8;
+const KEEP_RETRY: Duration = Duration::from_secs(1);
 const MANAGER: &str = "org.freedesktop.FileManager1";
 const REQUEST: &str = "org.freedesktop.portal.Request";
 const SESSION: &str = "org.freedesktop.portal.Session";
@@ -55,7 +58,7 @@ const COUNT_LIMIT: usize = 4096;
 enum Reply {
     Handle(u32, &'static str, String),
     Dialog(u32),
-    Awake(u32, String),
+    Awake(String),
     Appearance(u64),
     LocationCreate(u32),
     LocationStart(u32),
@@ -71,10 +74,9 @@ impl Reply {
         match self {
             Self::Handle(id, ..)
             | Self::Dialog(id)
-            | Self::Awake(id, _)
             | Self::LocationCreate(id)
             | Self::LocationStart(id) => Some(*id),
-            Self::Appearance(_) => None,
+            Self::Awake(_) | Self::Appearance(_) => None,
         }
     }
 
@@ -85,7 +87,7 @@ impl Reply {
     fn request(&self) -> Option<(&'static str, &str)> {
         match self {
             Self::Handle(_, interface, token) => Some((*interface, token)),
-            Self::Awake(_, token) => Some((REQUEST, token)),
+            Self::Awake(token) => Some((REQUEST, token)),
             Self::Dialog(_) | Self::Appearance(_) | Self::LocationCreate(_) | Self::LocationStart(_) => None,
         }
     }
@@ -130,7 +132,7 @@ impl Reply {
     fn fail(self) {
         match self {
             Self::Handle(id, ..) => tell(Event::failure(id)),
-            Self::Awake(..) | Self::Appearance(_) => self.finish(None),
+            Self::Awake(_) | Self::Appearance(_) => self.finish(None),
             Self::Dialog(_) | Self::LocationCreate(_) | Self::LocationStart(_) => {}
         }
     }
@@ -147,10 +149,13 @@ impl Reply {
                 }
                 return;
             }
-            Self::Awake(id, _) => match handle(message) {
-                (0 | 1, handle) => (id, awake::hold(handle)),
-                refused => (id, refused),
-            },
+            Self::Awake(token) => {
+                let (code, handle) = match handle(message) {
+                    (0 | 1, handle) => awake::hold(handle),
+                    refused => refused,
+                };
+                return kept(&token, (code == 1).then_some(handle));
+            }
             Self::Appearance(generation) => {
                 let reply = message.filter(|message| message.message_type() == Type::MethodReturn);
                 if let Some(reply) = reply {
@@ -256,7 +261,36 @@ fn owner_changed(owner: &mut String, old: &str, new: &str) -> Option<bool> {
 
 fn network_changed() {
     if portal(|p| p.network_signals) == Some(true) {
-        tell(Event::new(Kind::NetworkChanged));
+        network::changed();
+    }
+}
+
+static KEEPS: Mutex<keep::Keeps> = Mutex::new(keep::Keeps::new());
+
+fn keeps<T>(f: impl FnOnce(&mut keep::Keeps) -> T) -> T {
+    f(&mut KEEPS.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
+fn ask_to_keep(ask: keep::Ask) {
+    if portal(|_| ()).is_none() {
+        return kept(&ask.token, None);
+    }
+    let options = HashMap::from([("handle_token", Value::from(ask.token.as_str())), ("reason", Value::from(ask.reason.as_str()))]);
+    request(Reply::Awake(ask.token.clone()), INHIBIT, "Inhibit", &(parent::or_window(""), IDLE, options));
+}
+
+fn kept(token: &str, handle: Option<String>) {
+    match keeps(|keeps| keeps.replied(token, handle)) {
+        keep::Next::Nothing => {}
+        keep::Next::Close(handle) => let_go(&handle),
+        keep::Next::Retry(token) => {
+            let _ = thread::Builder::new().name("loom-awake".into()).spawn(move || {
+                thread::sleep(KEEP_RETRY);
+                if let Some(ask) = keeps(|keeps| keeps.retry(&token)) {
+                    ask_to_keep(ask);
+                }
+            });
+        }
     }
 }
 
@@ -297,8 +331,7 @@ fn receive(message: &Message) {
                     run_dialogs(actions);
                     return;
                 }
-                let answer = parsed.as_ref().filter(|(code, _)| *code == 0).and_then(|(_, results)| shortcuts::answer(results)).unwrap_or_default();
-                tell(Event { code, session: answer.session, items: answer.shortcuts, ..about(Kind::Answered, path) });
+                tell(Event { code, ..about(Kind::Answered, path) });
             }
             (Some(SESSION), Some("Closed")) if genuine => {
                 if let Some(actions) = portal(|p| p.location.on_session_closed(path)).flatten() {
@@ -314,17 +347,6 @@ fn receive(message: &Message) {
                     run_location(actions);
                 }
             }
-            (Some(shortcuts::INTERFACE), Some(member)) if genuine && path == PATH => match shortcuts::signal(member, message) {
-                Some(Signal::Activated(session, id, token)) => {
-                    if let Some(token) = token {
-                        activation::clicked(&token);
-                    }
-                    tell(Event { session: Some(session), ..about(Kind::Pressed, &id) });
-                }
-                Some(Signal::Deactivated(session, id)) => tell(Event { session: Some(session), ..about(Kind::Released, &id) }),
-                Some(Signal::Changed(session, shortcuts)) => tell(Event { items: Some(shortcuts), ..about(Kind::ShortcutsChanged, &session) }),
-                None => {}
-            },
             (Some(settings::INTERFACE), Some("SettingChanged")) if genuine && path == PATH => {
                 if settings::changed(message) {
                     refresh_appearance();
@@ -363,6 +385,7 @@ fn receive(message: &Message) {
                         awake::release_all();
                         asked.into_iter().map(Event::failure).for_each(tell);
                         tell(Event::new(Kind::Restarted));
+                        keeps(keep::Keeps::lost).into_iter().for_each(ask_to_keep);
                         replies.into_iter().filter(|reply| !matches!(reply, Reply::Appearance(_))).for_each(Reply::fail);
                         run_location(location_actions);
                         run_dialogs(dialog_actions);
@@ -420,7 +443,6 @@ fn connect(connection: Connection) -> zbus::Result<()> {
             settings::INTERFACE,
             settings::GNOME
         ),
-        format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{}'", shortcuts::INTERFACE),
         format!("type='signal',sender='{SERVICE}',path='{PATH}',interface='{MEMORY}',member='LowMemoryWarning'"),
         format!("type='signal',sender='{BUS}',interface='{BUS}',member='NameOwnerChanged',arg0='{SERVICE}'"),
     ];
@@ -478,6 +500,7 @@ fn lose() {
     let Some(mut p) = lock().take() else { return };
     p.asked.into_iter().map(Event::failure).for_each(tell);
     awake::release_all();
+    keeps(keep::Keeps::disconnected);
     tell(Event::new(Kind::Lost));
     p.pending.reset().into_iter().filter(|reply| !reply.is_managed()).filter_map(|reply| reply.client_id()).map(Event::failure).for_each(tell);
     run_location(p.location.service_lost());
@@ -511,26 +534,6 @@ fn open(member: &str, target: impl serde::Serialize + zbus::zvariant::Type, dire
     }
 }
 
-#[ffi_export]
-pub fn loom_portal_open_uri(uri: char_p::Ref<'_>) -> bool {
-    open("OpenURI", uri.to_str(), handler::link(uri.to_str()))
-}
-
-#[ffi_export]
-pub fn loom_portal_open_file(path: char_p::Ref<'_>, reveal: bool) -> bool {
-    let Ok(file) = std::fs::File::open(path.to_str()) else { return false };
-    open(if reveal { "OpenDirectory" } else { "OpenFile" }, Fd::from(&file), handler::file(Path::new(path.to_str()), reveal))
-}
-
-#[ffi_export]
-pub fn loom_portal_show_items(uris: char_p::Ref<'_>) -> bool {
-    let Some(connection) = portal(|p| p.connection.clone()) else { return false };
-    let items: Vec<_> = uris.to_str().lines().collect();
-    let token = activation::token().unwrap_or_default();
-    connection
-        .call_method(Some(MANAGER), "/org/freedesktop/FileManager1", Some(MANAGER), "ShowItems", &(items, token))
-        .is_ok()
-}
 
 fn call(id: u32, interface: &str, member: &str, token: &str, body: &(impl serde::Serialize + DynamicType)) {
     request(Reply::Handle(id, REQUEST, token.to_owned()), interface, member, body);
@@ -634,12 +637,7 @@ fn ask<F: Future<Output = Event> + Send + 'static>(id: u32, name: &'static str, 
 
 #[ffi_export]
 pub fn loom_portal_network(id: u32) {
-    ask(id, "loom network status", move |connection| async move {
-        network::status(connection).await.map_or(Event::failure(id), |(available, metered, connectivity)| Event {
-            network: LoomPortalNetwork { available, metered, connectivity },
-            ..Event::answer(id)
-        })
-    });
+    network::watch(id);
 }
 
 #[ffi_export]
@@ -658,7 +656,7 @@ pub fn loom_portal_proxies(id: u32, uri: char_p::Ref<'_>) {
             Err(_) => None,
         };
         let (code, proxies) = proxy::outcome(message.as_ref().filter(|message| genuine(message)));
-        Event { code, items: (code == 0).then(|| plain(proxies)), ..Event::answer(id) }
+        Event { code, items: (code == 0).then_some(proxies), ..Event::answer(id) }
     });
 }
 
@@ -715,6 +713,7 @@ pub fn loom_portal_location(id: u32, accuracy: u32) {
 
 #[ffi_export]
 pub fn loom_portal_cancel(id: u32) {
+    network::stop(id);
     if let Some((location_actions, dialog_actions)) = portal(|p| (p.location.cancel(id), p.dialogs.cancel(id))) {
         run_location(location_actions);
         run_dialogs(dialog_actions);
@@ -722,9 +721,8 @@ pub fn loom_portal_cancel(id: u32) {
 }
 
 #[ffi_export]
-pub fn loom_portal_inhibit(id: u32, token: char_p::Ref<'_>, reason: char_p::Ref<'_>) {
-    let options = HashMap::from([("handle_token", Value::from(token.to_str())), ("reason", Value::from(reason.to_str()))]);
-    request(Reply::Awake(id, token.to_str().to_owned()), INHIBIT, "Inhibit", &(parent::or_window(""), IDLE, options));
+pub fn loom_portal_inhibit(token: char_p::Ref<'_>, reason: char_p::Ref<'_>) {
+    ask_to_keep(keeps(|keeps| keeps.request(token.to_str(), reason.to_str())));
 }
 
 #[cfg(feature = "pipewire-camera")]
@@ -742,38 +740,19 @@ pub fn loom_portal_access_camera(id: u32, token: char_p::Ref<'_>) {
     call(id, CAMERA, "AccessCamera", token.to_str(), &(options,));
 }
 
-#[ffi_export]
-pub fn loom_portal_create_shortcuts(id: u32, token: char_p::Ref<'_>, session: char_p::Ref<'_>) {
-    let options = HashMap::from([("handle_token", Value::from(token.to_str())), ("session_handle_token", Value::from(session.to_str()))]);
-    call(id, shortcuts::INTERFACE, "CreateSession", token.to_str(), &(options,));
-}
-
-#[ffi_export]
-pub fn loom_portal_bind_shortcut(
-    id: u32,
-    session: char_p::Ref<'_>,
-    shortcut: char_p::Ref<'_>,
-    description: char_p::Ref<'_>,
-    trigger: char_p::Ref<'_>,
-    parent: char_p::Ref<'_>,
-    token: char_p::Ref<'_>,
-) {
-    let session = ObjectPath::try_from(session.to_str()).unwrap_or_default();
-    let mut details = HashMap::from([("description", Value::from(description.to_str()))]);
-    if !trigger.to_str().is_empty() {
-        details.insert("preferred_trigger", Value::from(trigger.to_str()));
-    }
-    let options = HashMap::from([("handle_token", Value::from(token.to_str()))]);
-    call(id, shortcuts::INTERFACE, "BindShortcuts", token.to_str(), &(session, [(shortcut.to_str(), details)].as_slice(), parent::or_window(parent.to_str()), options));
-}
-
 fn close(handle: &str, interface: &str) {
     portal(|p| bus::tell(&p.connection, SERVICE, handle, interface, "Close"));
 }
 
 #[ffi_export]
 pub fn loom_portal_close(handle: char_p::Ref<'_>) {
-    let handle = handle.to_str();
+    match keeps(|keeps| keeps.release(handle.to_str())) {
+        Some(held) => held.iter().for_each(|held| let_go(held)),
+        None => let_go(handle.to_str()),
+    }
+}
+
+fn let_go(handle: &str) {
     awake::release(handle);
     let is_session = handle.strip_prefix(PATH).is_some_and(|rest| rest.starts_with("/session/"));
     close(handle, if is_session { SESSION } else { REQUEST });
@@ -782,6 +761,7 @@ pub fn loom_portal_close(handle: char_p::Ref<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zbus::fdo::RequestNameFlags;
 
     fn results(uris: &[&str]) -> HashMap<String, OwnedValue> {
         let uris: Vec<String> = uris.iter().map(|uri| uri.to_string()).collect();
@@ -830,6 +810,7 @@ mod tests {
     struct Desktop {
         _turn: MutexGuard<'static, ()>,
         daemon: bus::testing::Running,
+        address: String,
         service: Connection,
         calls: mpsc::Receiver<Message>,
         events: mpsc::Receiver<Event>,
@@ -839,6 +820,8 @@ mod tests {
         fn new() -> Self {
             let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
             settings::reset_for_test();
+            network::reset_for_test();
+            *KEEPS.lock().unwrap_or_else(PoisonError::into_inner) = keep::Keeps::new();
             let (daemon, address) = bus::testing::daemon();
             let service = bus::testing::client(&address);
             service.request_name(SERVICE).unwrap();
@@ -855,7 +838,7 @@ mod tests {
             listen(Arc::new(move |event| _ = told.send(event)));
             connect(bus::testing::client(&address)).unwrap();
             portal(|p| p.dialogs.set_fallback_folders(Some(Vec::new())));
-            let desktop = Self { _turn: turn, daemon, service, calls, events };
+            let desktop = Self { _turn: turn, daemon, address, service, calls, events };
             assert_eq!(desktop.event().kind, Kind::Connected);
             let initial = desktop.call("ReadAll");
             desktop.answer(&initial, &HashMap::<&str, HashMap<&str, Value>>::new());
@@ -951,13 +934,13 @@ mod tests {
         let folder = crate::desktop::test_folder::TestFolder::new();
         folder.write("zenity", "#!/bin/sh\necho '/tmp/from-fallback.txt'\n");
         std::fs::set_permissions(folder.path("zenity"), std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
-        let dir = Path::new(&folder.path("zenity")).parent().unwrap().to_path_buf();
+        let dir = std::path::Path::new(&folder.path("zenity")).parent().unwrap().to_path_buf();
         portal(|p| p.dialogs.set_fallback_folders(Some(vec![dir])));
 
         let refuse = |call: &Message, name: &str| desktop.service.reply_error(&call.header(), name, &("no",)).unwrap();
         let (one, _) = desktop.open(1);
         refuse(&one, "org.freedesktop.DBus.Error.UnknownMethod");
-        assert_eq!(desktop.event(), Event { items: Some(plain(vec!["/tmp/from-fallback.txt".into()])), ..Event::answer(1) });
+        assert_eq!(desktop.event(), Event { items: Some(vec!["/tmp/from-fallback.txt".into()]), ..Event::answer(1) });
         let (two, _) = desktop.open(2);
         refuse(&two, "org.freedesktop.portal.Error.NotAllowed");
         assert_eq!(desktop.event(), Event::failure(2));
@@ -976,29 +959,25 @@ mod tests {
         assert_eq!(desktop.event(), Event::new(Kind::AppearanceChanged));
         assert!(loom_portal_appearance().high_contrast);
         let _ = desktop.open(2);
-        loom_portal_network(3);
-        desktop.call("GetStatus");
         loom_portal_proxies(4, c"https://example.org".into());
         let lookup = desktop.call("Lookup");
         loom_portal_screencast(5);
         desktop.call("Get");
         desktop.service.release_name(SERVICE).unwrap();
-        for id in [3, 4, 5] {
+        for id in [4, 5] {
             assert_eq!(desktop.event(), Event::failure(id));
         }
         assert_eq!(desktop.event(), Event::new(Kind::Restarted));
         assert_eq!(desktop.event(), Event::failure(2));
-        assert_eq!(desktop.event(), Event::new(Kind::NetworkChanged));
         assert!(loom_portal_appearance().high_contrast);
         desktop.answer(&lookup, &["direct://"].as_slice());
         desktop.service.request_name(SERVICE).unwrap();
-        assert_eq!(desktop.event(), Event::new(Kind::NetworkChanged));
         let settings = HashMap::from([(settings::NAMESPACE, HashMap::from([("contrast", Value::from(1u32))]))]);
         desktop.answer(&desktop.call("ReadAll"), &settings);
         assert!(loom_portal_appearance().high_contrast);
         loom_portal_proxies(7, c"https://example.org".into());
         desktop.answer(&desktop.call("Lookup"), &["direct://"].as_slice());
-        assert_eq!(desktop.event(), Event { items: Some(plain(vec!["direct://".into()])), ..Event::answer(7) });
+        assert_eq!(desktop.event(), Event { items: Some(vec!["direct://".into()]), ..Event::answer(7) });
     }
 
     #[test]
@@ -1008,19 +987,17 @@ mod tests {
         assert_eq!(desktop.event(), Event::new(Kind::AppearanceChanged));
         assert!(loom_portal_appearance().high_contrast);
         let _ = desktop.open(2);
-        loom_portal_network(3);
-        desktop.call("GetStatus");
         loom_portal_proxies(4, c"https://example.org".into());
         desktop.call("Lookup");
         loom_portal_screencast(5);
         desktop.call("Get");
         desktop.daemon.0.kill().unwrap();
-        let (mut waiting, rest): (Vec<_>, Vec<_>) = (0..7).map(|_| desktop.event()).partition(|event| event.id > 2);
+        let (mut waiting, rest): (Vec<_>, Vec<_>) = (0..5).map(|_| desktop.event()).partition(|event| event.id > 2);
         waiting.sort_by_key(|event| event.id);
-        let kinds = [Kind::NetworkChanged, Kind::Lost, Kind::Replied, Kind::AppearanceChanged];
-        assert_eq!(waiting, [3, 4, 5].map(Event::failure));
+        let kinds = [Kind::Lost, Kind::Replied, Kind::AppearanceChanged];
+        assert_eq!(waiting, [4, 5].map(Event::failure));
         assert_eq!(rest.iter().map(|event| event.kind).collect::<Vec<_>>(), kinds);
-        assert_eq!(rest[2], Event::failure(2));
+        assert_eq!(rest[1], Event::failure(2));
         assert!(!loom_portal_appearance().high_contrast);
         loom_portal_dialog(
             7,
@@ -1036,10 +1013,37 @@ mod tests {
             c"".into(),
         );
         loom_portal_network(8);
-        for id in [7, 8] {
-            assert_eq!(desktop.event(), Event::failure(id));
-        }
+        assert_eq!(desktop.event(), Event::failure(7));
+        assert_eq!(desktop.event(), Event { id: 8, code: u32::MAX, ..Event::new(Kind::NetworkChanged) });
         assert!(desktop.events.try_recv().is_err());
+    }
+
+    #[test]
+    fn an_application_holds_the_display_through_the_portal() {
+        let desktop = Desktop::new();
+        desktop.service.request_name_with_flags(SERVICE, RequestNameFlags::AllowReplacement.into()).unwrap();
+        loom_portal_inhibit(c"video".into(), c"Video Playing".into());
+        let call = desktop.call("Inhibit");
+        desktop.accept(&call, &expected(REQUEST, "video").unwrap());
+        let next = bus::testing::client(&desktop.address);
+        let calls = zbus::blocking::MessageIterator::from(&next);
+        next.request_name_with_flags(SERVICE, RequestNameFlags::ReplaceExisting.into()).unwrap();
+        assert_eq!(desktop.event(), Event::new(Kind::Restarted));
+        let mut calls = calls.map_while(Result::ok).filter(|message| message.message_type() == Type::MethodCall);
+        let again = calls.find(|call| call.header().member().is_some_and(|member| member.as_str() == "Inhibit")).unwrap();
+        let (_, flags, options): (String, u32, HashMap<String, OwnedValue>) = again.body().deserialize().unwrap();
+        let text = |name: &str| String::try_from(options[name].try_clone().unwrap()).unwrap();
+        assert_eq!((flags, text("reason")), (IDLE, "Video Playing".into()));
+        let handle = expected(REQUEST, &text("handle_token")).unwrap();
+        next.reply(&again.header(), &ObjectPath::try_from(handle.as_str()).unwrap()).unwrap();
+        loom_portal_access_camera(99, c"after".into());
+        let camera = expected(REQUEST, "after").unwrap();
+        let asked = calls.find(|call| call.header().member().is_some_and(|member| member.as_str() == "AccessCamera")).unwrap();
+        next.reply(&asked.header(), &ObjectPath::try_from(camera.as_str()).unwrap()).unwrap();
+        assert_eq!(desktop.event(), Event { text: Some(camera), ..Event::answer(99) });
+        loom_portal_close(c"video".into());
+        let close = calls.find(|call| call.header().member().is_some_and(|member| member.as_str() == "Close")).unwrap();
+        assert_eq!(close.header().path().unwrap().as_str(), handle);
     }
 
     #[test]
@@ -1064,17 +1068,13 @@ mod tests {
         desktop.signal(PATH, settings::INTERFACE, "SettingChanged", &(settings::NAMESPACE, "contrast", Value::from(0u32)));
         desktop.call("ReadAll");
         desktop.service.release_name(SERVICE).unwrap();
-        assert_eq!([desktop.event(), desktop.event()], [Event::new(Kind::Restarted), Event::new(Kind::NetworkChanged)]);
+        assert_eq!(desktop.event(), Event::new(Kind::Restarted));
         assert!(loom_portal_appearance().high_contrast);
     }
 
     #[test]
     fn an_event_carries_everything_the_portal_sent() {
         let desktop = Desktop::new();
-        let shortcut = |id: &str, trigger: Option<&str>| shortcuts::Shortcut { id: id.into(), trigger: trigger.map(str::to_owned) };
-        let session = ObjectPath::try_from("/session/1").unwrap();
-        let triggers = [("talk", HashMap::from([("trigger_description", Value::from("F9"))])), ("mute", HashMap::new())];
-        let listed = Some(vec![shortcut("talk", Some("F9")), shortcut("mute", None)]);
         let about = |kind, text: &str| Event { text: Some(text.into()), ..Event::new(kind) };
 
         loom_portal_dialog(
@@ -1094,19 +1094,10 @@ mod tests {
         desktop.accept(&call, "/request/dialog");
         let uris = vec!["file:///b", "file:///a"];
         desktop.signal("/request/dialog", REQUEST, "Response", &(0u32, HashMap::from([("uris", Value::from(uris))])));
-        assert_eq!(desktop.event(), Event { items: Some(plain(vec!["/b".into(), "/a".into()])), ..Event::answer(1) });
+        assert_eq!(desktop.event(), Event { items: Some(vec!["/b".into(), "/a".into()]), ..Event::answer(1) });
 
-        let results = HashMap::from([("session_handle", Value::from("/session/1")), ("shortcuts", Value::from(triggers.to_vec()))]);
-        desktop.signal("/request/1", REQUEST, "Response", &(0u32, results));
-        let answered = Event { session: Some("/session/1".into()), items: listed.clone(), ..about(Kind::Answered, "/request/1") };
-        assert_eq!(desktop.event(), answered);
-
-        desktop.signal(PATH, shortcuts::INTERFACE, "ShortcutsChanged", &(&session, triggers.as_slice()));
-        assert_eq!(desktop.event(), Event { items: listed, ..about(Kind::ShortcutsChanged, "/session/1") });
-        for (member, kind) in [("Activated", Kind::Pressed), ("Deactivated", Kind::Released)] {
-            desktop.signal(PATH, shortcuts::INTERFACE, member, &(&session, "talk", 7u64, HashMap::<&str, Value>::new()));
-            assert_eq!(desktop.event(), Event { session: Some("/session/1".into()), ..about(kind, "talk") });
-        }
+        desktop.signal("/request/1", REQUEST, "Response", &(0u32, HashMap::<&str, Value>::new()));
+        assert_eq!(desktop.event(), about(Kind::Answered, "/request/1"));
         desktop.signal("/session/1", SESSION, "Closed", &());
         assert_eq!(desktop.event(), about(Kind::Closed, "/session/1"));
         desktop.signal(PATH, MEMORY, "LowMemoryWarning", &200u8);
@@ -1288,7 +1279,7 @@ mod tests {
     }
 
     #[test]
-    fn pending_session_inhibit_camera_and_shortcut_replies_fail_on_disconnect() {
+    fn pending_session_inhibit_and_camera_replies_fail_on_disconnect() {
         let mut desktop = Desktop::new();
         loom_portal_location(10, 3);
         desktop.call("CreateSession");
@@ -1296,19 +1287,15 @@ mod tests {
         let create = desktop.call("CreateSession");
         desktop.accept(&create, "/org/freedesktop/portal/desktop/session/1_1/loc");
         desktop.call("Start");
-        loom_portal_inhibit(12, c"idle".into(), c"Video".into());
+        loom_portal_inhibit(c"idle".into(), c"Video".into());
         desktop.call("Inhibit");
         loom_portal_access_camera(13, c"cam".into());
         desktop.call("AccessCamera");
-        loom_portal_create_shortcuts(14, c"sc".into(), c"ss".into());
-        desktop.call("CreateSession");
-        loom_portal_bind_shortcut(15, c"/session/2".into(), c"talk".into(), c"Talk".into(), c"F9".into(), c"".into(), c"bind".into());
-        desktop.call("BindShortcuts");
 
         desktop.daemon.0.kill().unwrap();
         let mut failed_ids = Vec::new();
         let mut saw_lost = false;
-        while failed_ids.len() < 6 || !saw_lost {
+        while failed_ids.len() < 3 || !saw_lost {
             let event = desktop.event();
             match event.kind {
                 Kind::Replied => {
@@ -1321,13 +1308,13 @@ mod tests {
         }
         failed_ids.sort_unstable();
         assert!(saw_lost);
-        assert_eq!(failed_ids, [10, 11, 12, 13, 14, 15]);
+        assert_eq!(failed_ids, [10, 11, 13]);
         assert!(lock().is_none());
 
         loom_portal_location(20, 3);
-        loom_portal_inhibit(21, c"after".into(), c"Video".into());
+        loom_portal_inhibit(c"after".into(), c"Video".into());
         loom_portal_access_camera(22, c"after".into());
-        for id in [20, 21, 22] {
+        for id in [20, 22] {
             assert_eq!(desktop.event(), Event::failure(id));
         }
         assert!(desktop.events.try_recv().is_err());
@@ -1407,5 +1394,42 @@ mod tests {
         let close_call = desktop.call("Close");
         assert_eq!((close_call.header().path().unwrap().as_str(), close_call.header().interface().unwrap().as_str()), (open, REQUEST));
         assert!(desktop.events.try_recv().is_err());
+    }
+
+    #[test]
+    fn open_and_reveal_talk_to_the_desktop_portal_and_file_manager() {
+        let desktop = Desktop::new();
+        let folder = crate::desktop::test_folder::TestFolder::new();
+        folder.write("Отчёт #1%.txt", "one");
+        folder.write("Отчёт #1%.txt.bak", "two");
+        let first_str = folder.path("Отчёт #1%.txt");
+        let second_str = folder.path("Отчёт #1%.txt.bak");
+
+        let handle = thread::spawn(|| loom_portal_open(c"https://example.org/a%20b?q=1#c".into()));
+        let uri_call = desktop.call("OpenURI");
+        let (_, uri, _): (String, String, HashMap<String, OwnedValue>) = uri_call.body().deserialize().unwrap();
+        assert_eq!(uri, "https://example.org/a%20b?q=1#c");
+        desktop.accept(&uri_call, "/request/uri");
+        assert!(handle.join().unwrap());
+
+        let file_arg = first_str.clone();
+        let handle = thread::spawn(move || loom_portal_open(char_p::new(file_arg).as_ref()));
+        let file_call = desktop.call("OpenFile");
+        desktop.accept(&file_call, "/request/file");
+        assert!(handle.join().unwrap());
+
+        let batch = format!("{first_str}\n{second_str}");
+        loom_portal_reveal(char_p::new(batch.as_str()).as_ref());
+        let dir_call = desktop.call("OpenDirectory");
+        desktop.accept(&dir_call, "/request/dir");
+
+        desktop.service.request_name(MANAGER).unwrap();
+        loom_portal_reveal(char_p::new(batch.as_str()).as_ref());
+        let show = desktop.call("ShowItems");
+        let (shown, _): (Vec<String>, String) = show.body().deserialize().unwrap();
+        desktop.answer(&show, &());
+        assert_eq!(shown.len(), 2);
+        assert!(shown[0].contains("%D0%9E%D1%82%D1%87%D1%91%D1%82%20%231%25.txt"));
+        assert!(shown[1].ends_with(".bak"));
     }
 }

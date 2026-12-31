@@ -3932,11 +3932,11 @@ fn a_shimmer_draws_the_band_before_the_outside_and_rests_between_sweeps() {
                 let scene = shot.display.drawing().unwrap();
                 let drawing = SceneDrawing::new(scene, frame, &(), shot.display).unwrap();
                 let list = drawing.list();
-                assert_eq!(list.quads.len(), if center.is_some() { 2 } else { 1 });
+                assert_eq!(list.quads.len(), 2);
                 assert!(list.quads.iter().all(|q| q.shape.radii == [0.; 4]));
                 assert_eq!(list.quads[0].color, 0xddddddff);
                 if let Some(center) = center {
-                    assert_eq!(scene.wake, Some(1. / 60.));
+                    assert_eq!(scene.next_wake(), Some(1. / 60.));
                     let gradient = list.quads[1].gradient.unwrap();
                     let stops = gradient.stops.slice(list.stops).unwrap();
                     assert_eq!(
@@ -3945,7 +3945,8 @@ fn a_shimmer_draws_the_band_before_the_outside_and_rests_between_sweeps() {
                     );
                     assert_eq!(stops[1].at, center);
                 } else {
-                    assert_eq!(scene.wake, Some(1.));
+                    assert!(list.quads[1].color == 0 && list.quads[1].gradient.is_none());
+                    assert_eq!(scene.next_wake(), Some(1.));
                 }
                 if outside == "clear" {
                     assert!(list.paths.is_empty());
@@ -9907,12 +9908,12 @@ VStack(alignment: .leading, spacing: 0) {
         ("below", None),
         ("nobody", None),
     ] {
-        assert_eq!(page.named_instance(name).and_then(|at| page.visible_frame(at, None, 0.).unwrap()), seen, "{name}");
+        assert_eq!(page.named_instance(name).and_then(|at| page.visible_frame(at, None, Some(0.)).unwrap()), seen, "{name}");
     }
     assert_eq!(page.hosted_popover_anchor(2, Frame { x: 20., y: 5., width: 30., height: 5. }).unwrap(), place(20., 20., 40., 10.));
     for (slot, value) in [(0, Input::Bool(true)), (1, Input::Int(0))] {
         page.step(&[Event::Set(SlotId(0), Input::Bool(false)), Event::Set(SlotId(1), Input::Int(1)), Event::Set(SlotId(slot), value)], &[], surface, &mut Room).unwrap();
-        assert_eq!(page.named_instance("held").and_then(|at| page.visible_frame(at, None, 0.).unwrap()), None);
+        assert_eq!(page.named_instance("held").and_then(|at| page.visible_frame(at, None, Some(0.)).unwrap()), None);
     }
 }
 

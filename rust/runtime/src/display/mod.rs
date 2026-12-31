@@ -90,6 +90,7 @@ mod element_transition;
 pub(crate) use element_transition::Entrances;
 pub use element_transition::{Departure, ExitGroups, Exits, ExitPlacementSample, ExitSample, ExitShadowSample, ExitSource};
 pub use keyframes::host as frame_plan;
+pub use keyframes::layer_tracks;
 pub use keyframes::{ExitOpacity, ExitScale, TextReveal};
 pub(crate) use element_transition::Partings;
 pub(crate) use row_moves::RowMoves;
@@ -150,6 +151,7 @@ pub use media_dust::Speck;
 mod shader;
 mod shader_glide;
 mod shimmer;
+pub use shimmer::ShimmerLoop;
 mod space;
 mod theme;
 mod defaults;
@@ -175,7 +177,7 @@ pub use paint::{Paint, Pose};
 pub(crate) use scene::game_art::GameQueries;
 pub use scene::game_art::images::{MapImages, TileImage};
 pub use scene::{
-    Command, Effect, GradientShape, PictureTurn, Scene, SceneGradient, Shell, Step, Stroke, next_frame,
+    Command, Effect, GradientShape, PictureTurn, Playing, Scene, SceneGradient, Shell, Step, Stroke, next_frame,
 };
 pub(crate) use scene::EffectTable;
 pub use shader::{

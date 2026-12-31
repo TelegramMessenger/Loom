@@ -277,6 +277,7 @@ impl Node {
 
 #[derive(Default)]
 struct Presenter {
+    pending_images: bool,
     failures: loom_render::recovery::Failures,
     direct_controls: bool,
     raises_in_scrolls: bool,
@@ -3411,6 +3412,21 @@ impl Presenter {
                 node = wrapper;
             }
             let progress = slider_linear && matches!(cmd.step, Step::Fill { .. }) && groups.last()?.0 == i + 1;
+            if labels.as_ref().is_some_and(|l| l.direct)
+                && matches!(cmd.step, Step::Content(Op::Text { .. }) | Step::Control { kind: Kind::SearchField | Kind::TokenField, .. })
+                && let Some(mark) = s.layout.marked_text(cmd.element)
+            {
+                let origin = frame_on_page(&s.layout.layout.tree, cmd.element);
+                for rect in s.layout.marked_rects(cmd.element) {
+                    let mut color = s.layout.theme.token("accent");
+                    if mark.from != mark.to && rect.height > 1. { color[3] *= 0.25; }
+                    let mut style = Style { kind: 28, color, ..Style::default() };
+                    style.rect(snapped(Frame { x: origin.x + rect.x, y: origin.y + rect.y, ..*rect }, scale));
+                    let (place, id) = reserve(node.identity, style.kind)?;
+                    tree.add(id, Node { identity: node.identity, instance: cmd.instance, style, ..Node::default() }, place);
+                    tree.push_child(parent, id)?;
+                }
+            }
             let kind = if progress { node.style.kind | PROGRESS_FILL } else { node.style.kind };
             let (place, id) = reserve(node.identity, kind)?;
             if node.style.kind == 42 && node.style.args[1] != 0. {
@@ -3713,10 +3729,13 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
     state.reason.clear();
     let mut command = None;
     let mut next_frame = 0;
+    let tick = crate::page::host::DISPLAY_TICK.get();
+    const PENDING_IMAGE: u32 = 1 << 31;
     let snapshot = crate::page::with_display(page, |s, labels| {
         next_frame = u32::from(labels.next_frame) << 2;
         let stamp = (s.session_id, s.revision, s.resources, scale.to_bits());
         if Some(stamp) == state.stamp
+            && (tick || !state.pending_images)
             && !state.files.is_refused
             && state.media_fades.iter().all(|&(e, level)| s.layout.moving_opacity(e) == Some(level))
         {
@@ -3759,7 +3778,8 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
         send(sink, ctx, 7, 0, &Node { name, ..Node::default() });
         return None;
     };
-    let Some(mut next) = next else { return Some(next_frame) };
+    let Some(mut next) = next else { return Some(next_frame | (u32::from(state.pending_images) << 3)) };
+    let mut pending_images = false;
     state.panels.submit(ctx, sink);
     {
         let state = &mut *state;
@@ -3783,6 +3803,10 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
             state.gone[at] = false;
             &old[at].1
         });
+        if tick && matches!(n.style.kind, 10 | 11 | 18) && before.is_some_and(|o| o.style.kind == n.style.kind && o.style.flags & PENDING_IMAGE != 0) {
+            n.style.flags |= PENDING_IMAGE;
+            pending_images = true;
+        }
         if n.style.kind == 9 && n.style.flags & ANIMATED_TEXT == 0 && let Some(prior) = before.filter(|o| o.style.kind == 9) {
             let edits = (prior.style.flags >> TEXT_EDITS) & 3;
             n.style.flags |= (edits + u32::from(n.name != prior.name)).min(2) << TEXT_EDITS;
@@ -3829,6 +3853,10 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
         let mut replaced = Set::default();
         for &idx in &state.changes {
             let (id, n) = &mut next.nodes[idx];
+            if tick && matches!(n.style.kind, 10 | 11 | 18) {
+                n.style.flags |= PENDING_IMAGE;
+                pending_images = true;
+            }
             if !send(sink, ctx, 0, *id, n) {
                 let scope = if n.children.is_empty() { Scope::Item } else { Scope::Group };
                 state.failures.note(n.identity, scope, "layer unavailable", report_recovery);
@@ -3918,8 +3946,9 @@ pub(crate) fn present(handle: u64, page: u64, scale: f64, ctx: usize, sink: Sink
     state.spare = std::mem::replace(&mut state.previous, next).emptied();
     state.failures.finish();
     state.stamp = Some(stamp);
+    state.pending_images = pending_images;
     crate::page_presented(page, stamp.1);
-    Some(u32::from(changed) | next_frame)
+    Some(u32::from(changed) | next_frame | (u32::from(pending_images) << 3))
 }
 
 #[cfg(test)]

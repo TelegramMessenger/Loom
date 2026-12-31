@@ -66,6 +66,8 @@ public final class Request {
 }
 
 public final class Ticket {
+    package var provider: AnyObject?
+    package var pending: Bool { finish != nil }
     fileprivate let request: MediaRequest
     fileprivate var finish: ((Media?) -> Bool)?
     fileprivate var sent = false
@@ -112,7 +114,7 @@ public final class Page {
         mounted = true
         self.session = session
         apply = update
-        session.onPageRetired = { [weak self] in self?.close() }
+        if session.onPageRetired == nil { session.onPageRetired = { [weak self] in self?.close() } }
         session.onPagePresentation = reportsPresentation ? { [weak self] success in
             guard let self, self.session != nil else { return }
             if success {
@@ -135,7 +137,6 @@ public final class Page {
         guard Thread.isMainThread else { DispatchQueue.main.async { self.close() }; return }
         guard let active = session else { return }
         session = nil
-        active.onPageRetired = nil
         active.onPagePresentation = nil
         if active.answering {
             DispatchQueue.main.async { self.finish(active) }
@@ -144,6 +145,7 @@ public final class Page {
 
     private func finish(_ active: LoomRustSession) {
         active.retire()
+        active.onPageRetired = nil
         for ticket in tickets.values { release(ticket) }
         slices.removeAll()
         apply = nil
@@ -216,11 +218,7 @@ public final class Page {
             _ = finish(nil)
             events?.failed(self, failure: PageFailure(error.reason, .deliver, ticket: ticket))
         case let .success(media):
-            let spec = ticket.request
-            guard media.format == spec.format, media.width > 0, media.width <= spec.width,
-                  media.height > 0, media.height <= spec.height, media.stride >= media.width * 4,
-                  media.pixels.count <= 4 * LoomRuntimeLimits.bitmapPixels, media.stride <= media.pixels.count / media.height,
-                  media.stride * media.height == media.pixels.count, finish(media) else {
+            guard media.fits(ticket.request), finish(media) else {
                 _ = finish(nil)
                 let failure = PageFailure(.invalid, .deliver, ticket: ticket)
                 events?.failed(self, failure: failure)

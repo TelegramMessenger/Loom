@@ -10,12 +10,16 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
     private let text: TextSystem
     private let content = CALayer()
     private let display: LoomMacDisplay
+    private let media: LoomNativeControlFactory?
+    private var slots = LoomPageSlots()
     private var tracking: NSTrackingArea?
     private var reducedMotion = false
     private var composition: LoomApp.Value?
 
-    init(page: Page, document: Document, context: LoomUIContext, values: [String: LoomApp.Value], frame: CGRect) {
+    init(page: Page, document: Document, context: LoomUIContext, values: [String: LoomApp.Value], frame: CGRect, images: LoomImageSource?,
+         media: LoomNativeControlFactory? = nil) {
         self.page = page
+        self.media = document.has(.media) ? media ?? context.makeNativeControl : nil
         let environment = ContextEnvironment(context)
         text = TextSystem(theme: context.theme)
         environment.textSystem = text
@@ -32,11 +36,36 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
             layer?.addSublayer(plane)
         }
         session.delegate = self
+        session.onPageRetired = { [weak self, weak page] in
+            self?.display.frameView = nil
+            self?.releaseSlots()
+            page?.close()
+        }
+        display.maskImage = { [weak self] name, use in
+            if let image = self?.text.theme.images?(name) { use(image) }
+        }
+        display.resourceLayer = { [weak self] resource, _, _, name, frame in
+            guard let self else { return nil }
+            let layer = CALayer()
+            if resource == .media, self.media != nil { return layer }
+            layer.contentsScale = text.scale
+            layer.actions = ["contents": NSNull()]
+            if let images, images.handles(name) {
+                let request = images.loadImage(name, size: frame.size, scale: text.scale) { [weak layer] image, _ in
+                    layer?.contents = image
+                    if image == nil { layer?.setValue(nil, forKey: "loomMediaRequest") }
+                }
+                layer.setValue(request, forKey: "loomMediaRequest")
+            } else {
+                layer.contents = text.theme.images?(name)
+            }
+            return layer
+        }
         if session.dropTargets { registerForDraggedTypes(LoomDropContents.types) }
     }
 
     required init?(coder: NSCoder) { nil }
-    deinit { display.frameView = nil }
+    deinit { display.frameView = nil; releaseSlots() }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -89,7 +118,69 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
         let theme = text.theme
         let applied = session.render(surface, [], theme: appearance ? (LoomRustSession.colors(theme), LoomWallpaperMode.packet((theme.wallpaper, theme.wallpaperPhase))) : nil)
         guard applied, session.handle === handle else { session.onPagePresentation?(false); return }
-        session.onPagePresentation?(display.present(page: handle.id, scale: text.scale) != .fallback)
+        let shown = display.present(page: handle.id, scale: text.scale) != .fallback
+        if !shown { releaseSlots() }
+        session.onPagePresentation?(shown && mountSlots())
+    }
+
+    private static func releaseSlot(_ element: Element) {
+        guard let control = element.renderObject as? LoomNativeControl else { return }
+        element.renderObject = nil
+        (control as? LoomNativePlaybackControl)?.setPlayable(false)
+        control.mountHost.removeFromSuperview()
+    }
+
+    private func releaseSlots() {
+        for slot in slots.mounts.values { Self.releaseSlot(slot.element) }
+        slots = LoomPageSlots()
+    }
+
+    private func mountSlots() -> Bool {
+        guard let media, let handle = session.handle else { return true }
+        guard let changed = slots.update(handle, [.int(Int(NodeKind.media.rawValue))], session.document, [:],
+                                         follows: { _ in true }, remove: Self.releaseSlot) else { releaseSlots(); return false }
+        guard changed else { return true }
+        let now = CACurrentMediaTime()
+        var hosted: [(rank: Int, view: LoomPlatformView)] = []
+        for mount in slots.mounts.values {
+            let element = mount.element
+            guard page?.closed == false else { return false }
+            let existing = element.renderObject as? LoomNativeControl
+            guard let control = existing ?? media(element, { [weak self, weak element] value in
+                guard let self, let element, element.renderObject != nil, let change = element.style.onChange else { return }
+                session.perform(action: change, on: element, arguments: [value], directInput: true)
+            }) else { continue }
+            guard page?.closed == false else { return false }
+            element.renderObject = control
+            control.update(element, theme: text.theme, animated: false)
+            guard page?.closed == false, element.renderObject === control else { return false }
+            let child = control.view
+            if child.superview !== self { addSubview(child) }
+            hosted.append((mount.rank, child))
+            let frame = control.frame(for: element.frame)
+            if let framed = control as? LoomHostFramedControl { framed.slotChanged(frame) }
+            else if child.frame != frame { child.frame = frame }
+            if child.layer == nil { child.wantsLayer = true }
+            guard let layer = child.layer else { continue }
+            let anchor = layer.position
+            let opacity = mount.level * Float(element.parent?.style.opacity ?? 1)
+            LoomLayerTransaction.still {
+                layer.opacity = opacity
+                layer.transform = .init((mount.pose ?? .identity).hostedViewPose(anchor: anchor, isFlipped: isFlipped))
+            }
+            if layer.mask == nil, mount.tracks.contains(where: { $0.kind == 7 || $0.kind == 8 }) {
+                let mask = CAShapeLayer()
+                mask.frame = layer.bounds
+                if mount.tracks.contains(where: { $0.kind == 7 }) { mask.backgroundColor = CGColor.black }
+                layer.mask = mask
+            }
+            for track in mount.tracks {
+                track.play(on: layer, mask: layer.mask, anchor: anchor, isFlipped: isFlipped, flips: child.isFlipped != isFlipped,
+                           height: child.bounds.height, place: nil, frameTime: now, stepped: now)
+            }
+        }
+        if let ordered = HostedPaintOrder.restacked(subviews, hosted: hosted) { subviews = ordered }
+        return true
     }
 
     override func updateTrackingAreas() {
@@ -152,7 +243,9 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool { drop(sender, "land") }
 }
 
-extension LoomMacPageView: NSTextInputClient {
+extension LoomMacPageView: NSTextInputClient, WindowTextEditor, NSUserInterfaceValidations {
+    var isEditable: Bool { editing != nil }
+
     @discardableResult func send(_ event: [LoomApp.Value], editor: LoomApp.Value? = nil) -> Bool {
         guard page?.closed == false, var reply = session.input(event, surface: surface, editor: editor),
               let flags = reply.byte() else { return false }
@@ -180,6 +273,47 @@ extension LoomMacPageView: NSTextInputClient {
         } else { super.keyDown(with: event) }
     }
 
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, event.modifierFlags.contains(.command), let edit = editing else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let letter = event.charactersIgnoringModifiers.map(LoomApp.Value.string) ?? .null
+        if send([.int(11), .int(Int(event.keyCode)), letter, .int(Int(event.eventModifiers.rawValue))], editor: edit.id) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    @discardableResult private func command(_ selector: Selector) -> Bool {
+        guard let edit = editing else { return false }
+        let name = NSStringFromSelector(selector)
+        switch name {
+        case "insertTab:", "insertBacktab:": return send([.int(5), .bool(name == "insertTab:")])
+        case "paste:", "pasteAsPlainText:":
+            guard let text = LoomHostPasteboard.text else { return false }
+            return send([.int(13), .string(text)], editor: edit.id)
+        default:
+            return send([.int(11), .string(""), .string(name), .int(0)], editor: edit.id)
+        }
+    }
+
+    override func doCommand(by selector: Selector) {
+        if !command(selector) { super.doCommand(by: selector) }
+    }
+    override func tryToPerform(_ action: Selector, with object: Any?) -> Bool {
+        command(action) || super.tryToPerform(action, with: object)
+    }
+    func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+        guard let selector = item.action, let id = editing?.id else { return false }
+        var reply = session.handle?.observe([.string("editing"), id, .string(NSStringFromSelector(selector))])
+        return reply?.byte() == 1
+    }
+    @objc func cut(_ sender: Any?) { command(#selector(cut(_:))) }
+    @objc func copy(_ sender: Any?) { command(#selector(copy(_:))) }
+    @objc func paste(_ sender: Any?) { command(#selector(paste(_:))) }
+    @objc func undo(_ sender: Any?) { command(#selector(undo(_:))) }
+    @objc func redo(_ sender: Any?) { command(#selector(redo(_:))) }
+    @objc(delete:) func deleteSelection(_ sender: Any?) { command(#selector(deleteSelection(_:))) }
+    override func selectAll(_ sender: Any?) { command(#selector(selectAll(_:))) }
+
     private func edit(_ raw: Any, _ range: NSRange, marking selected: NSRange? = nil) {
         defer { if selected == nil { composition = nil } }
         guard let text = raw as? String ?? (raw as? NSAttributedString)?.string, let id = editing?.id,
@@ -206,15 +340,20 @@ extension LoomMacPageView: NSTextInputClient {
     func markedRange() -> NSRange { ranges?.marked ?? NSRange(location: NSNotFound, length: 0) }
     func selectedRange() -> NSRange { ranges?.selected ?? NSRange(location: NSNotFound, length: 0) }
     func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
-        guard var reply = editing?.body, let text = reply.text(), reply.count() == 0, let span = Range(range),
-              span.upperBound <= text.utf16.count else { return nil }
-        return NSAttributedString(string: (text as NSString).substring(with: range))
+        guard let id = editing?.id, let span = Range(range),
+              var reply = session.handle?.observe([.string("editing"), id, .string("substring"), .int(span.lowerBound), .int(span.upperBound)]),
+              let location = reply.count(), let length = reply.count(), let text = reply.text() else { return nil }
+        actualRange?.pointee = NSRange(location: location, length: length)
+        return NSAttributedString(string: text)
     }
     func firstRect(forCharacterRange range: NSRange, actualRange: NSRangePointer?) -> NSRect {
         guard let window, let span = Range(range), let id = editing?.id, let handle = session.handle else { return .zero }
         var reply = handle.observe([.string("editing"), id, .int(span.lowerBound), .int(span.upperBound)])
         if reply == nil { reply = handle.observe([.string("editing"), id, .string("bounds")]) }
         guard let box = reply?.rect() else { return .zero }
+        if let start = reply?.count(), let length = reply?.count() {
+            actualRange?.pointee = NSRange(location: start, length: length)
+        } else { actualRange?.pointee = range }
         return window.convertToScreen(convert(box, to: nil))
     }
     func characterIndex(for screenPoint: NSPoint) -> Int {

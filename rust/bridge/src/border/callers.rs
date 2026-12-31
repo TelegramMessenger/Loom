@@ -2,9 +2,41 @@ use super::*;
 
 const DEFLATE: u32 = 0;
 
+#[test]
+fn field_keys_and_commands_come_from_the_same_complete_selector() {
+    let read = |name: &[u8]| loom_field_key(name.as_ptr().cast(), name.len());
+    let escape = read(b"cancelOperation:");
+    assert_eq!(escape.command, editing::FieldCommand::Cancel);
+    assert!(!escape.key.is_null());
+    for &(selector, _) in editing::FIELD_KEYS {
+        assert!(!read(selector.to_bytes()).key.is_null());
+    }
+    let submit = read(b"insertNewline:");
+    assert_eq!(submit.command, editing::FieldCommand::Submit);
+    assert!(submit.key.is_null());
+    for name in [b"cancelOperation:\0ignored".as_slice(), b"moveUp:\xff", b""] {
+        let unused = read(name);
+        assert_eq!(unused.command, editing::FieldCommand::Other);
+        assert!(unused.key.is_null());
+    }
+}
+
+#[test]
+fn a_retained_drawing_leaves_the_wheel_with_the_live_editor() {
+    use loom_motion::Phase;
+    let old = crate::text_editor::open(0, &[]).id;
+    assert!(loom_editor_wheel(old, 0., 20., -5., Phase::BEGAN.0, 0, false).handled);
+    let live = crate::text_editor::open(old, &[]).id;
+    let coast = |id| loom_editor_wheel(id, 5., 20., -2., 0, Phase::CHANGED.0, false);
+    assert!(!coast(old).handled);
+    assert_eq!(coast(live).offset, 7.);
+    assert!(loom_bridge_free(old));
+    assert!(loom_bridge_free(live));
+}
+
 fn checked(speller: u64, text: &str) -> Vec<u32> {
     let letters = text.encode_utf16().collect::<Vec<u16>>();
-    numbers(loom_spelling_check(speller, letters.as_ptr(), letters.len(), 0, letters.len(), usize::MAX, usize::MAX, u64::MAX, true))
+    numbers(loom_spelling_check(speller, letters.as_ptr(), letters.len(), 0, letters.len(), usize::MAX, usize::MAX, u64::MAX, true, 0))
 }
 
 fn numbers(answer: LoomBridgeAnswer) -> Vec<u32> {
@@ -142,9 +174,9 @@ fn dictionary_open_check_and_free_cross_the_border_cleanly() {
     let text = "hello worlds wrold world-wrold привет";
     assert_eq!(checked(opened.id, text), [1, 0, 0, 37, u32::MAX, u32::MAX, 13, 18, 25, 30]);
     let wrold = "wrold".encode_utf16().collect::<Vec<u16>>();
-    let found = numbers(loom_spelling_suggestions(opened.id, wrold.as_ptr(), wrold.len(), 1, false, false));
+    let found = numbers(loom_spelling_suggestions(opened.id, wrold.as_ptr(), wrold.len(), 1, false, false, 0));
     assert_eq!(found, "world\nworld\n".encode_utf16().map(u32::from).collect::<Vec<u32>>());
-    assert_eq!(numbers(loom_spelling_suggestions(opened.id, wrold.as_ptr(), wrold.len(), 0, true, false)), [2]);
+    assert_eq!(numbers(loom_spelling_suggestions(opened.id, wrold.as_ptr(), wrold.len(), 0, true, false, 0)), [2]);
     assert_eq!(checked(opened.id, text)[6..], [19, 30]);
     assert!(loom_bridge_free(opened.id));
 }

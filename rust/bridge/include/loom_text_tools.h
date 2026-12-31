@@ -2,11 +2,11 @@
 #define LOOM_TEXT_TOOLS_H
 
 #include "loom_bridge.h"
+#include "loom_text_checking.h"
 
 const char *_Nullable loom_editor_command(bool mac, bool windows, uint16_t code, uint8_t letter, uint32_t flags);
-size_t loom_field_key_count(void);
-const char *_Nonnull loom_field_key_selector(size_t index);
-const char *_Nonnull loom_field_key_value(size_t index);
+typedef struct { uint8_t command; const char *_Nullable key; } LoomFieldKey;
+LoomFieldKey loom_field_key(const char *_Nonnull selector, size_t length);
 
 typedef struct { intptr_t start, length, base, font, kern, ink, strike, underline; } LoomSpanFields;
 size_t loom_span_plan(intptr_t length, const LoomSpanFields *_Nonnull marks, size_t count, LoomSpanFields *_Nonnull output, size_t capacity);
@@ -26,26 +26,34 @@ uint8_t loom_drop_action(bool copy, bool move, bool generic, bool same);
 bool loom_drop_inside(size_t index, intptr_t start, size_t count);
 intptr_t loom_drop_target(size_t index, intptr_t start, size_t count, bool same);
 bool loom_drop_removed(intptr_t start, size_t count, bool moved, size_t length);
-intptr_t loom_drop_follow(size_t start, size_t count, size_t location, size_t length, intptr_t delta);
+typedef struct {
+    intptr_t anchor, head, caret, press;
+    LoomCheckingRange marked, saved, dragged, pending, replacement;
+} LoomEditorPositions;
+LoomEditorPositions loom_editor_follow(LoomEditorPositions positions, intptr_t delta, intptr_t length, intptr_t original, bool external);
 LoomDropTransfer loom_drop_begin(size_t index, intptr_t start, size_t count, bool moving, size_t length);
 LoomDropTransfer loom_drop_reply(LoomDropTransfer step, bool accepted);
 bool loom_text_service(bool sends, bool send_ok, bool returns, bool return_ok, bool selected, bool editable);
 
-typedef struct {
-    intptr_t location, length, style;
-    double distance;
-    bool isWhitespace, isTab, isToken, hasColor, isHardBreak, blank, allowed, joins;
-} LoomShapedCluster;
 typedef struct { uint32_t value; bool opens, closes; } LoomBreakScalar;
-typedef struct { intptr_t unchanged; bool tabs; size_t count; } LoomClusterBreaks;
 typedef struct { double lower, upper; } LoomClusterWidths;
 typedef struct { intptr_t end, level, paragraph; } LoomBidiPart;
-LoomClusterBreaks loom_cluster_prepare(LoomShapedCluster *_Nonnull clusters, size_t count, size_t keptEarlier,
-                                       const uint16_t *_Nonnull units, size_t length, intptr_t offset,
-                                       const intptr_t *_Nonnull breaks, size_t total,
-                                       const LoomBreakScalar *_Nonnull fallback, size_t scalars,
-                                       const LoomBidiPart *_Nonnull parts, size_t readings,
-                                       const LoomBidiPart *_Nonnull earlier, size_t earlierReadings);
+typedef struct {
+    intptr_t location, length;
+    double advance;
+    bool hasColor;
+} LoomLabelLetter;
+typedef struct { intptr_t end, style; } LoomLabelSpan;
+typedef struct {
+    double ascent, descent, leading, gap;
+    intptr_t alike;
+    bool attached, token;
+} LoomLabelLook;
+typedef struct { uint64_t id; intptr_t unchanged; size_t count; bool tabs; } LoomLabelText;
+LoomLabelText loom_label_open(uint64_t earlier, intptr_t offset, const uint16_t *_Nullable units, size_t length,
+                              const LoomLabelLetter *_Nullable letters, size_t count, const LoomLabelSpan *_Nullable spans, size_t spanCount,
+                              const LoomLabelLook *_Nullable looks, size_t lookCount, const intptr_t *_Nullable breaks, size_t total,
+                              const LoomBreakScalar *_Nullable fallback, size_t scalars, const LoomBidiPart *_Nullable parts, size_t readings);
 typedef struct {
     double size, kern;
     bool design, name, style, markdown, truncation, sized;
@@ -80,12 +88,17 @@ typedef struct {
     size_t limit;
     bool wraps, exact, reshaped;
 } LoomLineQuestion;
-LoomLabelLine loom_label_line(const LoomShapedCluster *_Nonnull clusters, size_t count,
-                              const LoomShapedCluster *_Nullable shaped, size_t shapes,
-                              const LoomBidiPart *_Nonnull parts, size_t readings, intptr_t length, LoomLineQuestion question,
-                              intptr_t *_Nullable levels, size_t directions,
-                              LoomShapedCluster *_Nullable moved, size_t copies,
-                              LoomPlacedGlyph *_Nullable placed, size_t places);
+typedef struct { intptr_t location, length; double min, max; bool isRightToLeft, isToken; } LoomLabelRun;
+typedef struct {
+    intptr_t location, length;
+    double width, trailing, ascent, descent, leading, x, y;
+    intptr_t cutStart, cutEnd, logical;
+    size_t glyphs, runs;
+    bool containsRTL, startsRTL, isCut;
+} LoomLabelRow;
+LoomLabelLine loom_label_line(uint64_t text, LoomLineQuestion question, const LoomLabelLetter *_Nullable letters, size_t count,
+                              LoomLabelRow *_Nullable row, LoomPlacedGlyph *_Nullable placed, size_t places,
+                              LoomLabelRun *_Nullable runs, size_t room);
 
 typedef struct { intptr_t limit; uint8_t mode; bool wraps; } LoomLabelStack;
 typedef struct {
@@ -96,13 +109,28 @@ typedef struct {
     intptr_t containsAt;
     bool skipLeading;
 } LoomLabelStacking;
-typedef struct { LoomLabelMetrics line; size_t count; intptr_t start, end; } LoomLabelClip;
 
 #define LOOM_LABEL_WHOLE 1u
 #define LOOM_LABEL_LAST 2u
 #define LOOM_LABEL_FIT 3u
 
 LoomLabelStacking loom_label_stack(LoomLabelStack stack, uint8_t alignment, double height, double spacing, double lift);
+typedef struct {
+    intptr_t start, length;
+    double width, height, spacing, lift;
+    LoomLabelStack stack;
+    uint8_t alignment, truncation;
+} LoomLabelAsk;
+typedef struct { uint64_t id; intptr_t start, length; } LoomLabelMark;
+typedef struct {
+    double width, height;
+    size_t lines, glyphs, runs;
+    intptr_t wantedStart, wantedLength, markAt;
+    bool laid, truncated, wantsMark, markStyled, isShort;
+} LoomLabelLay;
+LoomLabelLay loom_label_lay(uint64_t text, LoomLabelAsk ask, LoomLabelMark mark, intptr_t wantedStart, intptr_t wantedLength,
+                            const LoomLabelLetter *_Nullable letters, size_t count, LoomLabelRow *_Nullable rows, size_t rowRoom,
+                            LoomPlacedGlyph *_Nullable placed, size_t places, LoomLabelRun *_Nullable runs, size_t runRoom);
 typedef struct {
     intptr_t start, length, id;
     double padding, trailing, header, headerWidth;
@@ -134,15 +162,8 @@ bool loom_block_advance(LoomBlockFlow *_Nonnull flow, LoomBlockOptions options, 
                         size_t count, intptr_t length, double width, bool rtl);
 
 double loom_label_lift(double height, double spacing, double cap, double referenceHeight, double referenceCap);
-LoomLabelClip loom_label_clip(const LoomShapedCluster *_Nonnull clusters, size_t count, const intptr_t *_Nonnull levels, size_t directions,
-                              const LoomShapedCluster *_Nonnull mark, size_t marks, intptr_t styles,
-                              double room, uint8_t truncation, bool rtl, intptr_t location, intptr_t length,
-                              LoomShapedCluster *_Nonnull kept, intptr_t *_Nonnull order, size_t capacity,
-                              LoomPlacedGlyph *_Nonnull placed, size_t places);
-
 typedef struct { double primary, secondary; } LoomLabelCaret;
 typedef struct { double min, max; bool found; } LoomLabelExtent;
-typedef struct { intptr_t location, length; double min, max; bool isRightToLeft, isToken; } LoomLabelRun;
 typedef struct { intptr_t character, location; bool found; } LoomLabelHit;
 bool loom_glyph_plain(uint16_t unit);
 bool loom_glyph_reuse(const char *_Nonnull text, size_t length, const intptr_t *_Nonnull borders, size_t count);
@@ -150,7 +171,6 @@ LoomLabelCaret loom_label_caret(const LoomPlacedGlyph *_Nonnull placed, size_t c
                                 intptr_t location, intptr_t length, intptr_t index);
 LoomLabelHit loom_label_character(const LoomPlacedGlyph *_Nonnull placed, size_t count, double x, intptr_t fallback);
 LoomLabelExtent loom_label_extent(const LoomPlacedGlyph *_Nonnull placed, size_t count, intptr_t location, intptr_t length);
-intptr_t loom_label_runs(const LoomPlacedGlyph *_Nonnull placed, size_t count, LoomLabelRun *_Nonnull runs);
 
 #define LOOM_TEXT_SAVE 1u
 #define LOOM_TEXT_CONFIGURE 2u
@@ -200,19 +220,21 @@ size_t loom_text_piece_spans(const LoomPieceGlyph *_Nonnull glyphs, size_t count
 typedef struct { double x, y, width, height; } LoomPieceClip;
 LoomPieceClip loom_text_piece_clip(double left, double right, double edge, double origin, double scale, double offset, double inverse, bool underline, double y, double height);
 
+typedef struct { size_t start, inserted, anchor, selected; } LoomHistoryEdit;
 typedef struct {
-    uint64_t action, discarded;
-    size_t level;
+    uint64_t stack, action, discarded;
+    size_t released, level;
     bool applying, undo, redo;
+    LoomHistoryEdit edit;
+    uint64_t text;
+    size_t bytes;
 } LoomHistoryState;
-uint64_t loom_history_new(size_t limit);
 bool loom_history_continues(uint8_t kind, uint8_t prior, intptr_t end, size_t start, size_t length, bool empty);
-LoomHistoryState loom_history_group(uint64_t id, bool begin);
-LoomHistoryState loom_history_add(uint64_t id, uint64_t owner, uint64_t action);
+LoomHistoryState loom_history_group(uint64_t id, size_t limit, bool begin);
+LoomHistoryState loom_history_add(uint64_t id, size_t limit, uint64_t owner, uint64_t action, LoomHistoryEdit edit,
+                                  const char *_Nullable text, size_t bytes, const size_t *_Nonnull runs, size_t count);
 LoomHistoryState loom_history_remove(uint64_t id, uint64_t owner);
-LoomHistoryState loom_history_start(uint64_t id, bool undo);
-LoomHistoryState loom_history_next(uint64_t id);
-uint64_t loom_history_discarded(uint64_t id);
+LoomHistoryState loom_history_next(uint64_t id, bool undo);
 
 typedef struct { size_t old_start, old_end, new_start, new_end; } LoomTextWindow;
 
