@@ -42,6 +42,7 @@ fn the_count_is_utf16_units_and_a_cluster_stays_whole() {
         (3, "ab😀", "ab"),
         (4, "ab😀c", "ab😀"),
         (1, "😀", ""),
+        (0, "👩‍👩‍👧👍🏽e\u{301}", "👩‍👩‍👧👍🏽e\u{301}"),
     ] {
         assert_eq!(pasted("", 0, limit, text).0, after, "{limit} {text}");
     }
@@ -65,6 +66,15 @@ fn composing_text_waits_and_the_commit_cuts_the_end() {
     assert_eq!((field.edit.text(), field.edit.caret()), ("a中国b", 3));
     field.edit.undo();
     assert_eq!(field.edit.text(), "abcd");
+}
+
+#[test]
+fn composing_past_the_end_of_a_full_field_is_cut_on_commit_and_the_caret_stays_inside() {
+    let mut field = field("abcd", 4);
+    field.event(&FixtureCharacters, Some(1), FieldInput::Compose { text: "zz", cursor: 1 }).unwrap();
+    assert_eq!((field.edit.text(), field.edit.marked()), ("abcdzz", Some(4..6)));
+    field.event(&FixtureCharacters, Some(1), FieldInput::Commit { text: "中国", cursor: 1 }).unwrap();
+    assert_eq!((field.edit.text(), field.edit.caret(), field.edit.marked(), field.edit.undo_depth()), ("abcd", 4, None, 0));
 }
 
 #[test]
