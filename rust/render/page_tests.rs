@@ -6006,6 +6006,7 @@ fn a_search_field_tells_its_letters_at_rest_while_it_still_slides() {
 
 #[test]
 fn a_field_tells_each_word_of_a_text_without_spaces() {
+    use super::super::desktop_field::laid_speech;
     use loom_render::{
         page_text::{field::TextEdit, field_display::FieldUpdate},
         runtime::{PageEvent, PageInput, SlotId, StateInput, TimedInput},
@@ -6013,7 +6014,7 @@ fn a_field_tells_each_word_of_a_text_without_spaces() {
     let hex = "4c4f4f4d0400030001740446696e64000101050000000001240003210005022502000a00039003000000000700";
     let bytes: Vec<_> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
     let _guard = media::tests::exclusive();
-    let _capture = Capture::open(200., 40., 1.).unwrap();
+    let mut capture = Capture::open(200., 40., 1.).unwrap();
     let mut measure = DesktopMeasurer::new(1.);
     let mut surface = PageSurface { viewport: Size { width: 200., height: 40. }, accessibility: true, ..Default::default() };
     let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut measure).unwrap();
@@ -6025,9 +6026,15 @@ fn a_field_tells_each_word_of_a_text_without_spaces() {
         let update = PageInput::Field(FieldUpdate { identity, edit: &edit, key_window: true });
         let inputs = [PageInput::Focus(Some(0)), update].map(|event| TimedInput { time: surface.now, event });
         let (snapshot, _) = page.step_inputs(&[PageEvent::Set(SlotId(0), StateInput::Text(text))], &inputs, surface, &mut measure, |_, _, _| unreachable!()).unwrap();
-        native.proof_scene(&snapshot).unwrap();
-        for native in [&native, &NativePage::default()] {
-            let told = native.field_speech(&snapshot, 0).unwrap().unwrap();
+        let scene = native.proof_scene(&snapshot).unwrap();
+        capture.render(scene.revision(), Input::Runtime(scene.frame())).unwrap();
+        let field = snapshot.spoken_field(0).unwrap().unwrap();
+        let ways = [
+            native.field_speech(&snapshot, 0).unwrap(),
+            NativePage::default().field_speech(&snapshot, 0).unwrap(),
+            laid_speech(snapshot.layout, identity, &field),
+        ];
+        for told in ways.map(Option::unwrap) {
             assert_eq!(told.runs.runs().flat_map(|run| run.words.to_vec()).collect::<Vec<_>>(), words, "{text}");
         }
     }

@@ -396,6 +396,13 @@ pub(in crate::desktop) fn speech(resources: &dyn Bindings, layer: &DisplayLayer,
     Some(speech)
 }
 
+pub(in crate::desktop) fn laid_speech(layout: &PageLayout, id: InstanceId, field: &SpokenField<'_>) -> Option<FieldSpeech> {
+    Laid::find(layout, id, |laid| {
+        let lines = typed_lines(&laid.rows, laid.area);
+        Shape::new(&laid.rows, &lines, &field.prefix, &field.edit).layout(laid.area, laid.align)?.speech(field.is_edited, words)
+    })
+}
+
 pub(super) fn paint(
     layout: &PageLayout,
     layer: &DisplayLayer,
@@ -411,10 +418,7 @@ pub(super) fn paint(
             let Some((field, text)) = request.other else { return laid_rows(request.layout) };
             Laid::find(request.layout, field, |laid| Some(laid.all_rows(text, 0))).unwrap_or_default()
         },
-        speech: |layout, id, field| Laid::find(layout, id, |laid| {
-            let lines = typed_lines(&laid.rows, laid.area);
-            Shape::new(&laid.rows, &lines, &field.prefix, &field.edit).layout(laid.area, laid.align)?.speech(field.is_edited, words)
-        }),
+        speech: laid_speech,
         spot: laid_spot,
         room: laid_room,
     });
