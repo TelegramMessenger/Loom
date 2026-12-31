@@ -6,7 +6,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 import LoomNavigation
-import LoomUI
+@_spi(LoomTools) import LoomUI
 
 public protocol LoomUndoing: AnyObject {
     var canUndo: Bool { get }
@@ -42,6 +42,7 @@ public final class LoomCodeEditorView: LoomHostView {
     private var offered: [LoomCompletionItem] = []
     private var isPassed = false
     private var hasRest = false
+    private var aim: Int?
     private var pendingHover: DispatchWorkItem?
     private var keys: LoomEventMonitor?
 
@@ -52,8 +53,10 @@ public final class LoomCodeEditorView: LoomHostView {
         page.onEvent = { [weak self] name, values in self?.receive(name, values) }
         addSubview(page.platformView)
         page.startSources()
+        page.platformView.onHostPrimaryPointer = { [weak self] event, point in event.type == .leftMouseDown && self?.jump(at: point, event.eventModifiers) == true }
+        page.platformView.onHostPointerMove = { [weak self] point in self?.link(at: point) }
         resize()
-        page.handle("wear", [.bool(false), Self.colors(.light)])
+        page.handle("wear", [.bool(false), Self.colors(.light), Self.colors(.light), Self.colors(.dark)])
     }
 
     deinit { pendingHover?.cancel() }
@@ -159,7 +162,7 @@ public final class LoomCodeEditorView: LoomHostView {
         guard next != ink || theme != nil else { return }
         ink = next
         page.update(context: LoomUIContext(theme: ink.theme(), localize: { $0 }), themeOnly: true)
-        page.handle("wear", [.bool(ink.isDark), Self.colors(theme ?? (ink.isDark ? .dark : .light))])
+        page.handle("wear", [.bool(ink.isDark), Self.colors(theme ?? (ink.isDark ? .dark : .light)), Self.colors(.light), Self.colors(.dark)])
     }
 
     private func takesShortcut(_ event: LoomInputEvent) -> Bool {
@@ -193,6 +196,9 @@ public final class LoomCodeEditorView: LoomHostView {
             isPassed = true
             page.platformView.passEvent()
         case "hovered": hover(values.first?.asInt)
+        case "explain": showDocumentation(at: first)
+        case "aim": aim = values.first?.asInt
+        case "pictures": page.handle("draw", [.list((values.first?.asList ?? []).filter { LoomSymbolAvailability.isAvailable($0.asString ?? "") })])
         case "complete":
             let (range, items) = completions(text, cursor: first)
             offered = Array(items.prefix(Self.maximumCompletions))
@@ -210,8 +216,28 @@ public final class LoomCodeEditorView: LoomHostView {
 
     private func hover(_ offset: Int?) {
         pendingHover?.cancel()
-        pendingHover = offset.map { offset in DispatchWorkItem { [weak self] in self?.showDocumentation(at: offset) } }
+        pendingHover = offset.map { offset in DispatchWorkItem { [weak self] in self?.page.handle("look", [.int(offset)]) } }
         pendingHover.map { DispatchQueue.main.asyncAfter(deadline: .now() + Self.hoverDelay, execute: $0) }
+    }
+
+    private func declaration(at point: CGPoint, _ held: LoomModifierFlags) -> (name: NSRange, declaration: NSRange?)? {
+        guard !held.isDisjoint(with: [.command, .option]) else { return nil }
+        page.handle("aim", [.double(Double(point.x)), .double(Double(point.y))])
+        guard let aim, let (range, doc) = LoomCompletion.documentation(text, at: aim, data: indexedCompletion) else { return nil }
+        if case let .document(place)? = doc.sourceLocation { return (range, place) }
+        return (range, nil)
+    }
+
+    private func jump(at point: CGPoint, _ held: LoomModifierFlags) -> Bool {
+        guard let place = declaration(at: point, held)?.declaration else { return false }
+        page.handle("jump", [.int(place.location), .int(place.length)])
+        focus()
+        return true
+    }
+
+    private func link(at point: CGPoint?) {
+        let name = point.flatMap { declaration(at: $0, LoomView.input.modifiers) }?.name
+        page.handle("link", [.int(name?.location ?? 0), .int(name?.length ?? 0)])
     }
 
     func showDocumentation(at offset: Int) {

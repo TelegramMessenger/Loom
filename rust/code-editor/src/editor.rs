@@ -1,5 +1,4 @@
 mod draw;
-mod panel;
 mod read;
 
 use crate::buffer::{CodeBuffer, Move};
@@ -87,7 +86,9 @@ pub struct CodeEditor {
     is_dark: bool,
     is_editable: bool,
     is_focused: bool,
-    panel: panel::CodePanel,
+    link: Option<NsRange>,
+    pictures: HashMap<String, bool>,
+    themes: [HashMap<String, String>; 2],
     has_owner: bool,
 }
 
@@ -129,7 +130,9 @@ impl Default for CodeEditor {
             is_dark: false,
             is_editable: true,
             is_focused: false,
-            panel: panel::CodePanel::default(),
+            link: None,
+            pictures: HashMap::new(),
+            themes: Default::default(),
             has_owner: false,
         }
     }
@@ -137,10 +140,13 @@ impl Default for CodeEditor {
 
 impl CodeEditor {
     pub fn receive(&mut self, name: &str, values: &[Value], page: &mut EditorAnswer) -> bool {
-        if self.panel.receive(name, values, page) {
-            return true;
-        }
         let is_known = self.take(name, values, page);
+        self.follow(page);
+        is_known
+    }
+
+    /// Draws what changed and tells the host where the page has to scroll.
+    fn follow(&mut self, page: &mut EditorAnswer) {
         if std::mem::take(&mut self.is_behind) {
             self.draw(page);
         }
@@ -151,7 +157,6 @@ impl CodeEditor {
             page.set("contentHeight", Value::Double(self.content_height()));
             page.events.insert(0, ("scroll", vec![Value::string("scroll"), Value::Double(self.offset)]));
         }
-        is_known
     }
 
     fn take(&mut self, name: &str, values: &[Value], page: &mut EditorAnswer) -> bool {
@@ -167,6 +172,7 @@ impl CodeEditor {
             "worn" => {
                 self.is_dark = flag(value(0));
                 self.colors = read::colors(value(1));
+                self.themes = [read::colors(value(2)), read::colors(value(3))];
                 self.publish(page);
             }
             "known" => {
@@ -215,11 +221,41 @@ impl CodeEditor {
                     && let Some(doc) = value(2)
                 {
                     let range = self.range(value(0), value(1));
-                    self.hovered = Some(range);
-                    self.help = Some(Help { offset: range.location, signature: None });
-                    page.set("help", draw::doc_blocks(self.is_dark, &read::doc(doc)));
+                    let blocks = self.documentation(range, &read::doc(doc), text(field(Some(doc), "snippet")));
+                    self.show_help(range, blocks, page);
+                }
+            }
+            "looked" => {
+                let offset = place(value(0));
+                let marks = self.marks.marks().iter();
+                match marks.clone().find(|mark| (mark.range.location..mark.range.max()).contains(&offset)) {
+                    Some(mark) => self.show_help(mark.range, draw::problem_blocks(self.is_dark, mark), page),
+                    None => page.tell("explain", vec![Value::Int(offset as i64)]),
+                }
+            }
+            "aimed" => {
+                let y = number(value(1)) + self.offset - INSET.height;
+                let at = Point { x: number(value(0)) - GUTTER - INSET.width, y };
+                let offset = self.layout.character_at(at).filter(|_| self.buffer.syntax == Syntax::Loom);
+                page.tell("aim", vec![offset.map_or(Value::Null, |offset| Value::Int(offset as i64))]);
+            }
+            "linked" => {
+                let range = self.range(value(0), value(1));
+                let link = Some(range).filter(|range| range.length > 0);
+                if link != self.link {
+                    self.link = link;
                     self.publish(page);
                 }
+            }
+            "jumped" => {
+                self.hide_popups(page);
+                self.link = None;
+                self.buffer.select(self.range(value(0), value(1)));
+                self.moved(None, page);
+            }
+            "drawable" => {
+                self.pictures.extend(items(value(0)).iter().map(|name| (text(Some(name)).into(), true)));
+                self.publish(page);
             }
             "signed" => self.signed(place(value(0)), value(1), number(value(2)), page),
             "key" => self.key(text(value(0)), &Keys::new(items(values.last())), page),
@@ -255,6 +291,13 @@ impl CodeEditor {
             _ => return false,
         }
         true
+    }
+
+    fn show_help(&mut self, range: NsRange, blocks: Value, page: &mut EditorAnswer) {
+        self.hovered = Some(range);
+        self.help = Some(Help { offset: range.location, signature: None });
+        page.set("help", blocks);
+        self.publish(page);
     }
 
     fn range(&self, location: Option<&Value>, length: Option<&Value>) -> NsRange {
@@ -378,11 +421,13 @@ impl CodeEditor {
         let then = if selected.is_some() { Then::Nothing } else { Then::Complete };
         self.hide_popups(page);
         self.edit(then, page, |buffer| buffer.compose(text, replacing.map(range), selected.map(range)));
+        self.follow(page);
     }
 
     pub fn keep_draft(&mut self, page: &mut EditorAnswer) {
         self.buffer.keep_draft();
         self.publish(page);
+        self.follow(page);
     }
 
     /// The selection and the draft, from the start of the text.
@@ -393,6 +438,7 @@ impl CodeEditor {
 
     pub fn turn_back(&mut self, is_undo: bool, page: &mut EditorAnswer) {
         if is_undo { self.undo(page) } else { self.redo(page) }
+        self.follow(page);
     }
 
     pub fn turns_back(&self, is_undo: bool) -> bool {
@@ -907,7 +953,7 @@ impl CodeEditor {
         }
         if let Some(offset) = offset
             && self.popup.is_none()
-            && self.buffer.syntax == Syntax::Loom
+            && (self.buffer.syntax == Syntax::Loom || !self.marks.marks().is_empty())
         {
             self.awaits_hover = true;
             page.tell("hovered", vec![Value::Int(offset as i64)]);

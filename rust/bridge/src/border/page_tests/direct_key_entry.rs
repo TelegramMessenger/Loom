@@ -66,7 +66,7 @@ fn direct_key_entry_copies_a_long_selection_and_a_locked_one_takes_no_text() {
 
 #[test]
 fn the_code_editor_of_a_direct_page_takes_drafts_and_the_undo_of_the_menu() {
-    let states = "width height contentHeight rows numbers fills boxes waves swatches notes caret caretMoves selection completions completionFrame selected detail help helpFrame finding query found scrollY gutter listY"
+    let states = "width height contentHeight rows numbers fills boxes waves swatches notes pictures linked caret caretMoves selection completions completionFrame selected detail help helpFrame finding query found scrollY gutter listY"
         .split(' ').map(|name| format!("state {name} = 0\n")).collect::<String>();
     let page = shown(&format!("meta codeEditor = true\nstate text = \"\"\nstate editable = false\n{states}
         KeyEntry(text: text, selection: [0, 0]).id(\"key\").frame(width: 200, height: 300).onChange {{ emit(\"edit\", newValue) }}"), DIRECT);

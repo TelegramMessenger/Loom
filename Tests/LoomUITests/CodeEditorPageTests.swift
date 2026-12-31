@@ -82,6 +82,24 @@ final class CodeEditorPageTests: XCTestCase {
         XCTAssertEqual(editor.text, "ab\n    \nc")
     }
 
+    func testACommandClickSelectsTheDeclaration() throws {
+        editor.setText("state title = 1\nVStack { Text(title) }", language: .loom)
+        editor.focus()
+        func click(_ character: Double, _ flags: NSEvent.ModifierFlags) throws {
+            let point = editor.convert(NSPoint(x: 46 + (character + 0.5) * LoomCodeEditorView.advance, y: 37), from: host)
+            let place = editor.convert(point, to: nil)
+            for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: place, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                kind == .leftMouseDown ? host.mouseDown(with: event) : host.mouseUp(with: event)
+            }
+            host.updateNow()
+        }
+        try click(15, [])
+        XCTAssertEqual(host.selectedRange().length, 0)
+        try click(15, .command)
+        XCTAssertEqual(host.selectedRange(), NSRange(location: 6, length: 5))
+    }
+
     func testALetterInALongFileIsQuick() {
         editor.setText((0..<10_000).map { "    \"key\($0)\": [\($0), true]," }.joined(separator: "\n"), language: .json)
         editor.focus()
