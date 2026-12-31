@@ -458,3 +458,24 @@ fn interpolation_and_code_keep_their_pairs() {
     keys("Text(|)", "⌫", "Text|", Syntax::Loom);
     keys("[|]", "]", "[]|", Syntax::Json);
 }
+
+#[test]
+fn a_snippet_with_its_import_keeps_the_header_and_its_line_endings() {
+    let inserted = |source: &str, at: NsRange, library: &str, snippet: &str| {
+        let mut buffer = CodeBuffer::new(source, Syntax::Loom);
+        buffer.select(at);
+        buffer.import_library(library);
+        buffer.insert_snippet(snippet, None);
+        buffer.text()
+    };
+    for source in ["import time\nText()", "import format\nText()"] {
+        let all = NsRange::new(0, units(source).len());
+        assert_eq!(inserted(source, all, "format", "Text(format.bytes(1536))"), "import format\nText(format.bytes(1536))");
+    }
+    let end = |source: &str| NsRange::new(units(source).len(), 0);
+    let source = "import existing";
+    assert_eq!(inserted(source, end(source), "extra", "Text(\"demo\")"), "import existing\nimport extra\nText(\"demo\")");
+    let source = "import extra\r\n";
+    assert_eq!(inserted(source, end(source), "extra", "Text(\"demo\")"), "import extra\r\nText(\"demo\")");
+    assert_eq!(inserted(source, end(source), "other", "Text(\"demo\")"), "import extra\r\nimport other\r\nText(\"demo\")");
+}

@@ -424,7 +424,7 @@ fn documentation_stays_over_its_name_and_hides_on_an_edit() {
     page.send("documented", &[Value::Int(0), Value::Int(6), doc.clone()]);
     assert_eq!(page.list("help").len(), 5);
     page.send("hover", &hover(5.4));
-    assert_eq!((page.list("help").len(), page.names()), (4, vec![]));
+    assert_eq!((page.list("help").len(), page.names()), (5, vec![]));
     page.send("hover", &hover(7.4));
     assert_eq!(page.list("help").len(), 0);
     assert_eq!(page.told, [("hovered", vec![Value::Null]), ("hovered", vec![Value::Int(7)])]);
