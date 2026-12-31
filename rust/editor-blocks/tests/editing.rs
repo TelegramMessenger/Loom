@@ -143,6 +143,244 @@ fn a_selection_from_text_into_a_quote_keeps_the_quote() {
     assert_state(&editor, "'a-' quote('d')", 3);
 }
 
+#[test]
+fn a_whole_letter_is_deleted_either_way() {
+    let mut editor = editor(vec![paragraph("p", "a👍e\u{301}")], 6, 6);
+    editor.execute(Command::DeleteBackward);
+    assert_state(&editor, "'a👍'", 4);
+    editor.execute(Command::Select { anchor: 2, head: 2 });
+    editor.execute(Command::DeleteForward);
+    assert_state(&editor, "'a'", 2);
+}
+
+#[test]
+fn delete_forward_at_the_end_joins_the_next_paragraph() {
+    let mut top = editor(vec![paragraph("p", "ab"), paragraph("q", "cd")], 3, 3);
+    top.execute(Command::DeleteForward);
+    assert_state(&top, "'abcd'", 3);
+    let mut inside = editor(vec![quote(vec![paragraph("p", "ab"), paragraph("q", "cd")])], 4, 4);
+    inside.execute(Command::DeleteForward);
+    assert_state(&inside, "quote('abcd')", 4);
+}
+
+#[test]
+fn delete_in_the_first_place_of_a_cell_stays_in_the_table_until_it_is_empty() {
+    let mut full = editor(vec![paragraph("p", "a"), table(["", "b"])], 7, 7);
+    full.execute(Command::DeleteBackward);
+    assert_state(&full, "'a' table(''|'b')", 2);
+    let mut empty = editor(vec![paragraph("p", "a"), table(["", ""]), paragraph("q", "z")], 7, 7);
+    empty.execute(Command::DeleteBackward);
+    assert_state(&empty, "'a' 'z'", 4);
+}
+
+#[test]
+fn return_on_an_empty_list_item_goes_up_a_level_and_then_leaves_the_list() {
+    let mut editor = editor(vec![item("p", "", 1)], 1, 1);
+    let enter = Command::Return { leaving_block: false };
+    editor.execute(enter.clone());
+    assert_state(&editor, "-0", 1);
+    editor.execute(enter.clone());
+    assert_state(&editor, "''", 1);
+    editor.execute(enter);
+    assert_state(&editor, "'/'", 2);
+}
+
+#[test]
+fn return_on_a_blank_last_line_leaves_a_quote_and_a_code_block() {
+    let enter = Command::Return { leaving_block: false };
+    let mut quoted = editor(vec![quote(vec![paragraph("p", "a"), paragraph("q", "")])], 5, 5);
+    quoted.execute(enter.clone());
+    assert_state(&quoted, "quote('a') ''", 6);
+    let mut alone = editor(vec![quote(vec![paragraph("p", "")])], 2, 2);
+    alone.execute(enter.clone());
+    assert_state(&alone, "''", 1);
+    let code = block("code", Kind::Code { language: None, runs: run("a\n") });
+    let mut coded = editor(vec![code], 6, 6);
+    coded.execute(enter);
+    assert_state(&coded, "code::'a' ''", 8);
+}
+
+#[test]
+fn return_with_shift_leaves_a_block_for_a_new_paragraph() {
+    let leave = Command::Return { leaving_block: true };
+    let mut pulled = editor(vec![block("pull", Kind::PullQuote { runs: run("a"), author: run("") })], 1, 1);
+    pulled.execute(leave.clone());
+    assert_state(&pulled, "pull('a','') ''", 6);
+    let mut celled = editor(vec![table(["a", "b"]), paragraph("q", "c")], 4, 4);
+    celled.execute(leave);
+    assert_eq!(shape(&celled.document().blocks), "table('a'|'b') 'c'");
+    assert_eq!(celled.selection(), (15, 15));
+    assert!(!celled.can_undo());
+}
+
+#[test]
+fn delete_at_the_start_of_an_empty_block_turns_it_into_a_paragraph() {
+    let code = block("code", Kind::Code { language: None, runs: Vec::new() });
+    let mut coded = editor(vec![code], 4, 4);
+    coded.execute(Command::DeleteBackward);
+    assert_state(&coded, "''", 1);
+    coded.execute(Command::Undo);
+    assert_state(&coded, "code::''", 4);
+    let pull = block("pull", Kind::PullQuote { runs: Vec::new(), author: run("me") });
+    let mut pulled = editor(vec![pull], 1, 1);
+    pulled.execute(Command::DeleteBackward);
+    assert_state(&pulled, "'' 'me'", 1);
+    let mut quoted = editor(vec![quote(vec![paragraph("p", "a")])], 2, 2);
+    quoted.execute(Command::DeleteBackward);
+    assert_state(&quoted, "'a'", 1);
+}
+
+#[test]
+fn delete_removes_one_button_and_then_the_row() {
+    let row = block("row", Kind::Buttons { buttons: vec![0, 0], alignment: ButtonAlignment::Justify });
+    let mut editor = editor(vec![paragraph("p", "a"), row], 5, 5);
+    editor.execute(Command::DeleteBackward);
+    assert_state(&editor, "'a' buttons1", 5);
+    editor.execute(Command::DeleteBackward);
+    assert_state(&editor, "'a'", 2);
+}
+
+#[test]
+fn an_empty_paragraph_after_media_goes_and_the_caret_steps_into_the_caption() {
+    let media = Media {
+        kind: MediaKind::Image,
+        media_id: "m".into(),
+        display_width: None,
+        height: None,
+        caption: run("cap"),
+        spoiler: false,
+    };
+    let mut editor = editor(vec![block("media", Kind::Media(media)), paragraph("p", "")], 9, 9);
+    editor.execute(Command::DeleteBackward);
+    assert_state(&editor, "media('cap')", 6);
+}
+
+#[test]
+fn a_checklist_box_and_a_code_language_change_in_one_step() {
+    let list = Some(List { marker: Marker::Checklist, level: 0, checked: Some(false) });
+    let checked = Paragraph { runs: run("do"), list, ..Paragraph::default() };
+    let code = Kind::Code { language: None, runs: run("x") };
+    let mut editor = editor(vec![block("i", Kind::Paragraph(checked)), block("c", code)], 8, 8);
+    editor.execute(Command::ToggleChecklist(BlockId("i".into())));
+    let Kind::Paragraph(paragraph) = &editor.document().blocks[0].kind else { panic!("a paragraph") };
+    assert_eq!(paragraph.list.and_then(|list| list.checked), Some(true));
+    editor.execute(Command::SetCodeLanguage(" rs ".into()));
+    assert_state(&editor, "-0do code:rs:'x'", 10);
+    editor.execute(Command::Undo);
+    assert_state(&editor, "-0do code::'x'", 8);
+}
+
+#[test]
+fn a_selection_with_media_is_not_quoted() {
+    let group =
+        Group { kind: GroupKind::Collage, media_ids: vec!["m".into()], caption: run("c"), spoilers: vec![false] };
+    let mut editor = editor(vec![paragraph("p", "a"), block("g", Kind::Group(group))], 1, 7);
+    let before = editor.document().clone();
+    editor.execute(Command::Quote);
+    assert_eq!(editor.document(), &before);
+    assert!(!editor.can_undo());
+}
+
+#[test]
+fn a_button_row_is_appended_aligned_and_deleted() {
+    let row = block("row", Kind::Buttons { buttons: vec![0], alignment: ButtonAlignment::Justify });
+    let mut editor = editor(vec![paragraph("p", "a"), row], 1, 1);
+    let id = BlockId("row".into());
+    editor.execute(Command::AppendButton { row: id.clone(), button: 1 });
+    assert_state(&editor, "'a' buttons2", 6);
+    editor.execute(Command::AlignButtons { row: id.clone(), alignment: ButtonAlignment::Right });
+    let Kind::Buttons { alignment, .. } = editor.document().blocks[1].kind else { panic!("a row") };
+    assert_eq!(alignment, ButtonAlignment::Right);
+    editor.execute(Command::DeleteButtonRow(id));
+    assert_state(&editor, "'a'", 2);
+}
+
+#[test]
+fn a_selected_tile_is_what_delete_takes() {
+    let group = Group {
+        kind: GroupKind::Collage,
+        media_ids: vec!["m".into(), "n".into()],
+        caption: run("c"),
+        spoilers: vec![false, true],
+    };
+    let mut editor = editor(vec![block("g", Kind::Group(group))], 0, 0);
+    let id = BlockId("g".into());
+    editor.execute(Command::ReplaceMedia { block: id.clone(), tile: Some(1), media_id: "o".into() });
+    editor.execute(Command::SelectTile { block: id, tile: 0 });
+    editor.execute(Command::DeleteBackward);
+    let Kind::Group(group) = &editor.document().blocks[0].kind else { panic!("a group") };
+    assert_eq!((group.media_ids.as_slice(), group.spoilers.as_slice()), (&["o".to_string()][..], &[true][..]));
+}
+
+#[test]
+fn an_indivisible_thing_is_replaced_or_deleted_in_its_place() {
+    let mut editor = editor(vec![paragraph("p", "ab")], 2, 2);
+    let atom = Attribute { indivisible: true, next: 0, without_link: 7, ..Attribute::default() };
+    editor.numbers_mut().register(7, atom);
+    editor.execute(Command::InsertAtom { number: Some(7), replacing: None });
+    assert_eq!(editor.number_at(2), Some(7));
+    editor.execute(Command::ReplaceAtom { at: 2, number: None });
+    assert_state(&editor, "'ab'", 2);
+    editor.execute(Command::ReplaceAtom { at: 1, number: None });
+    assert_state(&editor, "'ab'", 2);
+}
+
+const MOVEMENTS: [Movement; 8] = [
+    Movement::Left,
+    Movement::Right,
+    Movement::WordLeft,
+    Movement::WordRight,
+    Movement::ParagraphBackward,
+    Movement::ParagraphForward,
+    Movement::DocumentStart,
+    Movement::DocumentEnd,
+];
+
+fn move_by(editor: &mut Editor, movement: Movement) -> usize {
+    editor.execute(Command::Move { movement, extending: false });
+    editor.selection().1
+}
+
+#[test]
+fn paragraphs_are_the_lines_between_breaks() {
+    let mut editor = editor(vec![paragraph("p", "ab\ncd"), paragraph("q", "ef")], 5, 5);
+    assert_eq!(move_by(&mut editor, Movement::ParagraphBackward), 4);
+    assert_eq!(move_by(&mut editor, Movement::ParagraphBackward), 1);
+    assert_eq!(move_by(&mut editor, Movement::ParagraphForward), 4);
+    assert_eq!(move_by(&mut editor, Movement::ParagraphForward), 8);
+}
+
+#[test]
+fn a_word_is_deleted_no_further_than_the_line() {
+    let mut editor = editor(vec![paragraph("p", "one two\nsix")], 8, 8);
+    editor.execute(Command::DeleteTo { movement: Movement::WordLeft, forward: false });
+    assert_state(&editor, "'one /six'", 5);
+    editor.execute(Command::DeleteTo { movement: Movement::WordRight, forward: true });
+    assert_state(&editor, "'one six'", 5);
+    assert!(editor.allows(Offer::Undo) && !editor.allows(Offer::Copy));
+}
+
+#[test]
+fn a_cancelled_composition_leaves_the_document_as_it_was() {
+    let mut editor = editor(vec![paragraph("p", "ab")], 2, 2);
+    editor.execute(Command::Mark { text: "に".into(), selected: (1, 0) });
+    assert_eq!(editor.marked(), Some((2, 1)));
+    editor.execute(Command::CancelMarked);
+    assert_eq!(editor.marked(), None);
+    assert_state(&editor, "'ab'", 2);
+}
+
+#[test]
+fn up_and_down_add_a_paragraph_past_a_block_that_traps_the_caret() {
+    let code = block("c", Kind::Code { language: None, runs: run("x") });
+    let mut editor = editor(vec![code], 4, 4);
+    let key = Vertical { down: true, place: 4, first_line: true, last_line: true, at_edge: true };
+    editor.execute(Command::Vertical(key));
+    assert_state(&editor, "code::'x' ''", 8);
+    editor.execute(Command::Vertical(Vertical { down: false, place: 4, ..key }));
+    assert_state(&editor, "'' code::'x' ''", 1);
+}
+
 /// Key presses in any order at any place: nothing panics, the selection stays inside, and undo brings back
 /// every document it came from.
 #[test]
@@ -186,21 +424,134 @@ fn any_order_of_key_presses_stays_whole_and_undoes() {
             let size = editor.document().size();
             let anchor = next(size + 1);
             let head = if next(3) == 0 { next(size + 1) } else { anchor };
-            let command = match next(8) {
-                0..=2 => Command::Select { anchor, head },
-                3 => Command::InsertText("z".into()),
-                4 => Command::InsertText(String::new()),
-                5 => Command::InsertText("\n".into()),
-                6 => Command::Undo,
+            let command = match next(38) {
+                0 | 1 => Command::Select { anchor, head },
+                2 => Command::InsertText("z".into()),
+                3 => Command::InsertNewline,
+                4 => Command::Return { leaving_block: next(2) == 0 },
+                5 | 6 => Command::DeleteBackward,
+                7 => Command::DeleteForward,
+                8 => Command::SetParagraphStyle(Style::Heading1),
+                9 => Command::SetList((next(2) == 0).then_some(Marker::Checklist)),
+                10 => Command::ToggleChecklist(BlockId("i".into())),
+                11 => Command::Indent,
+                12 => Command::Outdent,
+                13 => Command::ToggleCollapsed(BlockId(["quote", "folded"][next(2)].into())),
+                14 => Command::Quote,
+                15 => Command::PullQuote,
+                16 => Command::CodeBlock,
+                17 => Command::SetCodeLanguage(["", "swift"][next(2)].into()),
+                18 => Command::Restyle(editor.selection_targets()),
+                19 => Command::InsertMedia { kind: MediaKind::Image, media_id: "m".into() },
+                20 => Command::InsertGroup { kind: GroupKind::Collage, media_ids: vec!["a".into(), "b".into()] },
+                21 => Command::RemoveMedia(BlockId(["media", "new1"][next(2)].into())),
+                22 => Command::InsertButtonRow(0),
+                23 => Command::DeleteButtonRow(BlockId("row".into())),
+                24 => Command::InsertAtom { number: Some(1), replacing: None },
+                25 => Command::InsertInlineButton(1),
+                26 => Command::ReplaceAtom { at: anchor, number: None },
+                27 => Command::SelectTile { block: BlockId("new1".into()), tile: next(2) },
+                28 => Command::Move { movement: MOVEMENTS[next(8)], extending: next(2) == 0 },
+                29 => Command::DeleteTo { movement: MOVEMENTS[next(8)], forward: next(2) == 0 },
+                30 => Command::Tab { backwards: next(2) == 0 },
+                31 => Command::Vertical(Vertical {
+                    down: next(2) == 0,
+                    place: anchor,
+                    first_line: next(2) == 0,
+                    last_line: next(2) == 0,
+                    at_edge: next(2) == 0,
+                }),
+                32 => Command::SelectWord { at: anchor },
+                33 => Command::SelectAll,
+                34 => Command::Mark { text: "にほ".into(), selected: (next(3), next(2)) },
+                35 => Command::CancelMarked,
+                36 => Command::Undo,
                 _ => Command::Redo,
             };
+            let shown = format!("{command:?}");
             editor.execute(command);
+            let shown = format!("{shown} -> {:?} {}", editor.selection(), editor.document().size());
             let (anchor, head) = editor.selection();
-            assert!(anchor.max(head) <= editor.document().size(), "round {round}");
+            assert!(anchor.max(head) <= editor.document().size(), "round {round}: {shown}");
         }
         while editor.can_undo() {
             editor.execute(Command::Undo);
         }
         assert_eq!(editor.document(), &before, "round {round}");
+    }
+}
+
+/// A cell of two columns over two cells.
+fn spanning() -> Block {
+    let mut block = table(["over", ""]);
+    let Kind::Table(table) = &mut block.kind else { unreachable!() };
+    let mut top = table.rows[0].clone();
+    top.id = BlockId("top".into());
+    top.cells.truncate(1);
+    top.cells[0].id = BlockId("wide".into());
+    top.cells[0].column_span = 2;
+    table.rows[0].cells[0].blocks = vec![paragraph("cp", "one")];
+    table.rows[0].cells[1].blocks = vec![paragraph("dp", "two")];
+    table.rows.insert(0, top);
+    block
+}
+
+fn grid(editor: &Editor) -> Vec<Vec<(u32, u32)>> {
+    let Kind::Table(table) = &editor.document().blocks[0].kind else { panic!("a table") };
+    let spans = |row: &Row| row.cells.iter().map(|cell| (cell.column_span, cell.row_span)).collect();
+    table.rows.iter().map(spans).collect()
+}
+
+fn select_columns(editor: &mut Editor, first: usize, last: usize) {
+    let table = editor.document().blocks[0].id.clone();
+    editor.execute(Command::SelectTable { table, columns: true, first, last });
+}
+
+#[test]
+fn a_column_put_under_a_wide_cell_widens_it_and_goes_with_it() {
+    let mut editor = editor(vec![spanning()], 0, 0);
+    select_columns(&mut editor, 0, 0);
+    editor.execute(Command::InsertColumn { left: false });
+    assert_eq!(grid(&editor), [vec![(3, 1)], vec![(1, 1), (1, 1), (1, 1)]]);
+    select_columns(&mut editor, 1, 1);
+    editor.execute(Command::DeleteBackward);
+    assert_eq!(grid(&editor), [vec![(2, 1)], vec![(1, 1), (1, 1)]]);
+    assert_eq!(editor.table_selection(), None);
+}
+
+#[test]
+fn every_row_selected_takes_the_table_and_leaves_a_paragraph() {
+    let mut editor = editor(vec![spanning()], 0, 0);
+    let table = editor.document().blocks[0].id.clone();
+    editor.execute(Command::SelectTable { table, columns: false, first: 0, last: 1 });
+    editor.execute(Command::DeleteForward);
+    assert_eq!(shape(&editor.document().blocks), "''");
+    editor.execute(Command::Undo);
+    assert_eq!(grid(&editor).len(), 2);
+}
+
+#[test]
+fn a_colour_goes_to_the_selected_column_and_typing_drops_the_selection() {
+    let mut editor = editor(vec![table(["a", "b"])], 0, 0);
+    select_columns(&mut editor, 1, 1);
+    let red = Color { red: 1., green: 0., blue: 0., alpha: 1. };
+    editor.execute(Command::SetCellBackground(Some(red)));
+    let Kind::Table(found) = &editor.document().blocks[0].kind else { panic!("a table") };
+    assert_eq!(found.rows[0].cells.iter().map(|cell| cell.background).collect::<Vec<_>>(), [None, Some(red)]);
+    assert!(editor.table_selection().is_some());
+    editor.execute(Command::InsertText("x".into()));
+    assert_eq!(editor.table_selection(), None);
+    // The menu needs a selection.
+    editor.execute(Command::TableMenu(TableAction::AddColumnRight));
+    assert_eq!(grid(&editor), [vec![(1, 1), (1, 1)]]);
+}
+
+#[test]
+fn a_caret_key_and_select_all_drop_the_selected_column() {
+    let mut editor = editor(vec![table(["a", "b"])], 0, 0);
+    for command in [Command::Tab { backwards: false }, Command::SelectAll] {
+        select_columns(&mut editor, 0, 0);
+        editor.execute(command);
+        assert_eq!(editor.table_selection(), None);
     }
 }

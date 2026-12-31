@@ -49,7 +49,6 @@ public enum LoomSensitivity: UInt8, CaseIterable {
     private static let reasons = allCases.map { sensitivity in
         String(decoding: (try? loom_host_reason(sensitivity.rawValue).bytes()) ?? [], as: UTF8.self)
     }
-    public var reason: String { Self.reasons[Int(rawValue)] }
 
     private static let refusals = reasons.map { " \($0), so a screen change can't use it" }
     public func refusal(_ name: String) -> String { name + Self.refusals[Int(rawValue)] }
@@ -180,7 +179,6 @@ public final class LoomCallToken {
     private var cancelled = false
     private var cancelHandlers: [() -> Void] = []
     private var timeoutWaived = false
-    weak var timeoutOwner: LoomCallToken?
     private let deliver: (Result<Value, LoomCallError>) -> Void
 
     public init(deliver: @escaping (Result<Value, LoomCallError>) -> Void) {
@@ -208,7 +206,6 @@ public final class LoomCallToken {
     }
 
     public func waiveTimeout() {
-        if let timeoutOwner { return timeoutOwner.waiveTimeout() }
         lock.lock()
         timeoutWaived = true
         lock.unlock()

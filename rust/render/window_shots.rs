@@ -45,6 +45,8 @@ mod roll;
 mod scroll_paths;
 #[path = "window_shots/shapes.rs"]
 mod shapes;
+#[path = "window_shots/spans.rs"]
+mod spans;
 #[path = "window_shots/strokes.rs"]
 mod strokes;
 #[path = "window_shots/swaps.rs"]
@@ -55,6 +57,8 @@ mod symbols;
 mod tab_lens;
 #[path = "window_shots/textures.rs"]
 mod textures;
+#[path = "window_shots/transition_sides.rs"]
+mod transition_sides;
 #[path = "window_shots/turned.rs"]
 mod turned;
 #[path = "window_shots/vector.rs"]

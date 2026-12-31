@@ -109,7 +109,6 @@ public final class TextBlock {
     let widths: [Double]
     let quotes: [QuoteBox]
     let mirrored: [Bool]
-    var speech: (text: String, turned: Bool, runs: LoomFieldTextRuns)?
     var stamp = 0 { didSet { layout.stamp = stamp } }
 
     var lines: Int { bounds.count }
@@ -121,7 +120,6 @@ public final class TextBlock {
     var descent: Double { layout.descent }
     var lineMetrics: [LoomLineMetrics] { layout.lineMetrics }
     var runsRightToLeft: Bool { layout.runsRightToLeft }
-    var isTwoWay: Bool { runsRightToLeft || mirrored.contains(true) }
     var cut: Range<Int>? { layout.cuts.last ?? nil }
     var isOutdated: Bool { loom_text_is_outdated(id) || quotes.contains { $0.title?.isOutdated == true } }
     private var insets: [Double] { layout.insets }

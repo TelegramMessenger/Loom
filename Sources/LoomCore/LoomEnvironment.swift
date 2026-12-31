@@ -1,9 +1,5 @@
 import Foundation
 
-package protocol LoomSeedObserver: AnyObject {
-    func seed(_ value: Int)
-}
-
 public protocol LoomEnvironment: AnyObject {
     var loomLocale: Locale { get }
     var loomTimeZone: TimeZone { get }

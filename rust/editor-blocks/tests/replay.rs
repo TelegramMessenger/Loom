@@ -11,10 +11,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 /// The steps of `tests/recorded` that replay today. It only grows: with more cases or more commands.
-const REPLAYED: usize = 187;
+const REPLAYED: usize = 1526;
 
 /// The key presses that answer as recorded from the recorded state before them.
-const ALONE: usize = 261;
+const ALONE: usize = 2108;
 
 /// Plays the app: it keeps what each number means, and registers it before Rust can meet it.
 #[derive(Default)]
@@ -26,6 +26,87 @@ const PLAIN: &str = r#"{"bold":false,"inlineCode":false,"italic":false,"spoiler"
     "underline":false}"#;
 
 impl App {
+    fn style(&self, name: &str) -> Style {
+        match name {
+            "heading1" => Style::Heading1,
+            "heading2" => Style::Heading2,
+            "heading3" => Style::Heading3,
+            "heading4" => Style::Heading4,
+            "heading5" => Style::Heading5,
+            "heading6" => Style::Heading6,
+            "caption" => Style::Caption,
+            "pullQuote" => Style::PullQuote,
+            _ => Style::Body,
+        }
+    }
+
+    /// The number of an emoji, a formula or a button the app puts into the text.
+    fn atom(&mut self, editor: &Editor, key: &str, thing: &Value) -> u32 {
+        let spoiler = key == "emoji"
+            && editor.typing_number().is_some_and(|number| {
+                matches!(optional(&self.format.value_of(number), "spoiler"), Some(Value::Bool(true)))
+            });
+        let value = parse(&PLAIN.replace(r#""spoiler":false"#, &format!(r#""spoiler":{spoiler}"#)));
+        let record = value.as_record().expect("attributes");
+        let mut pairs: Vec<_> = record.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+        pairs.push((key.into(), thing.clone()));
+        self.format.number_of(&Value::Record(Record::from_pairs(pairs)))
+    }
+
+    fn formula_at_selection(&self, editor: &Editor) -> Option<usize> {
+        let (anchor, head) = editor.selection();
+        let formula = |at: usize| {
+            editor.number_at(at).is_some_and(|number| optional(&self.format.value_of(number), "formula").is_some())
+        };
+        match () {
+            _ if anchor.abs_diff(head) > 1 => None,
+            _ if anchor == head && head > 0 && formula(head - 1) => Some(head - 1),
+            _ => Some(anchor.min(head)).filter(|at| formula(*at)),
+        }
+    }
+
+    /// The two steps of a format: ask the editor which runs, and send back their new numbers.
+    fn format_letters(&mut self, editor: &mut Editor, given: &Value) {
+        let (key, url) = match string(field(given, "do")) {
+            "toggle" => (string(field(given, "format")), None),
+            kind => ("link", (kind == "setLink").then(|| field(given, "url").clone())),
+        };
+        let (anchor, head) = editor.selection();
+        let on = |value: &Value| matches!(optional(value, key), Some(Value::Bool(true)));
+        if anchor == head {
+            let Some(number) = editor.typing_number() else { return };
+            if key == "link" {
+                return;
+            }
+            let value = self.format.value_of(number);
+            let next = formatted(&value, key, Some(Value::Bool(!on(&value))));
+            let number = self.format.number_of(&next);
+            *editor.numbers_mut() = self.numbers();
+            return editor.execute(Command::TypeAs(number));
+        }
+        let mut targets = editor.selection_targets();
+        let values: Vec<Value> = targets.iter().map(|target| self.format.value_of(target.number)).collect();
+        let shown = |target: &Target| key == "bold" && target.shown_bold || key == "italic" && target.shown_italic;
+        let counted: Vec<bool> = targets
+            .iter()
+            .zip(&values)
+            .filter(|(_, value)| {
+                key == "spoiler" || ["emoji", "formula", "button"].iter().all(|key| optional(value, key).is_none())
+            })
+            .map(|(target, value)| shown(target) || on(value))
+            .collect();
+        let enabled = counted.is_empty() || !counted.iter().all(|on| *on);
+        for (target, value) in targets.iter_mut().zip(&values) {
+            if shown(target) {
+                continue;
+            }
+            let set = if key == "link" { url.clone() } else { Some(Value::Bool(enabled)) };
+            target.number = self.format.number_of(&formatted(value, key, set));
+        }
+        *editor.numbers_mut() = self.numbers();
+        editor.execute(Command::Restyle(targets));
+    }
+
     fn read_blocks(&mut self, blocks: &[Value]) -> Vec<Block> {
         self.format.read_blocks(&Value::list(blocks.to_vec()))
     }
@@ -90,6 +171,17 @@ fn upright(attributes: &Value) -> Value {
     })))
 }
 
+fn all_upright(value: &Value) -> Value {
+    match value {
+        Value::List(items) => Value::list(items.iter().map(all_upright).collect()),
+        Value::Record(record) => Value::Record(Record::from_pairs(record.iter().map(|(key, item)| {
+            let item = if &**key == "attributes" { upright(item) } else { all_upright(item) };
+            (key.clone(), item)
+        }))),
+        other => other.clone(),
+    }
+}
+
 /// The recorded block as the app would register it: without what the place of the text gives, a font size
 /// of a paragraph style and the slant of a pull quote.
 fn unsized_block(value: &Value, slanted: bool) -> Value {
@@ -119,7 +211,9 @@ fn renamed(value: &Value, given: &HashSet<String>, names: &mut HashMap<String, S
         Value::List(items) => Value::list(items.iter().map(|item| renamed(item, given, names)).collect()),
         Value::Record(record) => Value::Record(Record::from_pairs(record.iter().map(|(key, value)| {
             let value = match value.as_str() {
-                Some(id) if &**key == "id" && !given.contains(id) => {
+                // Swift drops the spaces around a code language when it reads the block; the crate keeps them.
+                Some(language) if &**key == "language" => Value::string(language.trim()),
+                Some(id) if &**key == "id" && id.starts_with("new") && !given.contains(id) => {
                     let next = format!("new{}", names.len() + 1);
                     Value::string(names.entry(id.into()).or_insert(next))
                 }
@@ -148,14 +242,248 @@ fn ids(value: &Value, into: &mut HashSet<String>) {
     }
 }
 
-fn command(value: &Value) -> Option<Command> {
-    Some(match string(field(value, "do")) {
-        "select" => Command::Select { anchor: integer(field(value, "anchor")), head: integer(field(value, "head")) },
-        "insertText" => Command::InsertText(string(field(value, "text")).into()),
+/// The app's part of a format: the attributes of a run with one value changed. An emoji and a formula keep
+/// only the spoiler, a button nothing.
+fn formatted(value: &Value, key: &str, set: Option<Value>) -> Value {
+    let atom = ["emoji", "formula"].iter().any(|key| optional(value, key).is_some());
+    if optional(value, "button").is_some() || atom && key != "spoiler" {
+        return value.clone();
+    }
+    let linked = optional(value, "link").is_some();
+    let mut dropped = vec![key];
+    let mut added = Vec::new();
+    match (&set, key) {
+        (Some(_), "link") => {
+            dropped.push("underline");
+            added.push(("underline", Value::Bool(false)));
+        }
+        (None, "link") if !linked => return value.clone(),
+        (None, "link") => {
+            dropped.push("underline");
+            added.push(("underline", Value::Bool(false)));
+        }
+        (Some(Value::Bool(true)), "underline") if linked => return value.clone(),
+        (Some(Value::Bool(true)), "inlineCode") => dropped.extend(["fontSize", "fontFamily", "highlight"]),
+        _ => {}
+    }
+    added.extend(set.map(|set| (key, set)));
+    let record = without(value, &dropped);
+    let mut pairs: Vec<_> =
+        record.as_record().expect("attributes").iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+    pairs.extend(added.into_iter().map(|(key, value)| (key.into(), value)));
+    Value::Record(Record::from_pairs(pairs))
+}
+
+/// The media blocks of the top level. A `quote` that lowers it lost a media block in Swift, which the crate
+/// refuses to do: a case stops there, and the step is left out of the key presses.
+fn media(blocks: &[Value]) -> usize {
+    blocks.iter().filter(|block| string(field(block, "type")).starts_with("appMedia")).count()
+}
+
+fn loses_media(kind: &str, before: &[Value], after: &[Value]) -> bool {
+    kind == "quote" && media(after) < media(before)
+}
+
+/// The code languages of the top level. A key that changed one may have left spaces around it, which the Swift
+/// layout counts and the recorded document doesn't show, so a place after it can't be rebuilt.
+fn languages(blocks: &[Value]) -> Vec<String> {
+    let code = blocks.iter().filter(|block| string(field(block, "type")) == "code");
+    code.map(|block| optional(field(block, "value"), "language").map_or("", string).to_string()).collect()
+}
+
+fn alignment(name: &str) -> Alignment {
+    match name.to_ascii_lowercase().as_str() {
+        "left" => Alignment::Left,
+        "center" => Alignment::Center,
+        "right" => Alignment::Right,
+        _ => Alignment::Natural,
+    }
+}
+
+/// Selects what a recorded state has selected in its table. The command names the rows or columns; the block is
+/// the one of the state after it.
+fn select_table(editor: &mut Editor, block: &str, range: &Value, names: &HashMap<String, String>) {
+    let columns = optional(range, "columns");
+    let ends = list(columns.unwrap_or_else(|| field(range, "rows")));
+    let made = names.iter().find(|(_, name)| *name == block).map(|(made, _)| made.as_str());
+    editor.execute(Command::SelectTable {
+        table: BlockId(made.unwrap_or(block).into()),
+        columns: columns.is_some(),
+        first: integer(&ends[0]),
+        last: integer(&ends[1]),
+    });
+}
+
+/// The selected rows or columns as a recorded state writes them.
+fn selected(editor: &Editor, names: &HashMap<String, String>) -> Option<(String, bool, usize, usize)> {
+    let selection = editor.table_selection()?;
+    let id = selection.table.0.to_string();
+    let id = names.get(&id).cloned().unwrap_or(id);
+    Some((id, selection.columns, selection.first, selection.last))
+}
+
+fn recorded_selection(step: &Value) -> Option<(String, bool, usize, usize)> {
+    let table = optional(step, "table")?;
+    let columns = optional(table, "columns");
+    let ends = list(columns.unwrap_or_else(|| field(table, "rows")));
+    Some((string(field(table, "block")).into(), columns.is_some(), integer(&ends[0]), integer(&ends[1])))
+}
+
+/// Does what a case names; `false` for a command the crate doesn't have yet.
+fn play(editor: &mut Editor, app: &mut App, given: &Value, names: &mut HashMap<String, String>) -> bool {
+    let kind = string(field(given, "do"));
+    let id = {
+        let recorded = optional(given, "block").map_or("", string);
+        let made = names
+            .iter()
+            .find(|(made, name)| *name == recorded && made.starts_with("new"))
+            .map(|(made, _)| made.as_str());
+        BlockId(made.unwrap_or(recorded).into())
+    };
+    let strings = |key| list(field(given, key)).iter().map(|id| string(id).to_string()).collect();
+    let tile = || optional(given, "tile").filter(|tile| !tile.is_null()).map(integer);
+    let group = |name: &str| match name {
+        "slideshow" => GroupKind::Slideshow,
+        _ => GroupKind::Collage,
+    };
+    let command = match kind {
+        "select" => Command::Select { anchor: integer(field(given, "anchor")), head: integer(field(given, "head")) },
+        "insertText" => Command::InsertText(string(field(given, "text")).into()),
+        "insertNewline" => Command::InsertNewline,
+        "return" => Command::Return { leaving_block: matches!(field(given, "shift"), Value::Bool(true)) },
+        "deleteBackward" => Command::DeleteBackward,
+        "deleteForward" => Command::DeleteForward,
+        "setParagraphStyle" => Command::SetParagraphStyle(app.style(string(field(given, "style")))),
+        "setList" => Command::SetList(optional(given, "marker").filter(|marker| !marker.is_null()).map(|marker| {
+            match string(marker) {
+                "bullet" => Marker::Bullet,
+                "ordered" => Marker::Ordered,
+                _ => Marker::Checklist,
+            }
+        })),
+        "toggleChecklist" => Command::ToggleChecklist(id),
+        "indent" => Command::Indent,
+        "outdent" => Command::Outdent,
+        "toggleCollapsed" => Command::ToggleCollapsed(id),
+        "quote" => Command::Quote,
+        "pullQuote" => Command::PullQuote,
+        "codeBlock" => Command::CodeBlock,
+        "setCodeBlockLanguage" => Command::SetCodeLanguage(string(field(given, "language")).into()),
+        "insertMedia" => Command::InsertMedia {
+            kind: match string(field(given, "kind")) {
+                "video" => MediaKind::Video,
+                "audio" => MediaKind::Audio,
+                "file" => MediaKind::File,
+                "map" => MediaKind::Map,
+                _ => MediaKind::Image,
+            },
+            media_id: string(field(given, "mediaID")).into(),
+        },
+        "insertMediaGroup" => {
+            Command::InsertGroup { kind: group(string(field(given, "kind"))), media_ids: strings("mediaIDs") }
+        }
+        "addMediaToGroup" => Command::AddToGroup { block: id, media_ids: strings("mediaIDs") },
+        "setMediaGroupKind" => Command::SetGroupKind { block: id, kind: group(string(field(given, "kind"))) },
+        "convertMediaToGroup" => {
+            let kind = group(optional(given, "kind").map_or("collage", string));
+            Command::GroupFromMedia { block: id, kind, adding: strings("mediaIDs") }
+        }
+        "removeCollageTile" => Command::RemoveTile { block: id, tile: integer(field(given, "index")) },
+        "setMediaSpoiler" => Command::SetMediaSpoiler {
+            block: id,
+            tile: tile(),
+            spoiler: matches!(field(given, "spoiler"), Value::Bool(true)),
+        },
+        "removeMedia" => Command::RemoveMedia(id),
+        "insertButtonRow" => Command::InsertButtonRow(app.format.number_of(field(given, "button"))),
+        "insertInlineButton" => Command::InsertInlineButton(app.atom(editor, "button", field(given, "button"))),
+        "insertEmoji" => {
+            // The app makes the instance id, which the recorder names like the ids of blocks.
+            let instance = format!("new{}", names.len() + 1);
+            names.insert(format!("emoji{}", names.len()), instance.clone());
+            let emoji = Record::from_pairs([
+                ("altText".into(), field(given, "altText").clone()),
+                ("id".into(), field(given, "id").clone()),
+                ("instanceID".into(), Value::string(&instance)),
+            ]);
+            let number = Some(app.atom(editor, "emoji", &Value::Record(emoji)));
+            Command::InsertAtom { number, replacing: None }
+        }
+        "insertFormula" => {
+            let latex = string(field(given, "latex")).trim().to_string();
+            let number = (!latex.is_empty()).then(|| app.atom(editor, "formula", &Value::string(&latex)));
+            Command::InsertAtom { number, replacing: app.formula_at_selection(editor) }
+        }
+        "moveLeft"
+        | "moveRight"
+        | "moveWordLeft"
+        | "moveWordRight"
+        | "moveToBeginningOfDocument"
+        | "moveToEndOfDocument" => {
+            let movement = match kind {
+                "moveLeft" => Movement::Left,
+                "moveRight" => Movement::Right,
+                "moveWordLeft" => Movement::WordLeft,
+                "moveWordRight" => Movement::WordRight,
+                "moveToBeginningOfDocument" => Movement::DocumentStart,
+                _ => Movement::DocumentEnd,
+            };
+            Command::Move { movement, extending: false }
+        }
+        "insertTab" => Command::Tab { backwards: false },
+        "insertBacktab" => Command::Tab { backwards: true },
+        "selectAll" => Command::SelectAll,
+        "selectWord" => Command::SelectWord { at: integer(field(given, "at")) },
+        "selectParagraph" => Command::SelectParagraph { at: integer(field(given, "at")) },
+        "mark" => {
+            let selected = list(field(given, "selected"));
+            Command::Mark {
+                text: string(field(given, "text")).into(),
+                selected: (integer(&selected[0]), integer(&selected[1])),
+            }
+        }
+        "unmark" => Command::Unmark,
+        "insertTable" => {
+            Command::InsertTable { rows: integer(field(given, "rows")), columns: integer(field(given, "columns")) }
+        }
+        "insertTableRowAbove" => Command::InsertRow { above: true },
+        "insertTableRowBelow" => Command::InsertRow { above: false },
+        "insertTableColumnLeft" => Command::InsertColumn { left: true },
+        "insertTableColumnRight" => Command::InsertColumn { left: false },
+        "deleteTableRow" => Command::DeleteRows,
+        "deleteTableColumn" => Command::DeleteColumns,
+        "deleteTableSelection" => {
+            if matches!(field(given, "columns"), Value::Bool(true)) {
+                Command::DeleteColumns
+            } else {
+                Command::DeleteRows
+            }
+        }
+        "setColumnAlignment" => Command::SetColumnAlignment(alignment(string(field(given, "alignment")))),
+        "toggleTableBordered" => Command::ToggleTableBordered,
+        "toggleTableCompact" => Command::ToggleTableCompact,
+        "tableMenu" => Command::TableMenu(match string(field(given, "action")) {
+            "addRowAbove" => TableAction::AddRowAbove,
+            "addRowBelow" => TableAction::AddRowBelow,
+            "deleteRows" => TableAction::DeleteRows,
+            "addColumnLeft" => TableAction::AddColumnLeft,
+            "addColumnRight" => TableAction::AddColumnRight,
+            "deleteColumns" => TableAction::DeleteColumns,
+            "borders" => TableAction::ToggleBordered,
+            "compact" => TableAction::ToggleCompact,
+            other => TableAction::Align(alignment(other.trim_start_matches("align"))),
+        }),
         "undo" => Command::Undo,
         "redo" => Command::Redo,
-        _ => return None,
-    })
+        "toggle" | "setLink" | "removeLink" => {
+            app.format_letters(editor, given);
+            return true;
+        }
+        _ => return false,
+    };
+    *editor.numbers_mut() = app.numbers();
+    editor.execute(command);
+    true
 }
 
 fn flag(step: &Value, key: &str) -> bool {
@@ -168,6 +496,7 @@ fn replay(name: &str, case: &str) -> Result<usize, String> {
     let mut editors: HashMap<String, Editor> = HashMap::new();
     let mut recorded: HashMap<(String, String), Value> = HashMap::new();
     let mut names = HashMap::new();
+    let mut previous: HashMap<String, Vec<Value>> = HashMap::new();
     let mut given_ids: HashMap<String, HashSet<String>> = HashMap::new();
     for (number, line) in case.lines().enumerate() {
         let step = parse(line);
@@ -189,8 +518,33 @@ fn replay(name: &str, case: &str) -> Result<usize, String> {
         }
         let editor = editors.get_mut(&doc).expect("a started document");
         if string(field(given, "do")) != "start" {
-            let Some(command) = command(given) else { return Ok(number) };
-            editor.execute(command);
+            *editor.numbers_mut() = app.numbers();
+            if loses_media(string(field(given, "do")), &previous[&doc], &expected) {
+                return Ok(number);
+            }
+            // The caret Swift sends to 0 after a new line in a quote inside a quote: the case stops there.
+            let zero = |key| integer(field(&step, key)) == 0;
+            if string(field(given, "do")) == "insertNewline"
+                && editor.selection().1 > 0
+                && zero("anchor")
+                && zero("head")
+            {
+                return Ok(number);
+            }
+            // Swift leaves composed text marked through a command of a table, where its range no longer fits: the
+            // crate ends the composition, and the case stops there.
+            let kind = string(field(given, "do"));
+            if editor.marked().is_some() && optional(&step, "marked").is_some() && kind.contains("Table")
+                || editor.marked().is_some() && kind == "tableMenu"
+            {
+                return Ok(number);
+            }
+            if kind == "selectTable" {
+                let Some(table) = optional(&step, "table") else { return Ok(number) };
+                select_table(editor, string(field(table, "block")), given, &names);
+            } else if !play(editor, &mut app, given, &mut names) {
+                return Ok(number);
+            }
         }
         let at = format!("{name}, line {}: {}", number + 1, given.text());
         let blocks = &editor.document().blocks;
@@ -200,6 +554,18 @@ fn replay(name: &str, case: &str) -> Result<usize, String> {
         if written != expected {
             let found = Value::list(written).text();
             return Err(format!("{at}\n  recorded {}\n  found    {found}", Value::list(expected).text()));
+        }
+        let (wanted, found) = (recorded_selection(&step), selected(editor, &names));
+        if wanted != found {
+            return Err(format!("{at}\n  recorded table {wanted:?}\n  found    {found:?}"));
+        }
+        previous.insert(doc.clone(), expected.clone());
+        let marked = optional(&step, "marked").map(|range| {
+            let range = list(range);
+            (integer(&range[0]), integer(&range[1]))
+        });
+        if editor.marked() != marked {
+            return Err(format!("{at}\n  recorded marked {marked:?}\n  found    {:?}", editor.marked()));
         }
         let selection = (integer(field(&step, "anchor")), integer(field(&step, "head")));
         let undo = (flag(&step, "undo"), flag(&step, "redo"));
@@ -245,8 +611,12 @@ fn every_recorded_command_the_crate_has_answers_as_swift_did() {
     println!("{replayed} steps replayed");
 }
 
-/// One key press from the recorded state before it, also after commands the crate doesn't have. Left out: undo
-/// and redo, which need the steps before, composed text, table selections, formats switched on at a bare caret,
+/// The blocks of a recorded state, its anchor and head, whether a key press can't start from it, and its
+/// selected rows or columns.
+type State = (Vec<Value>, usize, usize, bool, Option<Value>);
+
+/// One key press or table command from the recorded state before it, also after commands the crate doesn't have. Left out: undo
+/// and redo, which need the steps before, composed text, formats switched on at a bare caret,
 /// which Swift keeps outside the document, and texts where Swift has split a surrogate pair.
 #[test]
 fn every_recorded_key_press_answers_from_the_state_before_it() {
@@ -256,11 +626,14 @@ fn every_recorded_key_press_answers_from_the_state_before_it() {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         let mut app = App::default();
         let mut recorded: HashMap<(String, String), Value> = HashMap::new();
-        let mut states: HashMap<String, (Vec<Value>, usize, usize, bool)> = HashMap::new();
+        let mut states: HashMap<String, State> = HashMap::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut first_languages: HashMap<String, Vec<String>> = HashMap::new();
         for (number, line) in std::fs::read_to_string(&path).unwrap().lines().enumerate() {
             let step = parse(line);
             let doc = string(field(&step, "doc")).to_string();
-            let highest = recorded.keys().filter_map(|(_, id)| made(id)).max().unwrap_or(0);
+            let highest = seen.iter().filter_map(|id| made(id)).max().unwrap_or(0);
+            ids(&step, &mut seen);
             for block in list(field(&step, "changed")) {
                 let id = string(field(field(block, "value"), "id"));
                 recorded.insert((doc.clone(), id.into()), unsized_block(block, false));
@@ -270,14 +643,75 @@ fn every_recorded_key_press_answers_from_the_state_before_it() {
                 .map(|id| recorded[&(doc.clone(), string(id).to_string())].clone())
                 .collect();
             let (anchor, head) = (integer(field(&step, "anchor")), integer(field(&step, "head")));
-            let special = ["marked", "table", "pending"].iter().any(|key| optional(&step, key).is_some())
+            let special = ["marked", "pending"].iter().any(|key| optional(&step, key).is_some())
                 || Value::list(expected.clone()).text().contains('\u{fffd}');
             let given = field(&step, "command");
             let kind = string(field(given, "do"));
-            let key = kind == "insertText";
-            if let Some((blocks, anchor_before, head_before, special_before)) = states.get(&doc)
+            let key = [
+                "insertText",
+                "insertNewline",
+                "return",
+                "deleteBackward",
+                "deleteForward",
+                "toggle",
+                "setLink",
+                "removeLink",
+                "setList",
+                "toggleChecklist",
+                "indent",
+                "outdent",
+                "toggleCollapsed",
+                "setParagraphStyle",
+                "quote",
+                "pullQuote",
+                "codeBlock",
+                "setCodeBlockLanguage",
+                "insertMedia",
+                "insertMediaGroup",
+                "addMediaToGroup",
+                "setMediaGroupKind",
+                "convertMediaToGroup",
+                "removeCollageTile",
+                "setMediaSpoiler",
+                "removeMedia",
+                "insertButtonRow",
+                "insertInlineButton",
+                "insertEmoji",
+                "insertFormula",
+                "moveLeft",
+                "moveRight",
+                "moveWordLeft",
+                "moveWordRight",
+                "moveToBeginningOfDocument",
+                "moveToEndOfDocument",
+                "insertTab",
+                "insertBacktab",
+                "selectAll",
+                "selectWord",
+                "selectParagraph",
+                "insertTable",
+                "insertTableRowAbove",
+                "insertTableRowBelow",
+                "insertTableColumnLeft",
+                "insertTableColumnRight",
+                "deleteTableRow",
+                "deleteTableColumn",
+                "deleteTableSelection",
+                "setColumnAlignment",
+                "toggleTableBordered",
+                "toggleTableCompact",
+                "tableMenu",
+            ]
+            .contains(&kind);
+            let first = first_languages.entry(doc.clone()).or_insert_with(|| languages(&expected));
+            let hidden_spaces = kind == "moveToEndOfDocument" && *first != languages(&expected);
+            if let Some((blocks, anchor_before, head_before, special_before, table_before)) = states.get(&doc)
                 && key
+                && !hidden_spaces
                 && !special_before
+                && !loses_media(kind, blocks, &expected)
+                // Swift sends the caret to 0 after a new line in a quote inside a quote; the crate doesn't.
+                && !(kind == "insertNewline" && (anchor, head) == (0, 0) && *head_before > 0)
                 && !Value::list(expected.clone()).text().contains('\u{fffd}')
             {
                 let mut before = HashSet::new();
@@ -285,16 +719,25 @@ fn every_recorded_key_press_answers_from_the_state_before_it() {
                 let blocks = app.read_blocks(blocks);
                 let mut editor = Editor::new(app.numbers(), Document { blocks, direction: Direction::Auto });
                 editor.execute(Command::Select { anchor: *anchor_before, head: *head_before });
-                editor.execute(command(given).unwrap());
+                if let Some(table) = table_before {
+                    select_table(&mut editor, string(field(table, "block")), table, &HashMap::new());
+                    assert_eq!(editor.selection(), (*anchor_before, *head_before), "{name}, line {}", number + 1);
+                }
                 let mut names: HashMap<String, String> =
                     (1..=highest).map(|n| (format!("earlier{n}"), format!("new{n}"))).collect();
+                assert!(play(&mut editor, &mut app, given, &mut names));
                 let written: Vec<Value> = editor
                     .document()
                     .blocks
                     .iter()
                     .map(|block| renamed(&app.format.write(block), &before, &mut names))
                     .collect();
-                if written == expected && editor.selection() == (anchor, head) {
+                // Text that left a pull quote keeps its slant in Swift, which a number here never had.
+                let slant = |blocks: &[Value]| match kind {
+                    "pullQuote" => blocks.iter().map(all_upright).collect(),
+                    _ => blocks.to_vec(),
+                };
+                if slant(&written) == slant(&expected) && editor.selection() == (anchor, head) {
                     pressed += 1;
                 } else {
                     differences.push(format!(
@@ -308,7 +751,7 @@ fn every_recorded_key_press_answers_from_the_state_before_it() {
                     ));
                 }
             }
-            states.insert(doc, (expected, anchor, head, special));
+            states.insert(doc, (expected, anchor, head, special, optional(&step, "table").cloned()));
         }
     }
     assert!(differences.is_empty(), "{}", differences.join("\n"));

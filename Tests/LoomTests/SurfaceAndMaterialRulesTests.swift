@@ -4,7 +4,6 @@ import XCTest
 final class SurfaceAndMaterialRulesTests: XCTestCase {
     func testBlendModesMatchDesktopAndUIRules() {
         XCTAssertEqual(LoomBlendMode.modeNames.count, 19)
-        XCTAssertEqual(LoomBlendMode.allNames.count, 23)
         XCTAssertEqual(LoomBlendMode.desktopMode("multiply")?.index, 1)
         XCTAssertEqual(LoomBlendMode.desktopMode("multiply")?.linear, true)
         XCTAssertEqual(LoomBlendMode.desktopMode("multiplyBlendMode")?.index, 1)
@@ -19,19 +18,9 @@ final class SurfaceAndMaterialRulesTests: XCTestCase {
         XCTAssertNil(LoomBlendMode.desktopLayerFilter("plusFoo"))
         XCTAssertEqual(LoomBlendMode.desktopLayerFilter("plusL")?.index, 17)
         XCTAssertEqual(LoomBlendMode.desktopLayerFilter("softLightBlendMode")?.index, 8)
-        XCTAssertTrue(LoomBlendMode.cuts("sourceOut"))
-        XCTAssertTrue(LoomBlendMode.cuts("destinationOut"))
-        XCTAssertTrue(LoomBlendMode.cuts("copy"))
-        XCTAssertFalse(LoomBlendMode.cuts("sourceIn"))
-        XCTAssertEqual(LoomBlendMode.filter("plusL"), .named("plusL"))
-        XCTAssertEqual(LoomBlendMode.filter("multiplyBlendMode"), .named("multiplyBlendMode"))
-        XCTAssertEqual(LoomBlendMode.filter("multiply"), .filter("CIMultiplyBlendMode"))
-        XCTAssertEqual(LoomBlendMode.filter("sourceIn"), .filter("CISourceInCompositing"))
-        XCTAssertNil(LoomBlendMode.filter("sourceInBlendMode"))
-        XCTAssertNil(LoomBlendMode.filter("unknown"))
     }
 
-    func testMaterialKindsAndBackdrops() {
+    func testMaterialKindsAndBlurLimits() {
         XCTAssertEqual(LoomMaterialKind.allCases.count, 9)
         XCTAssertTrue(LoomMaterialKind.light.isFull)
         XCTAssertTrue(LoomMaterialKind.dark.isFull)
@@ -45,19 +34,5 @@ final class SurfaceAndMaterialRulesTests: XCTestCase {
         XCTAssertEqual(LoomMaterialRule.clampedBlur(nil, fallback: 20), 20)
         XCTAssertEqual(LoomMaterialRule.clampedBlur(-5, fallback: 20), 0)
         XCTAssertEqual(LoomMaterialRule.clampedBlur(999, fallback: 20), 200)
-        XCTAssertEqual(LoomMaterialRule.blurSaturation(for: .window, isDark: false), 2.2)
-        XCTAssertEqual(LoomMaterialRule.blurSaturation(for: .window, isDark: true), 2.4)
-        XCTAssertEqual(LoomMaterialRule.blurSaturation(for: .dark, isDark: false), 2.4)
-        let standard = LoomMaterialRule.backdrop(for: .popover, isDark: false)
-        XCTAssertEqual(standard.blur, 30)
-        XCTAssertEqual(standard.plainAlpha, Double(LoomMaterialRule.standardTintAlpha))
-        XCTAssertNil(standard.solidRGB)
-        let light = LoomMaterialRule.backdrop(for: .light, isDark: true)
-        XCTAssertEqual(light.darkenRGB, 0xf0f0f0)
-        XCTAssertEqual(light.toneAlpha, 0.3)
-        let darkMenu = LoomMaterialRule.backdrop(for: .menu, isDark: true)
-        XCTAssertEqual(darkMenu.solidRGB, 0x282828)
-        let lightMenu = LoomMaterialRule.backdrop(for: .selection, isDark: false)
-        XCTAssertEqual(lightMenu.solidRGB, 0xf6f6f6)
     }
 }

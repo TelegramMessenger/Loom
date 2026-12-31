@@ -5,8 +5,7 @@ import LoomCoreAnimation
 import LoomCoreAnimationCA
 
 class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, LoomImageLayerHost, LoomShaderHost, LoomGlassHost {
-    weak var hostView: LoomHost?, mediaVisibilityView: LoomHost?
-    var mediaOwnerView: LoomHost? { mediaVisibilityView ?? hostView }
+    weak var hostView: LoomHost?
     var theme: LoomTheme { didSet { themeGeneration &+= 1; suppliedWallpaper = nil } }
     var isPiece = false
     private(set) lazy var screenWallpapers = NSHashTable<Element>.weakObjects()
@@ -58,7 +57,6 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
     let followHub = LoomFollowHub()
     private(set) lazy var pausedLayers = NSHashTable<CALayer>.weakObjects()
     var createdSincePause: [CALayer] = []
-    var slideCurve: LoomCurve?
     var slideSerial = 0
     var controls: [ObjectIdentifier: Element] = [:]
     var mediaFrames: [ObjectIdentifier: (frame: CGRect, host: CALayer)] = [:]
@@ -72,13 +70,11 @@ class LoomPageLayers: LoomHostedMediaHost, LoomSurfaceHost, LoomTextLayerHost, L
             if blendingGlassGroupCount > 0 { placeGlassGroups(blendingOnly: true) }
         }
     }
-    var navigating = false
     var quietAppears = false
     var textSystem: TextSystem?
     var pagers = false
 
-    var glassPoolBox = LoomGlassPoolBox()
-    var glassPool: [LoomGlassKey: [LoomGlass]] { get { glassPoolBox.items } set { glassPoolBox.items = newValue } }
+    var glassPool: [LoomGlassKey: [LoomGlass]] = [:]
     private(set) lazy var hostedGlassPool = LoomHostedGlassPool<LoomHostedGlassSlot>()
     var glassFactory: LoomGlassFactory?, glassGroupFactory: LoomGlassGroupFactory?
     private(set) lazy var glassTierPool = LoomGlassTierPool<LoomGlassTier>()
@@ -393,8 +389,4 @@ extension LoomPageLayers: LoomPausedLayerStore {
         guard let layer = layer as? CALayer else { return }
         pausedLayers.add(layer)
     }
-}
-
-final class LoomGlassPoolBox {
-    var items: [LoomGlassKey: [LoomGlass]] = [:]
 }
