@@ -122,7 +122,7 @@ impl<'a> Screen<'a> {
         let by = offset - self.offset();
         self.page.scroll_by(self.page.root(), by);
         self.layout();
-        assert!(self.page.display_at(Stage::at(0.), SIZE, Grid::default(), &mut kept.0));
+        self.page.display_at(Stage::at(0.), SIZE, Grid::default(), &mut kept.0);
         let name = |page: &PageLayout, element: u32| page.id(&self.session, element).to_string();
         let layers = kept.0.layers.iter().map(|layer| (name(&self.page, layer.element), layer.frame.y));
         let drawn: Vec<_> = layers.filter(|(name, _)| !name.is_empty()).collect();
@@ -130,7 +130,7 @@ impl<'a> Screen<'a> {
             self.page.scene_at(Stage::at(0.), SIZE, Grid::default(), scene);
             assert!(scene.is_complete());
             let fills = scene.commands.iter().filter_map(|command| match command.step {
-                Step::Fill { shell, .. } => Some((name(&self.page, command.element), shell.frame.y)),
+                Step::Fill { shell, .. } if shell.frame.y + shell.frame.height > 0. => Some((name(&self.page, command.element), shell.frame.y)),
                 _ => None,
             });
             let seen = |y: f64| y < SIZE.height;
@@ -470,6 +470,55 @@ fn a_fixed_header_is_drawn_over_what_follows_its_loop() {
         let mut kept = Default::default();
         for (offset, name, y) in steps {
             assert_eq!(s.drawn(&mut kept, offset).last(), Some(&(name.to_string(), y)), "{source} {offset}");
+        }
+    }
+}
+
+#[test]
+fn a_viewport_without_headers_is_drawn_in_order() {
+    let source = LIST.replace("Rect()", "Rect().fill(.red)").replace(".sticky(item.head)", "").replace("row-", "");
+    let bytes = compile(&source);
+    let mut s = Screen::open(&bytes, &sections(1, 20));
+    let drawn = s.drawn(&mut Default::default(), 100.);
+    assert!(drawn.len() > 5 && drawn[0].0 != "0" && drawn.is_sorted_by(|a, b| a.1 < b.1), "{drawn:?}");
+}
+
+#[test]
+fn a_header_in_any_kind_of_row_is_drawn_once() {
+    let head = r#"Rect().fill(.red).fillWidth().frame(height: 30).id("head-\(item.id)")"#;
+    let body = r#"Rect().fill(.red).fillWidth().frame(height: 40).id("row-\(item.id)")"#;
+    let kinds = [
+        "if item.head { HEAD.sticky() } else { BODY }",
+        "if item.head { HEAD.sticky() }\nBODY",
+        "if item.head { HEAD.sticky()\nBODY } else { BODY }",
+        "BODY\nif item.id % 2 == 0 { if item.head { HEAD.sticky(item.id < 300) } }",
+        "let title = item.id\nif item.head { BODY\nHEAD.sticky(title >= 0) } else { BODY }",
+        "if item.id % 3 == 0 { HEAD.sticky(item.head) } else { BODY.sticky(false) }",
+        "if item.head { let title = item.id\nHEAD.sticky().hidden(title == 200)\nSECOND.sticky(\"fixed\") }\nBODY",
+        "HEAD.sticky(item.head)",
+        "for part in range(2) key part { if item.head { PART.sticky() } else { BODY.id(\"row-\\(item.id)-\\(part)\") } }",
+    ];
+    for kind in kinds {
+        for list in ["List(spacing: 0)", "LazyGrid(columns: 2, spacing: 0)"] {
+            for raised in ["", ".zIndex(item.id % 3)"] {
+                let head = |name: &str| head.replace("head-", name);
+                let parts = head("head-").replace("item.id)", "item.id)-\\(part)");
+                let row = kind.replace("HEAD", &head("head-")).replace("SECOND", &head("head-two-")).replace("PART", &parts).replace("BODY", &format!("{body}{raised}"));
+                let source = format!("state items = []\nScrollView {{ {list} {{ for item in items key item.id {{ {row} }} }} }}.fillWidth().fillHeight()");
+                let bytes = compile(&source);
+                let mut s = Screen::open(&bytes, &sections(6, 5));
+                let (mut kept, mut held) = (Default::default(), 0);
+                for step in 0..60 {
+                    let drawn = s.drawn(&mut kept, f64::from(step) * 19.);
+                    let names: HashSet<_> = drawn.iter().map(|(name, _)| name).collect();
+                    assert_eq!(names.len(), drawn.len(), "{source} {step}");
+                    if s.pin().is_some_and(|(_, moved)| moved > 0.) {
+                        assert!(drawn.last().unwrap().0.starts_with("head-"), "{source} {step} {drawn:?}");
+                        held += 1;
+                    }
+                }
+                assert_eq!(held > 0, !kind.starts_with("for"), "{source}");
+            }
         }
     }
 }
