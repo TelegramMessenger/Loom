@@ -11,6 +11,8 @@ mod bitmap;
 mod checks;
 mod files;
 mod html;
+#[cfg(target_os = "windows")]
+pub(super) mod host;
 mod staged;
 mod text;
 mod types;

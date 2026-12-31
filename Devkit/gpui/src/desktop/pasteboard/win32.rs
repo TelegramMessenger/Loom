@@ -1,7 +1,6 @@
-use super::{
-    Clipboard, Contents,
-    windows::{Board, System, Turn},
-};
+use super::windows::{Board, System, host::Host};
+#[cfg(test)]
+use super::{Clipboard, Contents, windows::Turn};
 use clipboard_win::raw;
 use loom_win32_shell::clipboard::{Owner, register, updated_formats, wide};
 use std::ptr;
@@ -15,9 +14,12 @@ thread_local! {
     static LOCAL: Board<Native> = const { Board::new(Native) };
 }
 
+#[cfg(test)]
 pub(super) struct Windows;
+#[cfg(test)]
 pub(super) static BOARD: Windows = Windows;
 
+#[cfg(test)]
 impl Windows {
     pub(super) fn sequence(&self) -> u32 {
         LOCAL.with(Board::sequence)
@@ -32,6 +34,7 @@ impl Windows {
     }
 }
 
+#[cfg(test)]
 impl Clipboard for Windows {
     fn formats(&self) -> Vec<String> {
         LOCAL.with(Board::formats)
@@ -46,11 +49,16 @@ impl Clipboard for Windows {
     }
 }
 
+#[cfg(test)]
 pub(super) fn clipboard() -> Option<&'static dyn Clipboard> {
     Some(&BOARD)
 }
 
-struct Native;
+pub(super) fn board() -> Option<Host<Native>> {
+    Some(Host(&LOCAL))
+}
+
+pub(super) struct Native;
 
 impl System for Native {
     type Owner = Option<Owner>;
