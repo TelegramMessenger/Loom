@@ -203,7 +203,7 @@ public final class WindowsPlatform: HostServices {
         let platform = WindowsPlatform(HostPasteboard.connect() ?? Platform.current.pasteboard, notifications: notifications, idle: { loom_idle_time() }, tray: NativeTray.shared,
                                        appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),
                                        window: HostWindowControl(), secrets: secrets(app: app, earlier: earlier), webViews: webViews(app: app),
-                                       keyboard: HostKeyboard.connect(), shortcuts: WindowsGlobalShortcuts(host: HostShortcuts(), onMain: onMain),
+                                       keyboard: HostKeyboard.connect(), shortcuts: HostShortcuts(),
                                        links: program.map { WindowsLinkHandler(executable: $0, registry: HostRegistry()) }, microphone: microphone, address: address,
                                        base: (Platform.current as? WindowsPlatform)?.base ?? Platform.current, isolatedHelpers: ProcessIsolatedBackend(directory: IsolatedHelper.programs))
         Platform.install(platform)

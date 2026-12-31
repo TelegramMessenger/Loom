@@ -566,11 +566,8 @@ static inline uint32_t loom_start_sound(const uint8_t *_Nonnull data, size_t len
 }
 void loom_sound_volume(uint32_t id, float volume);
 void loom_sound_stop(uint32_t id);
-bool loom_shortcuts_start(uint32_t id, void (*_Nonnull key)(uint32_t id, uint32_t key, uint32_t scan_code, uint32_t flags),
-                          void (*_Nonnull button)(uint32_t id, uint32_t message, uint32_t data));
+bool loom_shortcuts_observe(uint32_t id, void (*_Nonnull heard)(uint32_t id, uint32_t kind, uint32_t code, uint32_t flags));
 void loom_shortcuts_stop(uint32_t id);
-uint32_t loom_shortcuts_scan_code(uint32_t key);
-bool loom_shortcuts_key_down(uint32_t key);
 #ifndef _WIN32
 size_t loom_capture_devices(void);
 typedef struct { size_t length; bool changed; } LoomSoundRates;
