@@ -6194,36 +6194,31 @@ fn a_page_tells_what_a_wheel_and_a_finger_scroll_at_a_point() {
     const WHEEL: u8 = 1;
     const TOUCH: u8 = 2;
     const NO: u8 = 4;
-    let tall = |around: &str| format!(r#"
-        ScrollView {{ {around} Rect().frame(width: 90, height: 400) }}.frame(width: 100, height: 60)
-    "#);
+    let tall = |around: &str| format!("ScrollView {{ {around} Rect().frame(width: 90, height: 400) }}");
+    let strip = |policy: &str| format!("ScrollView(.horizontal) {{ Rect().frame(width: 400, height: 60) }}{policy}");
+    let slider = |policy: &str| tall(&format!("Slider(value: $v){policy}.frame(width: 90, height: 60)"));
     for (source, expected) in [
-        (r#"Rect().frame(width: 100, height: 60)"#.into(), 0),
-        (r#"ScrollView { Rect().frame(width: 90, height: 20) }.frame(width: 100, height: 60)"#.into(), 0),
+        ("Rect()".into(), 0),
+        ("ScrollView { Rect().frame(width: 90, height: 20) }".into(), 0),
         (tall(""), WHEEL | TOUCH),
-        (r#"HScroll { Rect().frame(width: 400, height: 60) }.frame(width: 100, height: 60)"#.into(), WHEEL | TOUCH),
-        (r#"HScroll { Rect().frame(width: 400, height: 60) }.stripWheel().frame(width: 100, height: 60)"#.into(), TOUCH),
-        (r#"HScroll { Rect().frame(width: 400, height: 60) }.stripWheel("pass").frame(width: 100, height: 60)"#.into(), WHEEL | TOUCH),
-        (r#"
-            state p = 0
-            Pager(selection: $p) { Rect() Rect() }.frame(width: 100, height: 60)
-        "#.into(), TOUCH),
-        (r#"
-            state p = 0
-            Pager(selection: $p) { Rect() Rect() }.disabled(true).frame(width: 100, height: 60)
-        "#.into(), 0),
-        (format!("{}.busy(true)", tall("").trim_end()), 0),
-        (format!("{}.swallowsScroll()", tall("").trim_end()), WHEEL | TOUCH | NO),
-        (tall(r#"Rect().frame(width: 90, height: 60).swallowsScroll()"#), WHEEL | TOUCH | NO),
-        (format!("state v = 0.5\n{}", tall(r#"Slider(value: $v).vertical().frame(width: 90, height: 60)"#)), WHEEL | TOUCH | NO),
-        (format!("state v = 0.5\n{}", tall(r#"Slider(value: $v).vertical().disabled(true).frame(width: 90, height: 60)"#)), WHEEL | TOUCH),
-        (format!("state v = 0.5\n{}", tall(r#"Slider(value: $v).frame(width: 90, height: 60)"#)), WHEEL | TOUCH),
+        (strip(""), WHEEL | TOUCH),
+        (strip(".stripWheel()"), TOUCH),
+        (strip(r#".stripWheel("pass")"#), WHEEL | TOUCH),
+        ("Pager(selection: $p) { Rect() Rect() }".into(), TOUCH),
+        ("Pager(selection: $p) { Rect() Rect() }.disabled(true)".into(), 0),
+        (tall("") + ".busy(true)", 0),
+        (tall("") + ".swallowsScroll()", WHEEL | TOUCH | NO),
+        (tall("Rect().frame(width: 90, height: 60).swallowsScroll()"), WHEEL | TOUCH | NO),
+        (slider(".vertical()"), WHEEL | TOUCH | NO),
+        (slider(".vertical().disabled(true)"), WHEEL | TOUCH),
+        (slider(""), WHEEL | TOUCH),
     ] as [(String, u8); 14] {
-        let source = format!("{}.id(\"box\")", source.trim_end());
+        let source = format!("state p = 0\nstate v = 0.5\nZStack {{ {source}.frame(width: 100, height: 60).id(\"box\") }}");
         let id = host::tests::hosted_document(&super::motion_tests::test_document(&source), 1);
         let frame = query(id, &[Input::Text("rect"), Input::Text("box"), Input::Bool(true)]).unwrap();
-        let origin = |at: usize| f64::from_le_bytes(frame[at..at + 8].try_into().unwrap());
-        let found = query(id, &[Input::Text("scrollsAt"), Input::Double(origin(0) + 50.), Input::Double(origin(8) + 30.)]);
+        let number = |at: usize| f64::from_le_bytes(frame[at..at + 8].try_into().unwrap());
+        assert_eq!([number(16), number(24)], [100., 60.], "{source}");
+        let found = query(id, &[Input::Text("scrollsAt"), Input::Double(number(0) + 50.), Input::Double(number(8) + 30.)]);
         assert_eq!(found.as_deref(), Some(&[expected][..]), "{source}");
         assert!(crate::free(id));
     }
