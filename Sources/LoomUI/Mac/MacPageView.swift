@@ -22,7 +22,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         get { super.needsLayout }
         set { super.needsLayout = newValue; if newValue, presenting { asked = true } }
     }
-    private var held: (work: DispatchWorkItem, point: CGPoint)?, windowPress: CGPoint?, pressesEntry = false
+    private var held: (work: DispatchWorkItem, point: CGPoint)?, windowPress: CGPoint?, pressesEntry = false, hoverPlace: NSPoint?
     private var base: LoomTheme, tokens: LoomDocumentTokenState
     package var makeRevealIcon: LoomRevealIconFactory?
     package var allowsRevealDirection: ((CGFloat) -> Bool)?
@@ -1061,9 +1061,9 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         tracking.forEach(addTrackingArea)
     }
 
-    @discardableResult private func pointer(_ kind: Int, _ event: NSEvent, _ extra: [LoomApp.Value]) -> Bool {
+    @discardableResult private func pointer(_ kind: Int, _ event: NSEvent, _ extra: [LoomApp.Value], at place: NSPoint? = nil) -> Bool {
         guard page?.closed == false else { return false }
-        var p = convert(event.locationInWindow, from: nil)
+        var p = convert(place ?? event.locationInWindow, from: nil)
         if kind == 3, !bounds.contains(p) { p = CGPoint(x: bounds.midX, y: bounds.midY) }
         let input: [LoomApp.Value] = [.int(kind), .double(p.x), .double(p.y)] + extra
         guard let answer = session.pointer(input, window: event.locationInWindow, flags: event.modifierFlags.rawValue, time: Date().timeIntervalSince1970, threshold: dragThreshold) else {
@@ -1172,9 +1172,13 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
     }
     package override func mouseMoved(with event: NSEvent) {
         if isCoveredByViewAbove(at: event.locationInWindow) { return hovers ? mouseExited(with: event) : () }
-        hovers = true
-        if !(tracksPointerDuringDrag && LoomView.primaryButtonDown()) { pointer(2, event, [.null, .bool(false)]) }
+        (hovers, hoverPlace) = (true, event.locationInWindow)
         onHostPointerMove?(convert(event.locationInWindow, from: nil))
+        if !(tracksPointerDuringDrag && LoomView.primaryButtonDown()) { pointer(2, event, [.null, .bool(false)]) }
+    }
+    package override func flagsChanged(with event: NSEvent) {
+        super.flagsChanged(with: event)
+        if hovers, onHostPointerMove != nil, let hoverPlace, !LoomView.primaryButtonDown() { pointer(2, event, [.null, .bool(false)], at: hoverPlace) }
     }
     package override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     package override func mouseExited(with event: NSEvent) {

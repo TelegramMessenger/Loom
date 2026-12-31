@@ -176,7 +176,10 @@ public final class LoomCodeEditorView: LoomHostView {
     }
 
     private func takesShortcut(_ event: LoomInputEvent) -> Bool {
-        guard isFocused, let window, event.eventWindow === window else { return false }
+        guard isFocused || page.value(of: "finding") == .bool(true), let window, event.eventWindow === window else { return false }
+        #if canImport(AppKit) && !LOOM_PORTABLE
+        guard event.eventModifiers.contains(.command) || event.keyCode == 49 else { return false }
+        #endif
         isPassed = false
         page.handle("press", [.int(Int(event.keyCode)), event.eventModifiers.names])
         return !isPassed

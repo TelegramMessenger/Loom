@@ -702,11 +702,13 @@ impl CodeEditor {
 
     fn shortcut(&mut self, code: i64, held: &[Value], page: &mut EditorAnswer) {
         let keys = Keys::new(held);
-        if keys.command == keys.control || keys.option || keys.shift && code != 6 {
+        let is_next = code == 5 && self.matches.is_some();
+        if keys.command == keys.control || keys.option || keys.shift && code != 6 && !is_next || !self.is_focused && !is_next {
             return page.tell("pass", Vec::new());
         }
         match code {
             1 => page.tell("save", Vec::new()),
+            5 if is_next => self.find_command("next", keys.shift, page),
             3 => self.open_find(page),
             44 => {
                 self.hide_popups(page);

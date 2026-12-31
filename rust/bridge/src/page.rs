@@ -248,9 +248,14 @@ impl LivePage {
     }
 
     #[inline(never)]
-    fn boxed(page: Box<Page<'static>>, surface: Surface, metrics: Measurements, library: std::sync::Arc<library::Library>) -> Box<Self> {
+    fn boxed(mut page: Box<Page<'static>>, surface: Surface, metrics: Measurements, library: std::sync::Arc<library::Library>) -> Box<Self> {
+        let code = code::editor(page.session());
+        if code.is_some() {
+            // The host asks the editor about shortcuts; other letters with Control belong to the text system.
+            page.set_routes_shortcut_keys(false);
+        }
         Box::new(Self {
-            code: code::editor(page.session()),
+            code,
             code_told: Default::default(),
             calls: None,
             art: queries::Art::default(),

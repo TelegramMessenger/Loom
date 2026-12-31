@@ -830,3 +830,19 @@ fn lists_in_a_small_editor_leave_the_line_under_the_caret_free() {
     list(&mut page, 1200., 900.);
     assert_eq!((side(&page, "h"), side(&page, "w"), side(&page, "list")), (288., 811., 450.));
 }
+
+#[test]
+fn the_next_match_is_found_while_the_search_field_has_the_keyboard() {
+    let mut page = Page::new("one two one two one", 0, "plain");
+    page.shortcut(5, &["cmd"], false);
+    assert_eq!(page.names(), ["pass"]);
+    page.shortcut(3, &["cmd"], false);
+    page.send("query", &[word("one")]);
+    page.edit("focus", &[("focused", Value::Bool(false))]);
+    for (held, found) in [(&["cmd"][..], "2 of 3"), (&["cmd"], "3 of 3"), (&["cmd", "shift"], "2 of 3")] {
+        page.shortcut(5, held, false);
+        assert_eq!(page.states["found"].as_str(), Some(found));
+    }
+    page.shortcut(44, &["cmd"], false);
+    assert_eq!((page.names(), page.text()), (vec!["pass"], "one two one two one"));
+}

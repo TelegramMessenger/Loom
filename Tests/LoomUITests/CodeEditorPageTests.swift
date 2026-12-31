@@ -113,6 +113,14 @@ final class CodeEditorPageTests: XCTestCase {
         XCTAssertEqual(children.first?.accessibilityLabel(), "Loom code editor")
         XCTAssertEqual(children.first?.accessibilityValue() as? String, "one\ntwo")
         XCTAssertTrue(host.accessibilityFocusedUIElement as? LoomAccessibilityElement === children.first)
+        host.doCommand(by: #selector(NSResponder.moveLeftAndModifySelection(_:)))
+        host.doCommand(by: #selector(NSResponder.moveLeftAndModifySelection(_:)))
+        let area = try XCTUnwrap(host.accessibilityFocusedUIElement as? LoomAccessibilityElement)
+        XCTAssertEqual(area.accessibilityNumberOfCharacters(), 7)
+        XCTAssertEqual(area.accessibilitySelectedTextRange(), NSRange(location: 0, length: 2))
+        XCTAssertEqual(area.accessibilitySelectedText(), "on")
+        XCTAssertEqual(area.accessibilityLine(for: 5), 1)
+        XCTAssertEqual(area.accessibilityRange(forLine: 1), NSRange(location: 4, length: 3))
     }
 
     func testKeysThatAPersonMayBindMoveAndDelete() throws {
@@ -124,6 +132,69 @@ final class CodeEditorPageTests: XCTestCase {
         }
         host.doCommand(by: #selector(NSResponder.deleteWordBackward(_:)))
         XCTAssertEqual(editor.text, "one \nthree")
+    }
+
+    private func key(_ letter: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags, plain: String? = nil) throws {
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: letter,
+                                                   charactersIgnoringModifiers: plain ?? letter, isARepeat: false, keyCode: code))
+        if !flags.contains(.command) || !window.contentView!.performKeyEquivalent(with: event) { host.keyDown(with: event) }
+        host.updateNow()
+    }
+
+    private func click(_ id: String) throws {
+        host.updateNow()
+        var spots: [CGPoint] = []
+        for y in stride(from: 4.0, to: 480, by: 8) { for x in stride(from: 4.0, to: 720, by: 8) where host.interactiveRegion(at: CGPoint(x: x, y: y))?.id == id { spots.append(CGPoint(x: x, y: y)) } }
+        let place = host.convert(try XCTUnwrap(spots.isEmpty ? nil : spots[spots.count / 2], id), to: nil)
+        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            kind == .leftMouseDown ? host.mouseDown(with: event) : host.mouseUp(with: event)
+            host.updateNow()
+        }
+    }
+
+    func testAClickOnTheListAcceptsItsRow() throws {
+        editor.setText("", language: .loom)
+        editor.focus()
+        try key("V", 9, [])
+        XCTAssertGreaterThan(editor.page.value(of: "completions")?.asList?.count ?? 0, 2)
+        try click("completion.2")
+        XCTAssertEqual(editor.page.value(of: "completions"), .list([]))
+        XCTAssertGreaterThan(editor.text.count, 1, editor.text)
+    }
+
+    func testTheSearchBarTakesClicksAndKeys() throws {
+        open("one two one two one", at: 0)
+        let found = { self.editor.page.value(of: "found")?.asString }
+        try key("f", 3, .command)
+        host.insertText("one", replacementRange: NSRange(location: NSNotFound, length: 0))
+        host.updateNow()
+        XCTAssertEqual(found(), "1 of 3")
+        try click("find.next")
+        XCTAssertEqual(found(), "2 of 3")
+        try click("find.previous")
+        XCTAssertEqual(found(), "1 of 3")
+        try key("g", 5, .command)
+        XCTAssertEqual(found(), "2 of 3")
+        try key("g", 5, [.command, .shift])
+        XCTAssertEqual(found(), "1 of 3")
+        try key("\u{1b}", 53, [])
+        XCTAssertEqual(editor.page.value(of: "finding"), .bool(false))
+        try key("f", 3, .command)
+        try click("find.close")
+        XCTAssertEqual(editor.page.value(of: "finding"), .bool(false))
+    }
+
+    func testControlKeysMoveAndDeleteAsInEveryMacField() throws {
+        open("one two\nthree", at: 0)
+        for (letter, code, control, place) in [("e", 14, "\u{5}", 7), ("a", 0, "\u{1}", 0), ("f", 3, "\u{6}", 1), ("n", 45, "\u{e}", 9), ("p", 35, "\u{10}", 1), ("b", 11, "\u{2}", 0)] as [(String, UInt16, String, Int)] {
+            try key(control, code, .control, plain: letter)
+            XCTAssertEqual(host.selectedRange(), NSRange(location: place, length: 0), letter)
+        }
+        try key("\u{4}", 2, .control, plain: "d")
+        XCTAssertEqual(editor.text, "ne two\nthree")
+        try key("\u{b}", 40, .control, plain: "k")
+        XCTAssertEqual(editor.text, "\nthree")
     }
 
     func testLettersOfShortcutsAreTypedAsText() throws {
@@ -158,11 +229,16 @@ final class CodeEditorPageTests: XCTestCase {
         func press(_ flags: NSEvent.ModifierFlags) throws {
             host.flagsChanged(with: try XCTUnwrap(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)))
         }
-        host.onHostPointerMove?(CGPoint(x: 46 + 15.5 * LoomCodeEditorView.advance, y: 37))
+        let place = host.convert(CGPoint(x: 46 + 15.5 * LoomCodeEditorView.advance, y: 37), to: nil)
+        host.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: place, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)))
         try press(.command)
         XCTAssertEqual(editor.page.value(of: "linked"), .bool(true))
+        host.updateNow()
+        XCTAssertTrue(NSCursor.current === NSCursor.pointingHand)
         try press([])
+        host.updateNow()
         XCTAssertEqual(editor.page.value(of: "linked"), .bool(false))
+        XCTAssertTrue(NSCursor.current === NSCursor.iBeam)
     }
 
     func testALetterInALongFileIsQuick() {

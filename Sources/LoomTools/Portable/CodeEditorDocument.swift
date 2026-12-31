@@ -156,7 +156,7 @@ enum CodeEditorDocument {
                 FindButton("chevron.down", "Next match", "next")
                 FindButton("xmark", "Close find", "close")
             }.padding(h: 8, v: 5).frame(width: min(340, width)).background(.card).cornerRadius(9).border(.separator, 1)
-                .shadow(color: "#00000040", radius: 12, y: 4).offset(x: max(0, width - 352), y: 8).id("find")
+                .shadow(color: "#00000040", radius: 12, y: 4).offset(x: max(0, width - 352), y: 8).aboveNatives().id("find")
         }
 
         if count(completions) > 0 {
@@ -184,14 +184,14 @@ enum CodeEditorDocument {
                     ScrollView { Blocks(detail).padding(12) }.frame(width: completionFrame.w - completionFrame.list - 1, height: completionFrame.h).id("detail")
                 }
             }.frame(width: completionFrame.w, height: completionFrame.h).background(.card).cornerRadius(9).border(.separator, 1)
-                .shadow(color: "#00000040", radius: 12, y: 4).offset(x: completionFrame.x, y: completionFrame.y).id("popup")
+                .shadow(color: "#00000040", radius: 12, y: 4).offset(x: completionFrame.x, y: completionFrame.y).aboveNatives().id("popup")
         }
 
         if count(help) > 0 {
             ScrollView {
                 Blocks(help).padding(10).fillWidth().geometry($helpSize).onChange { emit("measured", newValue.height) }.id("help.content")
             }.frame(width: helpFrame.w, height: helpFrame.h).background(.card).cornerRadius(9).border(.separator, 1)
-                .shadow(color: "#00000040", radius: 12, y: 4).offset(x: helpFrame.x, y: helpFrame.y).id("help")
+                .shadow(color: "#00000040", radius: 12, y: 4).offset(x: helpFrame.x, y: helpFrame.y).aboveNatives().id("help")
         }
     }.frame(width: width, height: height).background(.editorBg)
     """#
