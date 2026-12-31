@@ -1,9 +1,12 @@
 use super::{
     super::{
         Board, System,
+        bitmap::{self, MAXIMUM_PIXELS},
+        files::encode_files,
+        html::encode_html,
         staged::{Copy, Desk, Picture},
         text::encode_unicode,
-        types::{self, CONCEALED, FILE_NAMES, FILE_URL, HTML, PNG, RTF, STRING, URL},
+        types::{self, CONCEALED, FILE_NAMES, FILE_URL, HTML, JPEG, PNG, RTF, STRING, URL},
     },
     Fake, board, held, hold,
 };
@@ -457,4 +460,452 @@ fn narrow_text_is_read_in_the_system_code_page_when_it_is_not_utf8() {
     assert_eq!(desk.text(STRING).as_deref(), Some("café"));
     another(&board, &[("CF_TEXT", b"A\r\nB\0")]);
     assert_eq!(desk.text(STRING).as_deref(), Some("A\nB"));
+}
+
+fn plain(size: usize, width: i32, height: i32, bits: u32, compression: u32, masks: &[u32], rows: &[u8]) -> Vec<u8> {
+    let words = [&[size as u32, width as u32, height as u32, 1 | bits << 16, compression, 0, 0, 0, 0, 0][..], masks].concat();
+    let mut bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    bytes.resize(size.max(bytes.len()), 0);
+    bytes.extend_from_slice(rows);
+    bytes
+}
+
+fn converted(bytes: &[u8]) -> Option<Vec<u8>> {
+    bitmap::png(bytes, MAXIMUM_PIXELS)
+}
+
+fn reads(board: &Board<Fake>) -> usize {
+    board.system.state().reads
+}
+
+fn refuses(board: &Board<Fake>, refused: bool) {
+    board.system.state().contention = if refused { usize::MAX } else { 0 };
+}
+
+#[test]
+fn strings_and_utf8_data_produce_the_same_entries() {
+    let cases = [
+        (STRING, "Привет\r\n👋", "Привет\n👋"),
+        (HTML, "<b>hi</b>", "<b>hi</b>"),
+        (URL, "https://telegram.org", "https://telegram.org"),
+        (FILE_URL, "file:///C:/Test.txt", "file:///C:/Test.txt"),
+        (CONCEALED, "secret", "secret"),
+        (RTF, "rtf", "rtf"),
+    ];
+    for (kind, text, read) in cases {
+        let (first, second, mut one, mut two) = (board(), board(), Copy::default(), Copy::default());
+        let (mut a, mut b) = (desk(&first, &mut one), desk(&second, &mut two));
+        assert!(a.set(kind, Some(text.as_bytes())), "{kind}");
+        assert!(b.set(kind, Some(&String::from(text).into_bytes())), "{kind}");
+        assert_eq!(names(&first), names(&second));
+        assert_eq!(first.system.state().offers, second.system.state().offers);
+        assert_eq!(a.text(kind).as_deref(), Some(read), "{kind}");
+        assert_eq!(a.data(kind).as_deref(), Some(read.as_bytes()), "{kind}");
+    }
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    for kind in [STRING, HTML, URL, FILE_URL] {
+        assert!(!desk.set(kind, Some(&[0xff])), "{kind}");
+    }
+}
+
+#[test]
+fn a_picture_is_read_from_its_own_copy_and_only_in_its_first_format() {
+    let (board, mut copy) = (board(), Copy::default());
+    let desk = desk(&board, &mut copy);
+    another(&board, &[("PNG", &[1]), ("JFIF", &[1])]);
+    assert!(desk.has_picture() && !desk.has_text());
+    assert_eq!(desk.bitmap(), None);
+    assert_eq!(desk.data(PNG), Some(vec![1]));
+    assert_eq!(board.system.state().asked, [board.format("PNG").unwrap()]);
+    let before = reads(&board);
+    board.system.state().changes_when_read = true;
+    assert_eq!(desk.data(PNG), None);
+    assert_eq!(reads(&board), before + 1);
+}
+
+#[test]
+fn fallback_formats_never_read_the_next_copy() {
+    let (board, mut copy) = (board(), Copy::default());
+    let desk = desk(&board, &mut copy);
+    let dib = bitmap::write_bitmap(1, 1, &[0, 0, 0, 255]).unwrap();
+    another(&board, &[("image/jpeg", &[1])]);
+    assert!(desk.has_picture() && !desk.has_text());
+    another(&board, &[("image/jpeg", &[1]), ("CF_TEXT", b"new"), ("CF_DIB", &dib)]);
+    board.system.state().changes_when_read = true;
+    for attempt in 1..=3 {
+        match attempt {
+            1 => assert_eq!(desk.data(JPEG), None),
+            2 => assert_eq!(desk.text(STRING), None),
+            _ => assert_eq!(desk.data(PNG), None),
+        }
+        assert_eq!(reads(&board), attempt);
+    }
+    board.system.state().changes_when_read = false;
+    assert_eq!(desk.data(JPEG), Some(vec![1]));
+    assert_eq!(desk.text(STRING).as_deref(), Some("new"));
+    assert!(desk.data(PNG).is_some());
+}
+
+#[test]
+fn text_is_copied_with_windows_line_endings_and_read_back_with_plain_ones() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    let initial = board.sequence();
+    assert!(desk.write(&[(STRING, "Hello\nWorld\r\nПривет 👋\rEnd".as_bytes())]));
+    assert!(board.sequence() > initial);
+    assert!(desk.has_text());
+    assert_eq!(desk.kinds(), [STRING]);
+    assert_eq!(desk.available(&[HTML, STRING]), Some(STRING));
+    assert_eq!(desk.text(STRING).as_deref(), Some("Hello\nWorld\nПривет 👋\nEnd"));
+    assert_eq!(desk.data(STRING).as_deref(), Some("Hello\nWorld\nПривет 👋\nEnd".as_bytes()));
+    assert_eq!(held(&board, "CF_UNICODETEXT"), Some(encode_unicode("Hello\r\nWorld\r\nПривет 👋\r\nEnd")));
+    desk.declare(&[]);
+    assert!(!desk.has_text());
+    assert_eq!(desk.text(STRING), None);
+    assert!(desk.kinds().is_empty());
+    assert_eq!(desk.items(), Default::default());
+}
+
+#[test]
+fn tables_and_lists_of_office_programs_offer_their_html_beside_the_rich_text() {
+    let (board, mut copy) = (board(), Copy::default());
+    let desk = desk(&board, &mut copy);
+    let html = encode_html("<table><tr><td>a<td>b</table>");
+    for body in [r"\trowd\cellx9\intbl a\cell b\cell\row", r"{\listtext 1.\tab}a\par", r"\b a\b0\par"] {
+        let rtf = format!("{{\\rtf1 {body}}}");
+        another(&board, &[("Rich Text Format", rtf.as_bytes()), ("HTML Format", &html)]);
+        assert_eq!(desk.available(&[RTF, HTML]), Some(RTF));
+        assert_eq!(desk.kinds(), [RTF, HTML]);
+        assert_eq!(desk.data(RTF).as_deref(), Some(rtf.as_bytes()), "{body}");
+        assert_eq!(desk.data(HTML).as_deref(), Some(&b"<table><tr><td>a<td>b</table>"[..]), "{body}");
+        another(&board, &[("Rich Text Format", rtf.as_bytes())]);
+        assert_eq!(desk.kinds(), [RTF]);
+        assert_eq!(desk.data(RTF).as_deref(), Some(rtf.as_bytes()), "{body}");
+        assert_eq!(desk.data(HTML), None);
+    }
+}
+
+#[test]
+fn text_drops_one_initial_byte_order_mark_and_stops_at_nul() {
+    let (board, mut copy) = (board(), Copy::default());
+    let desk = desk(&board, &mut copy);
+    let cases = [
+        ("CF_TEXT", "line1\r\nline2", "line1\nline2"),
+        ("CF_UNICODETEXT", "visible", "visible"),
+        ("CF_TEXT", "\u{feff}\u{feff}тест\r\n👋", "\u{feff}тест\n👋"),
+        ("CF_UNICODETEXT", "\u{feff}\u{feff}a\u{feff}b", "\u{feff}a\u{feff}b"),
+        ("UniformResourceLocatorW", "\u{feff}tg://resolve?domain=telegram", "tg://resolve?domain=telegram"),
+    ];
+    for (format, text, expected) in cases {
+        let whole = format!("{text}\0hidden");
+        let bytes: Vec<u8> = if format == "CF_TEXT" { whole.into_bytes() } else { whole.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        another(&board, &[(format, &bytes)]);
+        let kind = if format == "UniformResourceLocatorW" { URL } else { STRING };
+        if kind == STRING {
+            assert!(desk.has_text());
+        }
+        assert_eq!(desk.text(kind).as_deref(), Some(expected), "{format} {text:?}");
+        assert_eq!(desk.data(kind).as_deref(), Some(expected.as_bytes()), "{format} {text:?}");
+    }
+}
+
+#[test]
+fn html_goes_round_and_malformed_headers_are_refused() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    let fragment = "<b>Привет</b> &amp; <i>Telegram</i>";
+    assert!(desk.set(HTML, Some(fragment.as_bytes())));
+    let header = String::from_utf8(held(&board, "HTML Format").unwrap()).unwrap();
+    assert!(header.starts_with("Version:0.9\r\nStartHTML:"));
+    assert!(header.contains(&format!("<!--StartFragment-->{fragment}<!--EndFragment-->")));
+    assert_eq!(desk.text(HTML).as_deref(), Some(fragment));
+    assert_eq!(desk.data(HTML).as_deref(), Some(fragment.as_bytes()));
+    let prefix = "Version:0.9\r\nStartHTML:0000000055\r\nEndHTML:0000000125\r\n";
+    let body = "<html><body><!--StartFragment--><span>ok</span><!--EndFragment--></body></html>";
+    let exact = format!("Version:0.9\r\nStartHTML:{:010}\r\nEndHTML:{:010}\r\n{body}", prefix.len(), prefix.len() + body.len());
+    another(&board, &[("HTML Format", exact.as_bytes())]);
+    assert_eq!(desk.text(HTML).as_deref(), Some("<span>ok</span>"));
+    another(&board, &[("HTML Format", b"Version:0.9\r\nStartFragment:9999\r\nEndFragment:100\r\n<html></html>")]);
+    assert_eq!(desk.text(HTML), None);
+    another(&board, &[("HTML Format", b"<em>plain</em>")]);
+    assert_eq!(desk.text(HTML).as_deref(), Some("<em>plain</em>"));
+}
+
+#[test]
+fn file_items_stay_with_one_clipboard_copy() {
+    let (board, mut copy) = (board(), Copy::default());
+    let desk = desk(&board, &mut copy);
+    let file = "file:///C:/Media/photo.jpg";
+    let files = encode_files([r"C:\Media\photo.jpg"]).unwrap();
+    another(&board, &[("CF_UNICODETEXT", &encode_unicode("caption"))]);
+    assert_eq!(desk.items().0, [STRING]);
+    assert_eq!(reads(&board), 0);
+    board.system.state().changes_when_listed = true;
+    assert_eq!(desk.items(), Default::default());
+    board.system.state().changes_when_listed = false;
+    another(&board, &[("CF_HDROP", &files)]);
+    board.system.state().changes_when_read = true;
+    assert_eq!(desk.items(), Default::default());
+    board.system.state().changes_when_read = false;
+    another(&board, &[("CF_HDROP", &files)]);
+    assert_eq!(desk.items().1, [file]);
+}
+
+#[test]
+fn a_file_list_is_written_read_and_cleared_of_dangerous_paths() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    let (first, second) = ("file:///C:/Users/Alice/Report%201.pdf", "file:///D:/Media/%D0%A4%D0%BE%D1%82%D0%BE.png");
+    let (device, root) = ("file:///C:/NUL.txt", "file:///C:/");
+    let addresses = [first, "file:///c:/users/alice/report%201.pdf", "file://server/share/secret.txt", device, "file:///C:/doc.pdf:hidden", root, second];
+    assert!(desk.write_files(&addresses, &[]));
+    assert_eq!(desk.files(), Some(vec![r"C:\Users\Alice\Report 1.pdf".into(), r"\\server\share\secret.txt".into(), r"D:\Media\Фото.png".into()]));
+    assert_eq!(desk.text(FILE_URL).as_deref(), Some(first));
+    assert_eq!(desk.items().1, [first, "file:////server/share/secret.txt", second]);
+    assert!(desk.kinds().iter().any(|kind| kind == FILE_NAMES));
+    assert!(desk.kinds().iter().any(|kind| kind == FILE_URL));
+    let paths = [r"\\.\share\x.exe", r"C:\CON", r"C:\a\..\b.txt", r"C:\Safe\note.txt", r"C:\Safe\note.txt:ads"];
+    let mut narrow = vec![0; 20];
+    narrow[0] = 20;
+    narrow.extend_from_slice(format!("{}\0\0", paths.join("\0")).as_bytes());
+    another(&board, &[("CF_HDROP", &narrow)]);
+    assert_eq!(desk.files(), Some(vec![r"C:\Safe\note.txt".into()]));
+    assert!(!desk.write_files(&[device, root], &[]));
+    assert_eq!(desk.files(), None);
+}
+
+#[test]
+fn files_on_a_share_pass_the_checks_of_local_files() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    let taken = [r"\\server\share\東京 1.txt", r"\\server\C$\docs\a.txt", "\\\\server\\share\\\u{301}b"];
+    let refused = [
+        r"\\server\share",
+        r"\\server\share\",
+        r"\\server\share\\a",
+        r"\\server\share\NUL.txt",
+        r"\\server\share\a.txt:hidden",
+        r"\\server\share\a.",
+        r"\\server\share\a ",
+        r"\\server\share\..\a",
+        r"\\server\share\a*",
+        "\\\\server\\share\\a\u{7f}",
+        r"\\server\PIPE\a",
+        r"\\server\mailslot\a",
+        r"\\.\share\a",
+        r"\\?\share\a\b",
+        r"\\\share\a\b",
+    ];
+    let mut list = vec![0; 20];
+    (list[0], list[16]) = (20, 1);
+    for path in refused.iter().chain(&taken).chain(&[r"\\SERVER\c$\DOCS\a.txt", r"\\?\UNC\server\c$\docs\A.txt"]) {
+        list.extend_from_slice(&encode_unicode(path));
+    }
+    list.extend_from_slice(&[0, 0]);
+    another(&board, &[("CF_HDROP", &list)]);
+    assert_eq!(desk.files().as_deref(), Some(&taken.map(String::from)[..]));
+    let addresses = ["file:////server/share/%E6%9D%B1%E4%BA%AC%201.txt", "file:////server/C$/docs/a.txt", "file:////server/share/%CC%81b"];
+    assert_eq!(desk.items().1, addresses);
+    for path in refused {
+        assert_eq!(encode_files([path]), None, "{path}");
+        assert!(!desk.write_files(&[&types::address(path)], &[]), "{path}");
+    }
+    assert!(desk.write_files(&addresses, &[]));
+    assert_eq!(desk.items().1, addresses);
+}
+
+#[test]
+fn files_whose_names_differ_only_in_unicode_form_stay_apart() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    let addresses = ["file:///C:/docs/%C3%A9.txt", "file:///C:/docs/e%CC%81.txt", "file:///C:/docs/E%CC%81.txt", "file:///C:/%CC%81"];
+    let expected = ["C:\\docs\\\u{e9}.txt", "C:\\docs\\e\u{301}.txt", "C:\\\u{301}"];
+    assert!(desk.write_files(&addresses, &[]));
+    let size = expected.iter().fold(22, |size, path| size + path.encode_utf16().count() * 2 + 2);
+    assert_eq!(held(&board, "CF_HDROP").map(|list| list.len()), Some(size));
+    assert_eq!(desk.files().as_deref(), Some(&expected.map(String::from)[..]));
+    assert_eq!(desk.items().1, [addresses[0], addresses[1], addresses[3]]);
+}
+
+#[test]
+fn display_p3_pictures_arrive_as_srgb_and_are_copied_in_both_formats() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    let expected = [44, 132, 202, 255, 18, 73, 111, 144];
+    assert!(desk.write_files(&[], &[Picture { width: 2, height: 1, premultiplied: Some(&expected) }]));
+    assert_eq!(held(&board, "PNG"), bitmap::encoded(2, 1, &expected));
+    assert_eq!(held(&board, "CF_DIB"), bitmap::write_bitmap(2, 1, &expected));
+}
+
+#[test]
+fn a_picture_is_copied_alone_and_together_with_a_file() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    let pixels = [255, 0, 0, 255, 0, 128, 0, 128, 0, 0, 255, 255, 255, 255, 255, 255];
+    let picture = || [Picture { width: 2, height: 2, premultiplied: Some(&pixels) }];
+    assert!(desk.write_files(&[], &picture()));
+    assert!(desk.has_picture());
+    assert_eq!(desk.available(&[PNG, STRING]), Some(PNG));
+    assert_eq!(desk.data(PNG).unwrap()[..8], SIGNATURE);
+    assert_eq!(held(&board, "CF_DIB").unwrap().len(), 40 + 2 * 2 * 4);
+    let file = "file:///C:/Users/Alice/photo.png";
+    assert!(desk.write_files(&[file], &picture()));
+    assert_eq!(desk.files(), Some(vec![r"C:\Users\Alice\photo.png".into()]));
+    assert!(desk.has_picture());
+    assert!(desk.data(PNG).is_some());
+    assert_eq!(desk.items().1.first().map(String::as_str), Some(file));
+}
+
+#[test]
+fn oversized_pictures_leave_the_previous_copy_intact() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    let unread = |width, height| [Picture { width, height, premultiplied: None }];
+    assert!(desk.write(&[(STRING, b"previous")]));
+    let count = board.sequence();
+    assert!(!desk.write_files(&[], &unread(4096, 4097)));
+    assert!(!desk.write_files(&[], &unread(8192, 8192)));
+    assert_eq!(board.sequence(), count);
+    assert_eq!(desk.text(STRING).as_deref(), Some("previous"));
+    assert!(desk.write_files(&["file:///C:/example.png"], &unread(4096, 4097)));
+    assert_eq!(names(&board), ["CF_HDROP"]);
+    assert!(!desk.write_files(&[], &unread(4096, 4096)));
+}
+
+#[test]
+fn long_pictures_are_copied_in_both_formats_and_too_large_ones_still_as_png() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    let sizes: [(usize, usize, &[&str]); 3] = [(8193, 2, &["PNG", "CF_DIB"]), (2, 8193, &["PNG", "CF_DIB"]), (32_769, 1, &["PNG"])];
+    for (width, height, formats) in sizes {
+        let pixels = vec![255; width * height * 4];
+        let picture = || [Picture { width, height, premultiplied: Some(&pixels) }];
+        assert!(desk.write_files(&["file:///C:/example.png"], &picture()));
+        assert_eq!(names(&board), [&["CF_HDROP"][..], formats].concat());
+        assert!(desk.write_files(&[], &picture()));
+        assert_eq!(names(&board), formats);
+        assert!(desk.data(PNG).is_some());
+        assert_eq!(desk.data(PNG), bitmap::encoded(width, height, &pixels));
+    }
+}
+
+#[test]
+fn bitmaps_of_24_bits_and_with_bitfields_are_read_as_png_now_or_later() {
+    let (board, mut copy) = (board(), Copy::default());
+    let desk = desk(&board, &mut copy);
+    let narrow = plain(40, 1, 2, 24, 0, &[], &[0, 0, 255, 0, 0, 255, 0, 0]);
+    another(&board, &[("CF_DIB", &narrow)]);
+    assert!(desk.has_picture());
+    assert_eq!(desk.kinds(), [PNG]);
+    let png24 = desk.data(PNG).unwrap();
+    assert_eq!(png24[..8], SIGNATURE);
+    let first = desk.bitmap().unwrap().unwrap();
+    let deep = plain(124, 1, -1, 32, 3, &[0xff, 0xff00, 0xff_0000, 0xff00_0000], &[200, 100, 50, 255]);
+    another(&board, &[("CF_DIBV5", &deep)]);
+    assert_eq!(converted(&first), Some(png24.clone()));
+    let later = desk.bitmap().unwrap().unwrap();
+    assert!(desk.data(PNG).is_some());
+    assert_eq!(converted(&later), desk.data(PNG));
+    assert_eq!(desk.data(PNG), bitmap::encoded(1, 1, &[200, 100, 50, 255]));
+    let png32 = desk.data(PNG);
+    let bad = plain(56, 1, 1, 32, 3, &[0xff_0000, 0xff_0000, 0xff], &[0, 0, 0, 255]);
+    let (plain_format, deep_format) = (board.format("CF_DIB").unwrap(), board.format("CF_DIBV5").unwrap());
+    for (offered, expected, asked) in [(&deep, &png32, vec![deep_format]), (&bad, &Some(png24.clone()), vec![deep_format, plain_format])] {
+        another(&board, &[("CF_DIB", &narrow), ("CF_DIBV5", offered)]);
+        board.system.state().asked.clear();
+        let raw = desk.bitmap().unwrap().unwrap();
+        assert_eq!(board.system.state().asked, asked);
+        another(&board, &[]);
+        assert_eq!(&converted(&raw), expected);
+    }
+    another(&board, &[("CF_DIBV5", &bad), ("CF_DIB", &narrow)]);
+    board.system.state().changes_when_read = true;
+    assert_eq!(desk.bitmap(), Some(None));
+    board.system.state().changes_when_read = false;
+    another(&board, &[("CF_DIB", &narrow), ("PNG", &png24)]);
+    assert_eq!(desk.bitmap(), None);
+}
+
+#[test]
+fn wide_and_long_screenshots_are_pasted_but_no_strip_that_the_decoder_refuses() {
+    let (board, mut copy) = (board(), Copy::default());
+    let desk = desk(&board, &mut copy);
+    let sizes: [(usize, i32, bool); 8] =
+        [(8_560, 4, true), (4, -12_000, true), (32_768, 1, true), (1, 32_768, true), (32_769, 1, false), (1, -32_769, false), (1 << 24, 1, false), (1, 1 << 24, false)];
+    for (width, height, pasted) in sizes {
+        for bits in [24, 32] {
+            let rows = height.unsigned_abs() as usize;
+            let white = vec![255; (width * bits).div_ceil(32) * 4 * rows];
+            let bitmap = plain(40, width as i32, height, bits as u32, 0, &[], &white);
+            another(&board, &[("CF_DIB", &bitmap)]);
+            let expected = pasted.then(|| bitmap::encoded(width, rows, &vec![255; width * rows * 4]).unwrap());
+            assert_eq!(desk.data(PNG), expected, "{width} x {height}");
+        }
+    }
+}
+
+#[test]
+fn a_pasted_bitmap_over_the_limit_is_halved() {
+    let (board, mut copy) = (board(), Copy::default());
+    let desk = desk(&board, &mut copy);
+    let white = vec![255; 4_097 * 4_096 * 4];
+    another(&board, &[("CF_DIB", &plain(40, 4_097, 4_096, 32, 0, &[], &white))]);
+    assert!(desk.data(PNG).is_some());
+    assert_eq!(desk.data(PNG), bitmap::encoded(2_048, 2_048, &white[..1 << 24]));
+}
+
+#[test]
+fn replacing_and_readding_formats_preserves_the_committed_order() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    assert!(desk.write(&[(STRING, b"first")]));
+    assert!(desk.set(RTF, Some(&[1])));
+    assert!(desk.set(STRING, Some(b"second")));
+    assert_eq!(names(&board), ["CF_UNICODETEXT", "Rich Text Format"]);
+    refuses(&board, true);
+    assert!(!desk.set(STRING, Some(b"blocked")));
+    refuses(&board, false);
+    assert!(desk.set(RTF, None));
+    assert_eq!(names(&board), ["CF_UNICODETEXT"]);
+    assert_eq!(desk.text(STRING).as_deref(), Some("second"));
+    assert!(desk.set(PNG, Some(&[2])));
+    assert!(desk.set(RTF, Some(&[3])));
+    assert_eq!(names(&board), ["CF_UNICODETEXT", "PNG", "Rich Text Format"]);
+}
+
+#[test]
+fn a_link_is_copied_and_a_failed_write_leaves_it_alone() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    assert!(desk.set(URL, Some(b"https://telegram.org/apps")));
+    assert_eq!(desk.text(URL).as_deref(), Some("https://telegram.org/apps"));
+    for invalid in ["javascript:alert(1)", "ms-msdt:/id", "https://example.org/a b"] {
+        assert!(!desk.set(URL, Some(invalid.as_bytes())), "{invalid}");
+    }
+    refuses(&board, true);
+    assert!(!desk.set(STRING, Some(b"blocked")));
+    refuses(&board, false);
+    assert_eq!(desk.text(URL).as_deref(), Some("https://telegram.org/apps"));
+    assert_eq!(desk.text(STRING), None);
+}
+
+#[test]
+fn rich_text_stays_beside_text_gets_the_marks_and_is_removed_and_jpeg_is_read() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    let rtf = r"{\rtf1\ansi Hello}";
+    assert!(desk.write(&[(STRING, b"Hello")]));
+    assert!(desk.set(RTF, Some(rtf.as_bytes())));
+    assert_eq!(desk.text(RTF).as_deref(), Some(rtf));
+    desk.add(&[CONCEALED]);
+    assert_eq!(held(&board, MARKS[1]), Some(vec![0; 4]));
+    assert_eq!(desk.text(STRING).as_deref(), Some("Hello"));
+    assert!(desk.set(RTF, None));
+    assert_eq!(desk.text(RTF), None);
+    assert_eq!(desk.text(STRING).as_deref(), Some("Hello"));
+    let jpeg = [0xff, 0xd8, 0xff, 0xe0];
+    another(&board, &[("image/jpeg", &jpeg)]);
+    assert!(desk.has_picture());
+    assert_eq!(desk.data(JPEG).as_deref(), Some(&jpeg[..]));
 }

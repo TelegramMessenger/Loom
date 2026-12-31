@@ -1,4 +1,4 @@
-use super::reader::Bitmap;
+use super::{MAXIMUM_PIXELS, encoded, pixels, png, reader::Bitmap, write_bitmap};
 
 const RED: [u8; 4] = [232, 12, 69, 255];
 const BLUE: [u8; 4] = [5, 103, 255, 255];
@@ -82,4 +82,108 @@ fn packed_source_is_bounded_even_when_the_destination_is_small() {
     assert!(Bitmap::new(&accepted, 1).is_some());
     let over = dib(40, 8192, 4097, 1, 0, &[RED, BLUE], &rows);
     assert!(Bitmap::new(&over, 1).is_none());
+}
+
+fn plain(size: usize, width: i32, height: i32, bits: u32, compression: u32, masks: &[u32], rows: &[u8]) -> Vec<u8> {
+    let words = [&[size as u32, width as u32, height as u32, 1 | bits << 16, compression, 0, 0, 0, 0, 0][..], masks].concat();
+    let mut bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+    bytes.resize(size.max(bytes.len()), 0);
+    bytes.extend_from_slice(rows);
+    bytes
+}
+
+fn converted(bytes: &[u8]) -> Option<Vec<u8>> {
+    png(bytes, MAXIMUM_PIXELS)
+}
+
+#[test]
+fn a_bitmap_is_written_bottom_up_as_bgra_from_sliced_pixels() {
+    let bytes = [222, 173, 190, 255, 42, 10, 255, 32, 64, 128, 128, 6, 5, 4, 0, 1, 0, 1, 1, 239];
+    let premultiplied = &bytes[3..19];
+    let mut expected = plain(40, 2, 2, 32, 0, &[], &[]);
+    expected[20..24].copy_from_slice(&16u32.to_le_bytes());
+    expected.extend_from_slice(&[0, 0, 0, 0, 255, 0, 255, 1, 10, 42, 255, 255, 255, 128, 64, 128]);
+    assert_eq!(write_bitmap(2, 2, premultiplied), Some(expected));
+    assert_eq!(write_bitmap(2, 2, &premultiplied[..15]), None);
+}
+
+#[test]
+fn a_bitmap_keeps_its_rows_in_order_across_batches() {
+    let (width, height) = (255usize, 65usize);
+    let (mut premultiplied, mut expected) = (Vec::new(), Vec::new());
+    for row in 0..height {
+        for column in 0..width {
+            premultiplied.extend_from_slice(&[row as u8, 30, column as u8, 255]);
+            expected.extend_from_slice(&[column as u8, 30, (height - 1 - row) as u8, 255]);
+        }
+    }
+    let bitmap = write_bitmap(width, height, &premultiplied).unwrap();
+    assert_eq!(bitmap[40..], expected);
+}
+
+#[test]
+fn opaque_32_bit_rows_bad_sizes_and_bad_masks() {
+    let padded = plain(40, 2, -1, 32, 0, &[], &[10, 20, 30, 0, 40, 50, 60, 0]);
+    assert_eq!(converted(&padded), encoded(2, 1, &[30, 20, 10, 255, 60, 50, 40, 255]));
+    for (width, height, count) in [(100, 100, 4), (20_000, 20_000, 4), (4096, 4097, 0)] {
+        let bitmap = [plain(40, width, height, 32, 0, &[], &[]), vec![0; count]].concat();
+        assert_eq!(converted(&bitmap), None);
+    }
+    let bad = plain(56, 1, 1, 32, 3, &[0xff_0000, 0xff_0000, 0xff], &[0, 0, 0, 255]);
+    assert_eq!(converted(&bad), None);
+}
+
+#[test]
+fn a_bitmap_over_the_limit_is_halved_and_128_megabytes_are_the_most() {
+    let bitmap = plain(40, 3, -2, 32, 0, &[], &[10, 20, 30, 0, 20, 30, 40, 0, 1, 1, 1, 0, 30, 40, 50, 0, 41, 50, 60, 0, 1, 1, 1, 0]);
+    assert!(png(&bitmap, 6).is_some());
+    assert_eq!(png(&bitmap, 6), converted(&bitmap));
+    assert_eq!(png(&bitmap, 5), encoded(1, 1, &[45, 35, 25, 255]));
+    let mut large = bitmap.clone();
+    large.resize(128 << 20, 0);
+    assert!(converted(&large).is_some());
+    large.push(0);
+    assert_eq!(converted(&large), None);
+}
+
+#[test]
+fn malformed_headers_and_pixels_are_refused() {
+    let bitmap = plain(40, 1, 1, 32, 0, &[], &[1, 2, 3, 255]);
+    assert!(converted(&bitmap).is_some());
+    assert_eq!(converted(&bitmap[..39]), None);
+    assert_eq!(converted(&bitmap[..bitmap.len() - 1]), None);
+    let cases: [(usize, u32); 10] =
+        [(0, 41), (0, 124), (4, 0), (8, 0), (8, 0x8000_0000), (4, 8193), (12, 0x0020_0002), (12, 0x0010_0001), (16, 1), (32, 257)];
+    for (offset, value) in cases {
+        let mut bad = bitmap.clone();
+        bad[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        assert_eq!(converted(&bad), None, "offset {offset}, value {value}");
+    }
+}
+
+#[test]
+fn alpha_bitfields_require_four_complete_disjoint_contiguous_masks() {
+    let mut bitmap = plain(40, 1, 1, 32, 6, &[0xff, 0xff00, 0xff_0000, 0xff00_0000], &[200, 100, 50, 128]);
+    assert!(converted(&bitmap).is_some());
+    assert_eq!(converted(&bitmap), encoded(1, 1, &[100, 50, 25, 128]));
+    assert_eq!(converted(&bitmap[..55]), None);
+    assert_eq!(converted(&bitmap[..bitmap.len() - 1]), None);
+    for (index, value) in [(40, 0), (40, 5), (52, 1), (55, 0), (55, 5), (14, 24)] {
+        let mut bad = bitmap.clone();
+        bad[index] = value;
+        assert_eq!(converted(&bad), None, "index {index}, value {value}");
+    }
+    bitmap[16] = 3;
+    assert_eq!(converted(&bitmap[..51]), None);
+}
+
+#[test]
+fn a_translucent_bitmap_comes_back_and_40_byte_bitfields_are_read() {
+    let translucent = [255, 0, 0, 255, 0, 128, 0, 128];
+    let bitmap = write_bitmap(2, 1, &translucent).unwrap();
+    assert_eq!(pixels(&bitmap, MAXIMUM_PIXELS), Some((2, 1, translucent.to_vec())));
+    assert_eq!(converted(&bitmap), encoded(2, 1, &translucent));
+    let fields = plain(40, 1, -1, 32, 3, &[0xff_0000, 0xff00, 0xff], &[10, 20, 30, 0]);
+    assert!(converted(&fields).is_some());
+    assert_eq!(converted(&fields), encoded(1, 1, &[30, 20, 10, 255]));
 }
