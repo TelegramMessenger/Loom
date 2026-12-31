@@ -728,6 +728,13 @@ struct LoomNodeFacts {
     var properties: [UInt32] = []
     var directMacPage = false
     var features: [LoomEngineFeature] = []
+    var readsImageSizes = false
+    var expressions = 0, actions = 0
+    var exclusive: [Int] = []
+    var images: [String] = [], screens: [String] = [], ids: [String] = [], roles: [String] = []
+    var events: [(String, Int)] = [], opening: [(String, Int)] = []
+    var plan: Int?
+    var program: [UInt8] = []
 }
 
 struct LoomNodeFactsBox: Hashable {
@@ -843,6 +850,10 @@ public struct Document: Hashable {
     /// In the order in which an add-on's author is told about them.
     public var engineFeatures: [LoomEngineFeature] { nodeFacts.features }
     package var supportsDirectMacPage: Bool { nodeFacts.directMacPage }
+
+    public var constantImageNames: [String] { nodeFacts.images }
+
+    package var screenNames: [String] { nodeFacts.screens }
 
     public func has(_ kind: NodeKind) -> Bool { nodeFacts.kinds & 1 << kind.rawValue != 0 }
 

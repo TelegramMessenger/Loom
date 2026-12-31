@@ -26,7 +26,10 @@ LoomBinaryRead loom_document_validate(const uint8_t *_Nonnull bytes, size_t leng
  * their number (or all bits set) and, for each, the function and how it is called. */
 /* Last, two words with one bit for each kind that a node of the document has, and `LOOM_PROPERTY_WORDS` words with
  * one bit for each property that a node sets. Then the features that older engines of add-ons don't have, after
- * their number: for each the first version that has it and its name, each text as its length and four bytes to a word. */
+ * their number: for each the first version that has it and its name, each text as its length and four bytes to a word.
+ * Then what a host asks about the program: `LOOM_PAGE_` bits, the number of expressions and of actions; lists of exclusive actions, of the texts of pictures, screens, ids and
+ * roles, of events with their number of arguments, and of the opening header with an expression for each key; the expression of a
+ * value plan or all bits set; where the tables of texts and shapes end, and where the expressions begin and end. */
 enum {
     LOOM_NODE_HOLDS_TOOLTIP = 1u << 0,
     LOOM_NODE_CHANGES_CONTENT = 1u << 2,
@@ -42,7 +45,9 @@ enum {
     LOOM_NODE_LIVE_SCROLL_STYLE = 1u << 12,
     LOOM_NODE_STYLED_TEXT = 1u << 13,
     LOOM_NODE_HOLDS_MODEL = 1u << 15,
+    LOOM_NODE_DECLARES_BACKGROUND = 1u << 16,
     LOOM_PROPERTY_WORDS = 16,
+    LOOM_PAGE_READS_IMAGE_SIZES = 1u << 0,
 };
 typedef struct { uint32_t instructions, actions; uint8_t builtin, each, high; } LoomBinaryUses;
 typedef struct { size_t take, pad; } LoomHandlerArguments;

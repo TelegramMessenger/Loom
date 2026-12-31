@@ -265,3 +265,139 @@ fn a_node_says_whether_its_node3d_names_a_model_file() {
     assert!(held(PropValue::Expr(0), Some(&[("kind", "box"), ("asset", "a")])));
     assert!(!held(PropValue::Expr(0), Some(&[("kind", "model")])));
 }
+
+fn named(source: &str, list: fn(&loom_runtime::document::Document<'_>) -> Vec<u32>) -> Vec<String> {
+    let bytes = compiled(source).encoded().unwrap();
+    let document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let text = |&id: &u32| document.constants.string(loom_runtime::model::StringId(id)).unwrap().to_owned();
+    list(&document).iter().map(text).collect()
+}
+
+#[test]
+fn a_document_names_the_pictures_of_every_branch_once() {
+    use super::host_lists::images;
+    let source = r#"
+state open = false
+state icon = "dynamic"
+VStack {
+    Image("second")
+    if open { Image("hidden") }
+    Image(icon)
+    Image("first").checkmark("tick")
+    Image("second")
+    Image("")
+}
+"#;
+    let mut names = named(source, images);
+    assert_eq!(names[0], "second");
+    names.sort();
+    assert_eq!(names, ["first", "hidden", "second", "tick"]);
+    assert!(named("Text(\"image\")", images).is_empty());
+}
+
+#[test]
+fn screens_are_found_in_expressions_record_keys_and_properties() {
+    use super::host_lists::screens;
+    let source = r#"
+let routes = ["settings.rows": "rows", "other": "x"]
+state on = false
+state next = ""
+VStack { Text("pay.sheet")
+Text(routes[next] ?? "").onTap { next = "settings.main" } }
+"#;
+    let mut names = named(source, screens);
+    names.sort();
+    assert_eq!(names, ["pay.sheet", "settings.main", "settings.rows"]);
+    let many: String = (0..80).map(|i| format!("Text(\"page.n{i}\")\n")).collect();
+    assert_eq!(named(&format!("VStack {{\n{many}}}"), screens).len(), 64);
+    assert!(named("VStack { Text(\"a..b\") Text(\".a\") Text(\"a b.c\") Text(\"x.default\") }", screens).is_empty());
+}
+
+#[test]
+fn a_contract_is_told_the_events_ids_and_roles_of_a_page() {
+    use super::host_lists::{events, ids, roles};
+    let source = r#"
+state on = false
+VStack {
+    Rect().id("border").onTap { emit("close") }
+    if on { Rect().id("scrim").accessibilityRole("button").onTap { if on { emit("close", 1, 2) } else { emit("close") } } }
+    Text("x").id("border").accessibilityRole("button")
+}
+"#;
+    let sorted = |list| {
+        let mut names = named(source, list);
+        names.sort();
+        names
+    };
+    assert_eq!(sorted(ids), ["border", "scrim"]);
+    assert_eq!(sorted(roles), ["button"]);
+    let bytes = compiled(source).encoded().unwrap();
+    let document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let mut found: Vec<(&str, u32)> = events(&document)
+        .iter()
+        .map(|&[name, count]| (document.constants.string(loom_runtime::model::StringId(name)).unwrap(), count))
+        .collect();
+    found.sort_unstable();
+    assert_eq!(found, [("close", 0), ("close", 2)]);
+}
+
+#[test]
+fn the_program_of_a_page_runs_from_its_own_bytes() {
+    use crate::page::{expression::evaluate, frame::Writer, host::Asker, library};
+    use loom_runtime::session::Input::{self, List, Text};
+    extern "C" fn ask(_: u64, _: u32, _: u64, _: usize) {}
+    let source = r#"
+state kind = "greeting"
+func screen(name) = "business." + name
+meta analytics = screen(kind)
+meta width = 340
+Text(kind).id("unused")
+"#;
+    let bytes = compiled(source).encoded().unwrap();
+    let prefix = loom_runtime::binary::BinaryPrefix::read(&bytes, DecodeProfile::Bundled.into()).unwrap();
+    let (document, places) = loom_runtime::document::decode_body(prefix, loom_runtime::document::VectorLimits::APP, false).unwrap();
+    let opening = super::host_lists::opening(&document);
+    let [[key, expression]] = opening[..] else { panic!("{opening:?}") };
+    assert_eq!(document.constants.string(loom_runtime::model::StringId(key)), Some("analytics"));
+    let program = [&bytes[..places.tables], &bytes[places.expressions]].concat();
+    let packet = |value: Input<'_>| {
+        let mut writer = Writer(b"LPI1".to_vec());
+        library::input(&mut writer, value).unwrap();
+        writer.0
+    };
+    for (state, expected) in [("greeting", "business.greeting"), ("away", "business.away")] {
+        let input = packet(List(&[List(&[Text(state)]), List(&[])]));
+        let answer = evaluate(Some(&program), expression, false, Some(&input), Asker::new(0, ask));
+        let result = crate::find::<Vec<u8>>(answer.id).unwrap();
+        assert_eq!(result[4..], packet(Text(expected))[4..]);
+        assert!(crate::free(answer.id));
+    }
+    assert!(super::host_lists::plan(&document).is_none());
+}
+
+#[test]
+fn a_plan_is_the_list_of_the_only_binding_of_a_stack() {
+    use super::host_lists::plan;
+    let found = |source: &str| {
+        let bytes = compiled(source).encoded().unwrap();
+        plan(&decode(&bytes, DecodeProfile::Bundled).unwrap())
+    };
+    let row = "let row = [\"n\": event]\n";
+    assert!(found(&format!("state event = nil\nVStack {{\n{row}Text(\"\\(row.n)\") }}")).is_some());
+    assert!(found("state event = nil\nVStack { Text(\"\\(event)\") }").is_none());
+    assert!(found(&format!("state event = nil\nstate more = 1\nVStack {{\n{row}Text(\"\\(row.n) \\(more)\") }}")).is_none());
+}
+
+#[test]
+fn nodes_tell_which_of_them_declare_a_background() {
+    use super::node_facts::DECLARES_BACKGROUND;
+    let nodes = compiled(r##"
+VStack {
+    Rect().background("#ff0000")
+    Rect().hoverColor("#ff0000")
+    Rect().pressColor("#ff0000")
+    Rect().tint("#ff0000")
+}
+"##).nodes;
+    assert_eq!(using(&nodes, DECLARES_BACKGROUND).len(), 3);
+}

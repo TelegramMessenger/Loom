@@ -22,6 +22,7 @@ pub(crate) const ROW_KEY_IS_LOCAL: u32 = 1 << 11;
 pub(crate) const LIVE_SCROLL_STYLE: u32 = 1 << 12;
 pub(crate) const STYLED_TEXT: u32 = 1 << 13;
 pub(crate) const HOLDS_MODEL: u32 = 1 << 15;
+pub(crate) const DECLARES_BACKGROUND: u32 = 1 << 16;
 
 /// What the properties of one node say, before the kind of the node is looked at.
 const TIP: u32 = 1 << 17;
@@ -50,6 +51,9 @@ static BY_KEY: [u32; 512] = {
     facts[PropKey::Font as usize] = FONT;
     facts[PropKey::FontWeight as usize] = FONT;
     facts[PropKey::Node3d as usize] = NODE3D;
+    facts[PropKey::Background as usize] = DECLARES_BACKGROUND;
+    facts[PropKey::HoverColor as usize] = DECLARES_BACKGROUND;
+    facts[PropKey::PressColor as usize] = DECLARES_BACKGROUND;
     facts
 };
 
@@ -160,7 +164,7 @@ pub(crate) fn nodes(document: &Document<'_>) -> Vec<u32> {
             let shape = rows_and_scrolling(document, node);
             marked |= found | shape;
             let mut facts = shape
-                | found & (ANIMATES | MATCHES_GEOMETRY | TIMED | CUBE | TILTS | TIP);
+                | found & (ANIMATES | MATCHES_GEOMETRY | TIMED | CUBE | TILTS | TIP | DECLARES_BACKGROUND);
             if found & FONT != 0 && Kind::from_code(node.kind) == Some(Kind::Text) {
                 facts |= STYLED_TEXT;
             }

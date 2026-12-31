@@ -1743,6 +1743,10 @@ pub(crate) fn open_with_facts(
                     [mode @ .., Input::Text("fonts"), fonts] => (mode, *fonts),
                     _ => (mode, Input::Null),
                 };
+                let (mode, only_rules) = match mode {
+                    [mode @ .., Input::Text("rule")] => (mode, true),
+                    _ => (mode, false),
+                };
                 let (mode, rules, only) = match mode {
                     [mode @ .., Input::Text(how @ ("rules" | "check")), Input::Text(set)] => (mode, Some(*set), *how == "check"),
                     _ => (mode, None, false),
@@ -1843,23 +1847,27 @@ pub(crate) fn open_with_facts(
                     fetch: &mut fetch,
                 });
                 let names = host_texts(settings)?;
-                let mut page = Page::prepare_hosted(
-                    document,
-                    access,
-                    &initial,
-                    chunks,
-                    &bindings,
-                    env,
-                    surface,
-                    edges,
-                    rows,
-                    (backdrop, phase),
-                    deferred,
-                    draws_pins,
-                    host_animates,
-                    pause,
-                    &mut metrics,
-                );
+                let mut page = if only_rules {
+                    Page::prepare_rules(document, access, &initial, &bindings, env, surface, &mut metrics)
+                } else {
+                    Page::prepare_hosted(
+                        document,
+                        access,
+                        &initial,
+                        chunks,
+                        &bindings,
+                        env,
+                        surface,
+                        edges,
+                        rows,
+                        (backdrop, phase),
+                        deferred,
+                        draws_pins,
+                        host_animates,
+                        pause,
+                        &mut metrics,
+                    )
+                };
                 if let (Ok(page), Some(names)) = (&mut page, names) { page.set_host_texts(&names); }
                 if let (Ok(page), true) = (&mut page, lookup) { page.set_hosts_text(); }
                 Some(page.map(|page| (LivePage::boxed(page, surface, metrics, library), previous, swiped)))

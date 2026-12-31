@@ -166,6 +166,25 @@ impl<'a> Tables<'a> {
         }
     }
 
+    fn list<const N: usize>(&mut self, items: &[[u32; N]]) {
+        self.word(items.len() as u32);
+        for &item in items {
+            self.words(item);
+        }
+    }
+
+    fn lists(&mut self, doc: &Document<'_>, program: [usize; 3]) {
+        use super::host_lists::*;
+        self.words([flags(doc), doc.program.expressions.len() as u32, doc.program.actions.len() as u32]);
+        for names in [exclusive(doc), images(doc), screens(doc), ids(doc), roles(doc)] {
+            self.list(names.as_chunks::<1>().0);
+        }
+        self.list(&events(doc));
+        self.list(&opening(doc));
+        self.word(plan(doc).unwrap_or(u32::MAX));
+        self.words(program.map(|at| at as u32));
+    }
+
     fn arguments(&mut self, p: &Program, range: TableRange) {
         self.word(range.count);
         for id in range.slice(&p.arguments).unwrap() {
@@ -331,7 +350,7 @@ pub(crate) fn validate(input: &[u8], limits: ReadLimits, mut vectors: VectorLimi
             *limit = input.len();
         }
     }
-    let (doc, vector_start) = match decode_body(prefix, vectors, negative_budget) {
+    let (doc, places) = match decode_body(prefix, vectors, negative_budget) {
         Ok(result) => result,
         Err(error) => return failure(end, error),
     };
@@ -383,7 +402,7 @@ pub(crate) fn validate(input: &[u8], limits: ReadLimits, mut vectors: VectorLimi
         out.call(p, &source.call);
     }
     out.value(constants, doc.meta.unwrap_or(Value::Null));
-    out.words([vector_start as u32, doc.vectors().len() as u32]);
+    out.words([places.vectors as u32, doc.vectors().len() as u32]);
     for facts in super::node_facts::nodes(&doc) {
         out.word(facts);
     }
@@ -412,6 +431,7 @@ pub(crate) fn validate(input: &[u8], limits: ReadLimits, mut vectors: VectorLimi
         out.packed(feature.version);
         out.packed(&feature.name);
     }
+    out.lists(&doc, [places.tables, places.expressions.start, places.expressions.end]);
     out.finish(end)
 }
 
@@ -537,11 +557,11 @@ mod tests {
         assert_eq!(&table[..9], &[1, 8, 0, 0, 0, 0, 0, 0, 3]);
         assert_eq!(&table[9..16], &[5, 1, 10, 3, 0xffff_fffd, u32::MAX, 0]);
         assert_eq!(&table[16..19], &[5, 1 << 31, 0]);
-        assert_eq!(&table[19..], &[7 << 8, 0, 1 << 31 | 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 | 1 << 5, 0, 1 << 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]);
+        assert_eq!(&table[19..], &[7 << 8, 0, 1 << 31 | 2, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 | 1 << 5, 0, 1 << 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, u32::MAX, 8, 10, 11]);
         input.swap(33, 34);
         assert_eq!(
             &result(read(&input))[19..],
-            &[7 << 8, 0, 2, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 | 1 << 5, 0, 1 << 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]
+            &[7 << 8, 0, 2, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 | 1 << 5, 0, 1 << 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, u32::MAX, 8, 10, 11]
         );
     }
 }

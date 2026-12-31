@@ -589,6 +589,15 @@ private struct DocumentTables {
         facts.properties = (0..<Int(LOOM_PROPERTY_WORDS)).map { _ in word() }
         facts.directMacPage = word() == 1
         facts.features = items { LoomEngineFeature(version: $0.packed(), name: $0.packed()) }
+        facts.readsImageSizes = word() & UInt32(LOOM_PAGE_READS_IMAGE_SIZES) != 0
+        (facts.expressions, facts.actions) = (count(), count())
+        facts.exclusive = items { $0.count() }
+        (facts.images, facts.screens) = (items { $0.string() }, items { $0.string() })
+        (facts.ids, facts.roles) = (items { $0.string() }, items { $0.string() })
+        (facts.events, facts.opening) = (items { ($0.string(), $0.count()) }, items { ($0.string(), $0.count()) })
+        let plan = word(), tables = count(), start = count(), end = count()
+        if plan != .max { facts.plan = Int(plan) }
+        if plan != .max || !facts.opening.isEmpty { facts.program = Array(bytes[..<tables] + bytes[start..<end]) }
         return Document(title: title, state: state, linked: expressions, actions: actions, nodes: nodes, root: root, functions: functions,
                         handlers: handlers, sources: sources, meta: meta, vectors: vectors, bundledBytes: limits.retainsBinary && bytes.count <= 1 << 20 ? bytes : nil, nodeFacts: facts)
     }
