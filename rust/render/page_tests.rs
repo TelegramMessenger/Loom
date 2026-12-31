@@ -5961,6 +5961,10 @@ fn each_field_tells_its_text_and_the_edited_one_its_places() {
             assert_eq!(edited.lines.iter().flatten().count(), 1, "{name}");
         }
     }
+    let (edited, unseen, _) = told("Word", Some(&TextEdit::new("say 我们明天去北京", 0, false)));
+    for told in [edited.unwrap(), unseen.unwrap()] {
+        assert_eq!(told.runs.runs().map(|run| run.words.to_vec()).collect::<Vec<_>>(), [[0, 4, 6, 8, 9]]);
+    }
     let mut dots = TextEdit::new("••••", 0, false);
     dots.select(0, 4);
     for name in ["Secure", "Secret"] {

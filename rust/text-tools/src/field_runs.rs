@@ -145,6 +145,26 @@ fn letters<'a>(text: &'a str, mut before: Option<WordPart<'a>>) -> &'a str {
     &text[..end]
 }
 
+struct Cuts<W> {
+    words: W,
+    found: std::iter::Peekable<std::vec::IntoIter<usize>>,
+    start: usize,
+}
+
+impl<W: Fn(&str) -> Vec<usize>> Cuts<W> {
+    #[cold]
+    fn starts_word(&mut self, part: WordPart<'_>, offset: usize, run: Option<&str>) -> bool {
+        if let Some(run) = run {
+            self.found = if without_spaces(run) { (self.words)(run) } else { Vec::new() }.into_iter().peekable();
+            self.start = offset;
+            return true;
+        }
+        let at = offset - self.start;
+        while self.found.next_if(|&cut| cut < at).is_some() {}
+        self.found.next_if_eq(&at).is_some() && part.is_word_body()
+    }
+}
+
 impl FieldTextRuns {
     const MAX: usize = u8::MAX as usize;
 
@@ -158,8 +178,8 @@ impl FieldTextRuns {
         words: impl Fn(&str) -> Vec<usize>,
         mut is_backwards: impl FnMut(usize, Range<usize>) -> bool,
     ) -> Self {
-        let asks = !text.is_ascii() && without_spaces(text);
-        let (mut cuts, mut asked) = (Vec::new().into_iter().peekable(), 0);
+        let asks = text.bytes().any(|byte| byte >= 0xe0) && without_spaces(text);
+        let mut cuts = asks.then(|| Cuts { words, found: Vec::new().into_iter().peekable(), start: 0 });
         let mut runs = Self {
             starts: Vec::with_capacity(line_starts.len().min(text.len() + 1)),
             bytes: 0,
@@ -192,15 +212,9 @@ impl FieldTextRuns {
             }
             let word = part.run(previous, parts.peek().copied());
             let mut starts_word = word.is_some() && word != followed;
-            if asks && word.is_some() {
-                if starts_word {
-                    let run = if word == Some(WordRun::Letters) { letters(&text[runs.bytes..], previous) } else { "" };
-                    cuts = if without_spaces(run) { words(run) } else { Vec::new() }.into_iter().peekable();
-                    asked = offset;
-                } else {
-                    while cuts.next_if(|&cut| asked + cut < offset).is_some() {}
-                    starts_word = cuts.next_if(|&cut| asked + cut == offset).is_some() && part.is_word_body();
-                }
+            if let Some(cuts) = cuts.as_mut().filter(|_| word.is_some()) {
+                let run = starts_word.then(|| letters(&text[runs.bytes..], previous));
+                starts_word = cuts.starts_word(part, offset, run);
             }
             previous = Some(part);
             followed = word;
