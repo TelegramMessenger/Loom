@@ -250,7 +250,23 @@ fn a_static_body_only_resyncs_after_a_change() {
 }
 
 #[test]
-fn the_spring_stays_at_the_old_height_then_settles_at_the_scrolled_height() {
+fn a_spring_lags_only_behind_scrolls_it_saw() {
+    use loom_runtime::controls::{
+        actions::Tap,
+        batch::{Change, Input as Touch, TimedInput},
+        wheel::Phase,
+    };
+
+    let wheel = |page: &mut Stage, expected| {
+        let event = Touch::Wheel {
+            point: Point { x: 100., y: 100. }, dx: 0., dy: -30., precise: true,
+            phase: Phase::None, momentum: Phase::None, modifiers: 0, inverted: false,
+        };
+        let input = [TimedInput { time: page.surface.now, event }];
+        let (_, changes) = page.page.step_inputs(&[], &input, page.surface, &mut Words, |_, _, _| Tap::default()).unwrap();
+        assert!(matches!(changes, [Change::Scroll { offset, .. }] if *offset == expected));
+    };
+
     let mut page = desktop_world(r#"
         ScrollView {
             VStack(spacing: 0) {
@@ -259,20 +275,17 @@ fn the_spring_stays_at_the_old_height_then_settles_at_the_scrolled_height() {
                 }.frame(width: 320, height: 480)
                 Rect().frame(width: 320, height: 600)
             }
-        }.frame(width: 320, height: 480).id("list")
+        }.frame(width: 320, height: 480)
     "#);
     seconds(&mut page, 1.);
     assert!(!page.page.snapshot().unwrap().moves_on);
     close(page.drawn("row")[1], 220., 0.01);
-    page.scroll("list", 30.);
+    wheel(&mut page, 30.);
     close(page.drawn("row")[1], 220., 0.5);
     assert!(page.page.snapshot().unwrap().moves_on);
     seconds(&mut page, 6.);
     close(page.drawn("row")[1], 190., 0.5);
-}
 
-#[test]
-fn a_world_shown_again_does_not_jump_by_the_scroll_it_missed() {
     let mut page = desktop_world(r#"
         state shown = true
         ScrollView {
@@ -286,13 +299,13 @@ fn a_world_shown_again_does_not_jump_by_the_scroll_it_missed() {
                 }.frame(width: 320, height: 480)
                 Rect().frame(width: 320, height: 600)
             }
-        }.frame(width: 320, height: 480).id("list")
+        }.frame(width: 320, height: 480)
     "#);
     seconds(&mut page, 1.);
-    page.scroll("list", 30.);
+    wheel(&mut page, 30.);
     seconds(&mut page, 6.);
     page.set("shown", Input::Bool(false));
-    page.scroll("list", 30.);
+    wheel(&mut page, 60.);
     seconds(&mut page, 1.);
     page.set("shown", Input::Bool(true));
     close(page.drawn("row")[1], 160., 0.5);
