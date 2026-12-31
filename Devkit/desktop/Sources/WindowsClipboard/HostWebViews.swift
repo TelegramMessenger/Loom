@@ -29,10 +29,10 @@ public final class HostWebViews: PlatformWebViews {
 
     public func makeView(_ setup: PlatformWebViewSetup, _ handler: @escaping (PlatformWebEvent) -> Void) -> PlatformWebView {
         _ = Self.observes
-        guard !setup.isLockedDown else { return HostWebPage(0, handler: handler, pane: nil) }
+        guard !setup.isLockedDown else { return HostWebPage(0, handler: handler, loaders: setup.loaders, pane: nil) }
         Self.lastID &+= 1
         let id = Self.lastID
-        let page = HostWebPage(id, handler: handler, pane: Self.makePane())
+        let page = HostWebPage(id, handler: handler, loaders: setup.loaders, pane: Self.makePane())
         Self.pages[id] = page
         let profile: String?
         if case let .profile(id) = setup.store { profile = id.uuidString.lowercased() } else { profile = nil }
@@ -81,6 +81,14 @@ public final class HostWebPage: PlatformWebView {
     let id: UInt32
     fileprivate private(set) var pane: HostWebPane?
     private var handler: ((PlatformWebEvent) -> Void)?
+    private let loaders: [String: PlatformWebViewSetup.Loader]
+    private var resourceObservations: [UInt64: PlatformObservation] = [:]
+    private final class HistoryItem: PlatformWebHistoryItem {
+        let url: URL
+        init(_ url: URL) { self.url = url }
+    }
+    private var historyItems: [HistoryItem] = []
+    private var historyIndex: Int = -1
     private var calls: [UInt64: (String?) -> Void] = [:]
     private var lastCall: UInt64 = 0
     private var place: Place? {
@@ -98,8 +106,8 @@ public final class HostWebPage: PlatformWebView {
     private var isMovingFocus = false
     public private(set) var url: URL?
 
-    fileprivate init(_ id: UInt32, handler: @escaping (PlatformWebEvent) -> Void, pane: HostWebPane?) {
-        (self.id, self.handler, self.pane) = (id, handler, pane)
+    fileprivate init(_ id: UInt32, handler: @escaping (PlatformWebEvent) -> Void, loaders: [String: PlatformWebViewSetup.Loader], pane: HostWebPane?) {
+        (self.id, self.handler, self.loaders, self.pane) = (id, handler, loaders, pane)
         pane?.page = self
     }
 
@@ -164,7 +172,16 @@ public final class HostWebPage: PlatformWebView {
         case .committed: handler?(.committed(number))
         case .completed: handler?(.completed(number, status: value < 0 ? nil : value))
         case .download: handler?(.download(nil))
-        case .address: handler?(.address(first))
+        case .address:
+            if let url = URL(string: first) {
+                if historyIndex < 0 || historyItems[historyIndex].url != url {
+                    historyItems = Array(historyItems.prefix(historyIndex + 1))
+                    historyItems.append(HistoryItem(url))
+                    historyIndex = historyItems.count - 1
+                }
+                self.url = url
+            }
+            handler?(.address(first))
         case .title: handler?(.title(first))
         case .history: handler?(.history(canGoBack: value != 0))
         case .message: handler?(.message(first, source: second, isMainFrame: value != 0))
@@ -186,25 +203,28 @@ public final class HostWebPage: PlatformWebView {
         case .permission:
             handler?(.capture(value == 1 ? .microphone : value == 2 ? .camera : .other, PlatformReply(fallback: .ask) { loom_web_answer(id, number, $0 == .allow ? 1 : $0 == .deny ? 0 : -1) }))
         case .resource:
-            handler?(.message(PlatformWebMessage(body: ["resource": first], isMainFrame: true, origin: nil)))
-            /* The loader response is answered by the existing C resource path. */
-            /* PlatformWebView loaders are installed by the caller on the next pin. */
-            /* Keep an explicit refusal until that path is connected. */
-            loom_web_answer(id, number, 0)
-            /*
-            handler?(.resource(first) { response in
-                guard let response else { return loom_web_answer(id, number, 0) }
-                let headers = response.headers.map { "\(HostWebPage.line($0)):\(HostWebPage.line($1))" }.joined(separator: "\n"), body = [UInt8](response.body)
+            guard let url = URL(string: first), let scheme = url.scheme?.lowercased(), let loader = loaders[scheme] else {
+                return loom_web_answer(id, number, 0)
+            }
+            let observation = loader(url, PlatformReply(fallback: .failure(PlatformWebLoadError.hostNotFound)) { [weak self] result in
+                guard let self, HostWebViews.pages[id] === self else { return }
+                self.resourceObservations.removeValue(forKey: number)
+                guard case let .success(response) = result else { return loom_web_answer(id, number, 0) }
+                let headers = response.headers.map { "\(HostWebPage.line($0)):\(HostWebPage.line($1))" }.joined(separator: "\n")
+                let body = [UInt8](response.body)
                 loom_web_respond_bytes(id, number, Int32(clamping: response.status), headers, body.isEmpty ? [0] : body, body.count)
             })
-            */
+            if let observation { resourceObservations[number] = observation }
         }
     }
 
     private static func line(_ text: String) -> String { String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.value >= 32 })) }
 
     public var host: PlatformHost? { pane }
-    public var history: (back: [PlatformWebHistoryItem], forward: [PlatformWebHistoryItem]) { ([], []) }
+    public var history: (back: [PlatformWebHistoryItem], forward: [PlatformWebHistoryItem]) {
+        guard historyItems.indices.contains(historyIndex) else { return ([], []) }
+        return (Array(historyItems[..<historyIndex]), Array(historyItems.dropFirst(historyIndex + 1)))
+    }
     public var canFind: Bool { id != 0 && handler != nil }
 
     @discardableResult
@@ -219,10 +239,23 @@ public final class HostWebPage: PlatformWebView {
     public func loadFile(_ url: URL) { _ = load(PlatformWebRequest(url)) }
     public func reload() { loom_web_reload(id) }
     public func stopLoading() { loom_web_stop(id) }
-    public func goBack() {}
-    public func goForward() {}
-    public func go(to item: PlatformWebHistoryItem) {}
-    public func find(_ text: String, backwards: Bool, completion: @escaping (Bool) -> Void) { completion(false) }
+    public func goBack() { history.back.last.map(go) }
+    public func goForward() { history.forward.first.map(go) }
+    public func go(to item: PlatformWebHistoryItem) {
+        guard let item = item as? HistoryItem else { return }
+        loom_web_navigate(id, item.url.absoluteString)
+    }
+    public func find(_ text: String, backwards: Bool, completion: @escaping (Bool) -> Void) {
+        guard id != 0, handler != nil, !text.isEmpty,
+              let encoded = try? JSONSerialization.data(withJSONObject: ["text": text, "backwards": backwards]),
+              let values = String(data: encoded, encoding: .utf8) else { return completion(false) }
+        let script = "window.find(\(values).text, false, \(values).backwards, true)"
+        guard let expression = try? JSONSerialization.data(withJSONObject: ["expression": script]),
+              let parameters = String(data: expression, encoding: .utf8) else { return completion(false) }
+        call("Runtime.evaluate", parameters) { value in
+            completion(value == "true" || value?.contains("\"value\":true") == true)
+        }
+    }
     public func run(_ script: String, completion: ((Any?) -> Void)?) { call("Runtime.evaluate", "{\"expression\":\(String(reflecting: script))}") { completion?($0.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) }) } }
     public func call(_ function: String, arguments: [String: Any], isolated: Bool, completion: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
         guard let parameters = try? JSONSerialization.data(withJSONObject: arguments), let string = String(data: parameters, encoding: .utf8) else { return completion(.failure(PlatformWebScriptError("Invalid arguments"))) }
@@ -253,6 +286,8 @@ public final class HostWebPage: PlatformWebView {
         guard HostWebViews.pages[id] === self else { return }
         HostWebViews.pages[id] = nil
         loom_web_close(id)
+        resourceObservations.values.forEach { $0.cancel() }
+        resourceObservations.removeAll()
         handler = nil
         url = nil
         pane?.page = nil
