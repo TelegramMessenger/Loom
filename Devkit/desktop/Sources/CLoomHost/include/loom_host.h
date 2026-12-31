@@ -617,8 +617,8 @@ static inline void loom_window_icon(uint32_t width, uint32_t height, const uint8
 }
 typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomVideoPixels;
 typedef struct { uint32_t width, height, turn; bool bt601, full; int64_t time; } LoomCameraFrame;
+void loom_camera_start(uint32_t id, const char *_Nonnull device, void (*_Nonnull frame)(uint32_t, LoomCameraFrame, LoomVideoPixels), void (*_Nonnull finish)(uint32_t, uint32_t));
 #ifdef _WIN32
-void loom_camera_start(uint32_t id, const char *_Nonnull link, void (*_Nonnull frame)(uint32_t, LoomCameraFrame, LoomVideoPixels), void (*_Nonnull finish)(uint32_t, uint32_t));
 typedef struct {
     uint64_t window;
     uint32_t device, width, height;
@@ -627,9 +627,6 @@ typedef struct {
 } LoomScreenShare;
 bool loom_screen_share_answers(uint64_t window, uint32_t milliseconds);
 bool loom_screen_share_start(uint32_t id, LoomScreenShare share, void (*_Nonnull frame)(uint32_t, LoomCameraFrame, LoomVideoPixels), void (*_Nonnull finish)(uint32_t, uint32_t));
-#else
-bool loom_camera_pipewire(void);
-void loom_camera_start(uint32_t id, uint32_t node, bool direct, void (*_Nonnull frame)(uint32_t, LoomCameraFrame, LoomVideoPixels), void (*_Nonnull finish)(uint32_t, uint32_t));
 #endif
 void loom_camera_stop(uint32_t id);
 typedef struct { uint32_t width, height, turn, sound_rate, bit_rate; bool bt601, full_range; } LoomMovieFormat;
@@ -840,16 +837,18 @@ static inline LoomRecorded loom_microphone_copy(uint32_t id, int16_t *_Nonnull d
 typedef struct { int32_t x, y, width, height; } LoomWebArea;
 typedef struct { const LoomWebArea *_Nonnull data; size_t length; } LoomWebAreas;
 uint64_t loom_window_handle(uint32_t id);
+typedef enum : uint32_t {
+    LoomWebAddress, LoomWebStarted, LoomWebRedirected, LoomWebCommitted, LoomWebFinished, LoomWebFailed, LoomWebTitle, LoomWebProgress, LoomWebBack, LoomWebItems, LoomWebDecide,
+    LoomWebMessage, LoomWebWindow, LoomWebAlert, LoomWebConfirm, LoomWebPermission, LoomWebResource, LoomWebAnswer, LoomWebClosed, LoomWebFocused, LoomWebLeft, LoomWebPressed,
+} __attribute__((enum_extensibility(closed))) LoomWebEventKind;
 bool loom_web_available(void);
-void loom_web_observe(bool (*_Nonnull allows)(uint32_t id, uint64_t navigation, int32_t kind, uint32_t flags, const char *_Nonnull url),
-                      bool (*_Nonnull takes)(uint32_t id, uint32_t key, uint32_t modifiers),
-                      void (*_Nonnull receive)(uint32_t id, uint32_t kind, uint64_t number, int32_t value, const char *_Nonnull first, const char *_Nonnull second));
-bool loom_web_open(uint32_t id, const char *_Nonnull folder, const char *_Nonnull profile, const char *_Nonnull schemes, bool is_private, bool inspectable, bool transparent);
-void loom_web_add_script(uint32_t id, const char *_Nonnull source);
-void loom_web_navigate(uint32_t id, const char *_Nonnull url);
+void loom_web_observe(bool (*_Nonnull takes)(uint32_t id, const char *_Nonnull key, uint32_t modifiers),
+                      void (*_Nonnull receive)(uint32_t id, LoomWebEventKind kind, uint64_t number, int32_t value, const char *_Nonnull first, const char *_Nonnull second));
+bool loom_web_open(uint32_t id, const char *_Nonnull options);
+void loom_web_load(uint32_t id, uint32_t load, const char *_Nonnull url, const char *_Nullable referrer);
 void loom_web_reload(uint32_t id);
 void loom_web_stop(uint32_t id);
-void loom_web_call(uint32_t id, uint64_t ticket, const char *_Nonnull method, const char *_Nonnull parameters);
+bool loom_web_ask(uint32_t id, uint64_t ticket, const char *_Nonnull action, const char *_Nonnull values);
 void loom_web_set_background(uint32_t id, uint8_t red, uint8_t green, uint8_t blue);
 void loom_web_place(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip, double scale, LoomWebAreas covers, bool reachable, bool is_dark);
 static inline void loom_web_place_under(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip, double scale, const LoomWebArea *_Nonnull covers, size_t count, bool reachable, bool is_dark) {
@@ -951,9 +950,9 @@ typedef struct {
 } LoomWebkitEvent;
 static inline LoomWebkitOption loom_webkit_option(LoomWebkitOptions options, size_t index) { return options.data[index]; }
 static inline int64_t loom_webkit_item(LoomWebkitHistory history, size_t index) { return history.data[index]; }
-typedef enum : uint32_t { LoomWebkitMove, LoomWebkitPress, LoomWebkitRelease, LoomWebkitWheel } __attribute__((enum_extensibility(closed))) LoomWebkitInputKind;
+typedef enum : uint32_t { LoomWebkitMove, LoomWebkitPress, LoomWebkitRelease, LoomWebkitWheel, LoomWebkitShow, LoomWebkitHide } __attribute__((enum_extensibility(closed))) LoomWebkitInputKind;
 typedef struct { LoomWebkitInputKind kind; double x, y, dx, dy; uint32_t button, clicks, modifiers; } LoomWebkitInput;
-bool loom_webkit_start(const char *_Nonnull path, void (*_Nonnull event)(LoomWebkitEvent event));
+bool loom_webkit_start(const char *_Nonnull path, bool (*_Nonnull event)(LoomWebkitEvent event));
 void loom_webkit_receive(void);
 uint32_t loom_webkit_open(const char *_Nonnull options);
 bool loom_webkit_send(uint32_t page, const char *_Nonnull action, uint32_t ticket, const char *_Nonnull values);
@@ -973,9 +972,9 @@ typedef struct {
     bool has_accent, reduced_motion, high_contrast;
 } LoomPortalAppearance;
 typedef enum : uint32_t {
-    LoomPortalConnected, LoomPortalReplied, LoomPortalAnswered, LoomPortalChosen, LoomPortalClosed, LoomPortalPressed, LoomPortalReleased,
-    LoomPortalShortcutsChanged, LoomPortalMoved, LoomPortalLowMemory, LoomPortalAppearanceChanged, LoomPortalContrastChanged,
-    LoomPortalNetworkChanged, LoomPortalRestarted, LoomPortalLost, LoomPortalAppearanceLost,
+    LoomPortalConnected, LoomPortalReplied, LoomPortalAnswered, LoomPortalClosed, LoomPortalPressed, LoomPortalReleased,
+    LoomPortalShortcutsChanged, LoomPortalLowMemory, LoomPortalAppearanceChanged,
+    LoomPortalNetworkChanged, LoomPortalRestarted, LoomPortalLost,
 } __attribute__((enum_extensibility(closed))) LoomPortalEventKind;
 typedef struct { const char *_Nonnull text, *_Nullable trigger; } LoomPortalItem;
 typedef struct { const LoomPortalItem *_Nullable data; size_t length; } LoomPortalItems;
@@ -985,27 +984,18 @@ typedef struct {
     uint32_t id, code, value;
     const char *_Nullable text, *_Nullable session;
     LoomPortalItems items;
-    LoomPortalAppearance appearance;
     LoomPortalNetwork network;
     LoomLocation place;
 } LoomPortalEvent;
 static inline LoomPortalItem loom_portal_item(LoomPortalItems items, size_t index) { return items.data[index]; }
 bool loom_portal_connect(void (*_Nonnull event)(LoomPortalEvent event));
-typedef enum : uint32_t {
-    LoomPortalText, LoomPortalFlag, LoomPortalPath, LoomPortalFilter, LoomPortalGlob, LoomPortalMimeType,
-} __attribute__((enum_extensibility(closed))) LoomPortalOptionKind;
-typedef struct { LoomPortalOptionKind kind; const char *_Nonnull name, *_Nonnull text; bool flag; } LoomPortalOption;
-typedef struct { const LoomPortalOption *_Nonnull data; size_t length; } LoomPortalOptions;
-void loom_portal_send(uint32_t id, const char *_Nonnull member, const char *_Nonnull parent, const char *_Nonnull title, LoomPortalOptions options);
-static inline void loom_portal_post(uint32_t id, const char *_Nonnull member, const char *_Nonnull parent, const char *_Nonnull title,
-                                    const LoomPortalOption *_Nonnull options, size_t count) {
-    loom_portal_send(id, member, parent, title, (LoomPortalOptions){options, count});
-}
-void loom_portal_create_session(uint32_t id, const char *_Nonnull token, uint32_t accuracy);
-void loom_portal_start_session(uint32_t id, const char *_Nonnull session, const char *_Nonnull token);
+void loom_portal_dialog(uint32_t id, bool save, bool modal, bool multiple, bool directory, const char *_Nonnull parent, const char *_Nonnull title,
+                        const char *_Nonnull button, const char *_Nonnull folder, const char *_Nonnull name, const char *_Nonnull filters);
+void loom_portal_location(uint32_t id, uint32_t accuracy);
+void loom_portal_cancel(uint32_t id);
 void loom_portal_inhibit(uint32_t id, const char *_Nonnull token, const char *_Nonnull reason);
 void loom_portal_access_camera(uint32_t id, const char *_Nonnull token);
-void loom_portal_appearance(uint32_t id);
+LoomPortalAppearance loom_portal_appearance(void);
 void loom_portal_network(uint32_t id);
 void loom_portal_screencast(uint32_t id);
 void loom_portal_proxies(uint32_t id, const char *_Nonnull uri);
@@ -1262,7 +1252,6 @@ void loom_host_select(const char *_Nonnull text);
 void loom_host_paste_selection(void);
 void loom_host_open_url(const char *_Nonnull url);
 void loom_host_quit(void);
-bool loom_host_lifecycle(void);
 
 typedef struct {
     uint32_t kind;
@@ -1273,6 +1262,11 @@ typedef struct {
     uint32_t step;
     uint64_t request;
     uint32_t key_length;
+    uint32_t ink;
+    LoomDerivedImage image;
+    uint64_t owner;
+    uint64_t element;
+    double scale;
 } LoomFrameAsk;
 
 typedef struct { uint8_t *data; size_t length; } LoomFrameKeyBuffer;
@@ -1280,9 +1274,9 @@ typedef struct { uint8_t *data; size_t length; } LoomFrameKeyBuffer;
 LoomFrameAsk loom_frames_take_ask(LoomFrameKeyBuffer key);
 void loom_frames_opened(LoomPixels key, uint32_t width, uint32_t height, uint32_t frames, uint32_t rate, bool tintable);
 void loom_frames_open_failed(LoomPixels key);
-bool loom_frames_deliver(uint64_t request, uint32_t row_bytes, LoomPixels bytes);
+bool loom_frames_deliver(LoomFrameAsk ask, uint32_t row_bytes, LoomPixels bytes);
 void loom_frames_failed(uint64_t request);
-void loom_frames_never_key(uint64_t page, bool never_key);
+void loom_frames_never_key(uint64_t page, bool never_key, bool outlines, bool reduced);
 static inline LoomFrameAsk loom_frames_ask_into(uint8_t *_Nonnull data, size_t length) {
     return loom_frames_take_ask((LoomFrameKeyBuffer){data, length});
 }
@@ -1292,8 +1286,8 @@ static inline void loom_frames_source_opened(const uint8_t *_Nonnull key, size_t
 static inline void loom_frames_source_failed(const uint8_t *_Nonnull key, size_t length) {
     loom_frames_open_failed((LoomPixels){key, length});
 }
-static inline bool loom_frames_answer(uint64_t request, uint32_t row_bytes, const uint8_t *_Nonnull data, size_t length) {
-    return loom_frames_deliver(request, row_bytes, (LoomPixels){data, length});
+static inline bool loom_frames_answer(LoomFrameAsk ask, uint32_t row_bytes, const uint8_t *_Nonnull data, size_t length) {
+    return loom_frames_deliver(ask, row_bytes, (LoomPixels){data, length});
 }
 
 #endif

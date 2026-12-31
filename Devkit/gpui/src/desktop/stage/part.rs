@@ -250,23 +250,22 @@ impl Stage {
         }
         if slots.is_empty() || slots.len() > 1 && !cycle.shared() { return false; }
         for (at, clip, draw) in slots {
+            let mut wait = wait;
+            if cycle.arrival.is_some() {
+                wait = 0.;
+            } else if cycle.outline.id != 0 && draw.data.size(0).width.0 > 1 {
+                if let Shape::Image(initial) = &mut self.frame.items[at].shape { initial.opacity *= 0.2; }
+                if !cycle.reduced { wait = 0.; }
+            }
             self.play_slot(at, clip, Draw::Loop(cycle, draw), wait);
         }
-        cycle.retain();
+        if !cycle.restages { cycle.retain(); }
         true
     }
 
     pub(super) fn holds_picture(&self, start: usize, texture: u32) -> bool {
         let Some(picture) = crate::desktop::media::still(texture) else { return true };
-        self.frame.items.iter().skip(start).any(|item| {
-            let mut shape = &item.shape;
-            while let Shape::Masked(inner, _) = shape { shape = inner; }
-            match shape {
-                Shape::Image(draw) => draw.data.id == picture.id,
-                Shape::Row(row, _) => row.pictures.contains(&picture.id),
-                _ => false,
-            }
-        })
+        self.frame.items.iter().skip(start).any(|item| item.shape.holds_picture(picture.id))
     }
 
     pub(super) fn put_scene(&mut self, start: usize, handle: u64, index: usize, texture: u32, time: f64, wait: f64) {
@@ -431,6 +430,12 @@ impl Stage {
     pub(super) fn can_play(&self) -> bool {
         let is_masked = !self.keeps_groups() && matches!(&self.groups[..], [open] if open.kept == 1);
         self.is_painting && !self.parts.is_open() && self.layering.fades.is_empty() && (self.groups.is_empty() || is_masked) && !self.layers.is_open() && self.blend.is_none() && self.stops.is_empty()
+    }
+
+    pub(super) fn drop_items(&mut self, start: usize) {
+        self.frame.items.truncate(start);
+        self.layers.forget(start);
+        self.parts.drawn.extract_if(.., |part| part.items.end > start).for_each(|part| part.retry());
     }
 
     pub(super) fn add_part(&mut self, draw: Draw, clip: Bounds<Pixels>, items: Range<usize>, wait: f64) -> u32 {
@@ -740,7 +745,7 @@ impl Part {
             s.parts.open = Some(0);
             take(&mut s.frame)
         });
-        self.wait = match &self.draw {
+        self.wait = match &mut self.draw {
             Draw::Replacement | Draw::Arrival(..) => f64::INFINITY,
             #[cfg(feature = "desktop")]
             Draw::Fade(..) => f64::INFINITY,
@@ -780,12 +785,26 @@ impl Part {
             }),
             #[cfg(feature = "desktop")]
             Draw::Loop(cycle, draw) => {
-                if let Some((id, wait)) = cycle.sample(time - staged_at())
-                    && let Some(data) = if id == 0 { Some(draw.data.clone()) } else { crate::desktop::media::still(id) }
-                {
-                    super::image(crate::desktop::media::Draw { data, ..draw.clone() });
-                    wait
-                } else { -1. }
+                let ready = cycle.outline.id == 0 || cycle.notified || cycle.arrival.is_some();
+                let sample = if cycle.restages {
+                    cycle.arrival.map(|_| (0, f64::INFINITY))
+                } else if ready { cycle.sample(time - staged_at()) } else { None };
+                cycle.notified = false;
+                let (id, mut wait) = sample.unwrap_or((0, -1.));
+                if id != 0 {
+                    if let Some(data) = crate::desktop::media::still(id) {
+                        super::image(crate::desktop::media::Draw { data, ..draw.clone() });
+                    } else { wait = -1.; }
+                } else if (cycle.restages || cycle.outline.id == 0) && sample.is_some() {
+                    super::image(draw.clone());
+                }
+                if cycle.outline.id != 0 {
+                    if id != 0 { cycle.arrival.get_or_insert(time); }
+                    if let Some(next) = cycle.paint_outline(draw, time) { wait = next; }
+                    else if cycle.arrival.is_some() { cycle.outline = Default::default(); }
+                    else { wait = f64::INFINITY; }
+                }
+                wait
             }
             #[cfg(feature = "desktop")]
             Draw::Scene(step) => {
@@ -815,6 +834,38 @@ impl Part {
         self.shown = Some(Scene::of(frame));
         (self.due, self.follows) = due(time, self.wait);
         holds
+    }
+}
+
+#[cfg(feature = "desktop")]
+impl crate::desktop::media::frame_pictures::ResidentLoop {
+    fn paint_outline(self, draw: &crate::desktop::media::Draw, time: f64) -> Option<f64> {
+        use crate::desktop::media::Draw;
+        use loom_render::{drawing::MaskBand, geometry::Edges, mask_strips, motion::{Preset, TimingCurve}};
+        let ease = TimingCurve::new(Preset::EaseOut.control_points());
+        let fade = self.arrival.map_or(1., |start| 1. - ease.value((time - start) / 0.2));
+        if fade <= 0. { return None; }
+        let data = self.silhouette()?;
+        let width = f64::from(draw.image.size.width);
+        let center = time.rem_euclid(1.5) / 1.5 * (width + 320.) - 160.;
+        let opacity = draw.opacity * fade as f32;
+        if self.reduced || width <= 48. {
+            let phase = (center - width / 2.) / 160.;
+            let pulse = if self.reduced { 0. } else if phase < 0. { ease.value(phase + 1.) } else { 1. - ease.value(phase) };
+            super::image(Draw { data, opacity: opacity * (0.2 + 0.28 * pulse) as f32, ..draw.clone() });
+        } else {
+            let band = MaskBand { center, reach: 160., middle: 0.48, rest: 0.2 };
+            let bounds = draw.bounds;
+            let area = Edges { left: bounds.left().into(), right: bounds.right().into(), top: bounds.top().into(), bottom: bounds.bottom().into() };
+            let scale = stage(|s| f64::from(s.scale).max(1.));
+            mask_strips::visit(band, area, scale, [1., draw.image.left().into()], |strip, alpha| {
+                let r = strip.points(1.);
+                super::loom_clip_push(r.x as f32, r.y as f32, r.width as f32, r.height as f32);
+                super::image(Draw { data: data.clone(), opacity: opacity * alpha as f32, ..draw.clone() });
+                super::loom_clip_pop();
+            });
+        }
+        Some(if self.reduced && self.arrival.is_none() { f64::INFINITY } else { loom_render::drawing::Endless::EVERY })
     }
 }
 
@@ -972,15 +1023,17 @@ impl Scene {
     }
 
     #[cfg(feature = "desktop")]
-    pub(in crate::desktop) fn received_frames(&mut self, watching: &[(u64, u64)], delivered: bool) -> Option<bool> {
+    pub(in crate::desktop) fn received_frames(&mut self, watching: &[(u64, u64)], delivered: bool, outline: bool) -> Option<bool> {
         let frame = self.frame.as_ref()?;
         let mut shown = false;
         let mut found = false;
         let mut shared = false;
         let mut seen = std::collections::HashSet::new();
         for part in &mut self.parts {
-            let Draw::Loop(cycle, _) = &part.draw else { continue };
+            let Draw::Loop(cycle, _) = &mut part.draw else { continue };
             if !watching.contains(&cycle.address()) { continue; }
+            if !outline && cycle.restages { return None; }
+            if !outline { cycle.notified = true; }
             found = true;
             if watching.len() > 1 {
                 seen.insert(cycle.address());

@@ -219,9 +219,7 @@ pub fn read_scene(data: &[u8], options: Options, resolve: Option<&Resolver<'_>>)
 }
 mod model;
 mod morph;
-pub use model::{
-    Block, Picture, encoded_payload, encoded_payload_with_budget, payload_with_pictures_apart,
-};
+pub use model::{encoded_payload, encoded_payload_with_budget};
 mod animation;
 #[cfg(test)]
 mod checks;
@@ -247,7 +245,6 @@ mod refusal_tests;
 mod skin;
 mod slerp;
 mod testing;
-pub use testing::{components as writer_components, write_bounds, write_glb};
 mod robot;
 pub use robot::robot;
 mod texture;

@@ -28,22 +28,14 @@ final class PortableNumericBoundsTests: XCTestCase {
         XCTAssertLessThanOrEqual(copies, LoomShaderTrail.maxCopies)
     }
 
-    func testFieldLinesAndRollSampleCountClampBeforeIntConversion() {
+    func testFieldLinesClampBeforeIntConversion() {
         XCTAssertEqual(LoomFieldLines.count(filling: .greatestFiniteMagnitude, lineHeight: 16, limit: 5), 5)
         XCTAssertEqual(LoomFieldLines.count(filling: .infinity, lineHeight: 16, limit: 5), 5)
         XCTAssertEqual(LoomFieldLines.count(filling: .nan, lineHeight: 16, limit: 5), 1)
 
-        XCTAssertEqual(TextRollModel.sampleCount(duration: 1e20), 1200)
-        XCTAssertEqual(TextRollModel.sampleCount(duration: .infinity), 2)
-        XCTAssertEqual(TextRollModel.sampleCount(duration: .nan), 2)
     }
 
-    func testScrollFlightAndVariableBlurClampExtremeValues() {
-        let track = LoomScrollFlightTiming.pinTrack(from: 10, begin: 0, end: 1e20) { _ in 0.5 }
-        XCTAssertEqual(track.times.count, 12_001)
-        let nanTrack = LoomScrollFlightTiming.pinTrack(from: 10, begin: 0, end: .infinity) { _ in 0.5 }
-        XCTAssertEqual(nanTrack.times.count, 2)
-
+    func testVariableBlurClampsExtremeValues() {
         let dims = LoomVariableBlurPlan.pixelDimensions(maskHeight: 1e20, scale: 2)
         XCTAssertEqual(dims.width, 2)
         XCTAssertEqual(dims.height, 16384)

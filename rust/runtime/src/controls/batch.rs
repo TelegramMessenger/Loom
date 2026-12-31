@@ -1423,6 +1423,7 @@ impl Controls {
                         };
                         if still
                             && let Some(t) = scene.targets.get(press.instance as usize)
+                            && scene.above(press.instance).all(|id| !scene.tree.nodes[id as usize].hidden)
                             && let Some(action) = press.state.hold(t.control, shown)
                         {
                             if t.control.delay.is_some()
@@ -3670,7 +3671,7 @@ impl Controls {
     }
 
     fn scrub_hover(&mut self, scene: &Scene<'_>, hit: Option<Hit>) {
-        if scene.sliders.is_empty()
+        if scene.sliders.is_empty() && !self.scrub.has_hover()
             || self
                 .press
                 .as_ref()
@@ -4077,7 +4078,11 @@ impl Controls {
         }
         if let Some(Press { instance, tracking, state, .. }) = &self.press
             && (matches!(tracking, Tracking::Color) || state.ends_with_button)
-            && !crate::access::can_adjust(session, *instance).unwrap_or(false)
+            && (!crate::access::can_adjust(session, *instance).unwrap_or(false)
+                || matches!(tracking, Tracking::Color)
+                    && std::iter::successors(Some(*instance), |&child| {
+                        session.instances().get(child as usize)?.parent.filter(|&p| p < child)
+                    }).any(|at| crate::access::holds(session, at, crate::access::key::HIDDEN).unwrap_or(true)))
         {
             if state.ends_with_button {
                 self.press_look = None;

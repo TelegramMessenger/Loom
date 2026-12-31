@@ -296,3 +296,43 @@ fn a_shadow_map_is_made_only_where_a_shadow_can_be_seen() {
         assert!(!draw(&mut renderer, &scene).1, "{name}");
     }
 }
+
+#[test]
+fn cutouts_keep_the_exact_alpha_threshold() {
+    let corners = [[-1., -1., 0.5], [1., -1., 0.5], [1., 1., 0.5], [-1., 1., 0.5]];
+    let draw = |alpha, cutoff| {
+        let surface = Surface {
+            coverage: Coverage::Mask(cutoff),
+            texture: Some(Texture::new(1, 1, vec![alpha; 4]).unwrap()),
+            ..Surface::default()
+        };
+        let scene = Scene { instances: vec![card(corners, u32::MAX, surface)], ..Scene::default() };
+        Renderer::default().draw(&scene, 1, 1).unwrap().pixels[3]
+    };
+    assert_eq!(draw(0, 0.0005), 0);
+    assert_eq!(draw(0, 0.), 255);
+    assert_eq!(draw(128, 128. / 255.), 255);
+    assert_eq!(draw(128, 128. / 255. + 0.0005), 0);
+}
+
+#[test]
+fn a_constant_alpha_stays_on_the_same_side_of_the_cutoff_under_perspective() {
+    let corners = [[-0.8, -0.9, 0.3], [0.7, -0.6, 0.4], [0.9, 0.8, 0.3], [-0.9, 0.7, 0.2]];
+    let draw = |coverage, alpha: u32, texture| {
+        let surface = Surface { coverage, texture, ..Surface::default() };
+        let mut scene = Scene::default();
+        scene.view.view_proj[0][3] = 0.3;
+        scene.instances.push(card(corners, alpha << 24 | 0x00ff_ffff, surface));
+        let mut renderer = Renderer::default();
+        let frame = renderer.draw(&scene, WIDTH, HEIGHT).unwrap();
+        frame.pixels.chunks_exact(4).map(|p| p[3]).collect::<Vec<_>>()
+    };
+    let opaque = draw(Coverage::Opaque, 255, None);
+    assert!(opaque.contains(&255));
+    let cutoff = 128. / 255_f32;
+    let texture = Texture::new(1, 1, vec![254; 4]).unwrap();
+    assert!(draw(Coverage::Mask(1.), 255, None) == opaque);
+    assert!(draw(Coverage::Mask(1.), 255, Some(texture)).iter().all(|&a| a == 0));
+    assert!(draw(Coverage::Mask(cutoff), 128, None) == opaque);
+    assert!(draw(Coverage::Mask(cutoff.next_up()), 128, None).iter().all(|&a| a == 0));
+}

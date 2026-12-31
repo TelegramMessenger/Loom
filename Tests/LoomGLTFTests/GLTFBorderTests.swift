@@ -1,4 +1,5 @@
 import Foundation
+import Loom3D
 @testable import LoomGLTF
 import LoomModelPayload
 import XCTest
@@ -87,10 +88,17 @@ final class GLTFBorderTests: XCTestCase {
 
     func testThreadsReadAtOnceThroughTheKeptBuffer() throws {
         let models = [model(depth: 0), model(depth: 3)]
-        let expected = try models.map { try GLTFImporter.payload(from: $0).encoded() }
+        let expected = try models.map { try GLTFImporter.payload(from: $0) }
         DispatchQueue.concurrentPerform(iterations: 200) { i in
-            XCTAssertEqual(try? GLTFImporter.payload(from: models[i % 2]).encoded(), expected[i % 2])
+            XCTAssertEqual(try? GLTFImporter.payload(from: models[i % 2]), expected[i % 2])
         }
+    }
+
+    func testASliceOfDataIsReadFromItsOwnStart() throws {
+        let glb = DemoGLTF3D.glb()
+        let slice = (Data([1, 2, 3]) + glb + Data([4, 5]))[3..<(3 + glb.count)]
+        XCTAssertTrue(GLTFImporter.isGLB(slice))
+        XCTAssertEqual(try GLTFImporter.payload(from: slice, options: .plugin), try GLTFImporter.payload(from: glb, options: .plugin))
     }
 
     func testARoundThatAsksNothingNewEndsWithAnError() throws {

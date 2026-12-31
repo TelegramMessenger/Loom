@@ -304,8 +304,8 @@ impl NativePage {
                     && place.y < snapshot.viewport.height && place.y + place.height > 0.;
                 let size = media_pixels(requested, scale);
                 let image = players.frame_picture(element, layer.instance, &slot.source, size, emits, in_view);
-                if image.id == 0 && in_view && !emits && !media.held && style.tint.shown().is_none() {
-                    players.reserve_frame(element, &slot.source, size)
+                if image.id == 0 && in_view && !media.held {
+                    players.reserve_frame(element, &slot.source, size, scale, packed(snapshot.layout.theme.token("text"), 1.), emits || style.tint.shown().is_some())
                 } else { image }
             } else {
                 pictures.slot(&slot.source, mode, requested.width, requested.height, scale, snapshot.seconds, current)
@@ -512,7 +512,7 @@ impl NativePage {
                     let pixels = |side: f64| (side * f64::from(scale)).round().max(1.) as u32;
                     let size = [pixels(reel.frame.width), pixels(reel.frame.height)];
                     let image = players.frame_picture(element, 0, &reel.name, size, false, true);
-                    let image = if image.id == 0 { players.reserve_frame(element, &reel.name, size) } else { image };
+                    let image = if image.id == 0 { players.reserve_frame(element, &reel.name, size, scale, reel.ink, false) } else { image };
                     handle = image.id;
                     let tinted = loom_render::motion::MediaSource::read(&reel.name).is_some_and(|source| source.has("tint"));
                     tint = (image.id != 0 && tinted && !image.is_inked()).then_some(reel.ink);
@@ -1513,6 +1513,7 @@ impl DesktopPages {
             if matches!(seen, Ok(true)) {
                 // A held page can be placed again without rebuilding its scene.
                 for frames in &page.presenter.effect_frames { frames.presented(); }
+                if let Some(scene) = &page.presenter.scene { crate::desktop::media::keep(scene); }
             }
             page.turn(split.part);
             let seen = seen?;
@@ -1934,10 +1935,10 @@ impl DesktopPage {
             }
         }
         self.pending = None;
-        let never_key = crate::desktop::media::frame_pictures::is_never_key(handle);
-        self.root.players.never_key = never_key;
+        let options = crate::desktop::media::frame_pictures::options(handle);
+        self.root.players.options = options;
         for (_, _, page) in &mut self.children {
-            page.players.never_key = never_key;
+            page.players.options = options;
         }
         let redacting = self.root.redacting;
         if !redacting {
@@ -2550,7 +2551,7 @@ pub(super) mod font_tests;
 mod tests {
     use super::*;
     use super::super::Shape;
-    use crate::desktop::media::{named_pictures::{HostPicture, loom_host_page_image_source}, tests::exclusive};
+    use crate::desktop::media::{named_pictures::{HostPicture, loom_host_page_image_source}, tests::{exclusive, let_go_of_unpainted}, texture_id};
     use loom_render::{
         list::Trust,
         runtime::{Page, PageSurface, Scroll, Size},
@@ -2872,6 +2873,38 @@ mod tests {
             let _replacement = stripes();
             assert!(!Rc::ptr_eq(&first, &show(2, 60).unwrap()));
             assert!(show(1, 0).is_none());
+            loom_host_page_image_source(None);
+            READY.take();
+        }
+
+        #[test]
+        fn the_pictures_of_a_wallpaper_stay_while_its_page_is_placed_again_and_go_with_it() {
+            let _guard = exclusive();
+            crate::desktop::media::reset();
+            loom_host_page_image_source(Some(answer));
+            let _image = stripes();
+            let page = Hosted::open(PAPER);
+            let mut pages = DesktopPages::default();
+            let mut frame = || {
+                assert_eq!(let_go_of_unpainted(), 0);
+                pages.frame();
+                draw(&mut pages, &page, Split::default(), None).unwrap()
+            };
+            page.theme(4, 60, 0, 0.);
+            let first = frame();
+            for intensity in [30, 60, 30] {
+                assert!(Rc::ptr_eq(&first, &frame()));
+                assert!(Rc::ptr_eq(&first, &frame()));
+                page.theme(4, intensity, 0, 0.);
+                assert!(Rc::ptr_eq(&first, &frame()));
+            }
+            let other = Hosted::open("Rect().fillWidth().fillHeight()");
+            for count in [0, 1, 0] {
+                assert_eq!(let_go_of_unpainted(), count);
+                pages.frame();
+                assert!(draw(&mut pages, &other, Split::default(), None).is_none());
+            }
+            assert_eq!(texture_id(READY.get().id), None);
             loom_host_page_image_source(None);
             READY.take();
         }

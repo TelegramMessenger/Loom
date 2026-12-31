@@ -726,3 +726,42 @@ fn a_screen_reader_sees_the_tabs_and_presses_their_own_handlers() {
         assert_eq!(on, [None, Some(false), Some(!pressed), Some(false), Some(pressed)]);
     }
 }
+
+#[test]
+fn a_document_reorder_during_a_drag_does_not_move_a_different_tab() {
+    let mut screen = movable(0, wide());
+    screen.lift_tab(0, item(2), 34.);
+    assert!(screen.page.snapshot().unwrap().layout.holds_tab());
+    let order = ["d", "b", "c", "a"].map(Input::Text);
+    let group = [("selected", Input::Int(3)), ("reorder", Input::Bool(true)), ("hidden", Input::Bool(false))];
+    screen.answer(&[("tabs", Input::List(&order)), ("group", Input::Record(&group))]);
+    screen.frame_at(1.5);
+    screen.up(item(2), 34.);
+    let events = screen.take();
+    assert!(!events.iter().any(|event| event.starts_with("reorder ")), "{events:?}");
+    assert_eq!(screen.placed_tabs(3.), slots("dbca"));
+    assert!(!screen.page.snapshot().unwrap().layout.holds_tab());
+    screen.down(item(0), 34.);
+    screen.frame_at(4.);
+    screen.drag_to(item(1), 34.);
+    screen.up(item(1), 34.);
+    assert_eq!(screen.take(), ["reorder 0 1"]);
+}
+
+#[test]
+fn a_document_reorder_during_a_click_does_not_select_a_different_tab() {
+    for reorder in [false, true] {
+        let mut screen = flat(&chosen(&pictured(), 0, reorder, false), wide());
+        // Press b, then let the host select its original a at the new slot.
+        screen.down(item(1), 34.);
+        let order = ["b", "d", "c", "a"].map(Input::Text);
+        let group = [("selected", Input::Int(3)), ("reorder", Input::Bool(reorder)), ("hidden", Input::Bool(false))];
+        screen.answer(&[("tabs", Input::List(&order)), ("group", Input::Record(&group))]);
+        screen.up(item(1), 34.);
+        assert_eq!(screen.selected(), 3, "{reorder}: {}", screen.told_log());
+        assert_eq!(screen.marker(2.), slot(3));
+        assert_eq!(screen.placed_tabs(2.), slots("bdca"));
+        screen.tap_tab(1);
+        assert_eq!(screen.selected(), 1);
+    }
+}

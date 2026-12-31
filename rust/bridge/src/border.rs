@@ -436,20 +436,6 @@ extern "C" fn loom_wire_bytes_unpack_into(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_wire_bytes_checksum(
-    kind: u32,
-    bytes: *const u8,
-    count: usize,
-    start: usize,
-    end: usize,
-    sum: *mut u64,
-) -> u32 {
-    fill(bytes, count, sum, 1, |bytes, sum| {
-        wire_bytes::checksum(kind, &bytes[start..end], sum)
-    })
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn loom_wire_bytes_json(
     input: *const u8,
     count: usize,
@@ -477,6 +463,11 @@ extern "C" fn loom_asset_values_json(
             asset_values::json(input, limits, requires_record, unique_keys)
         })
     })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_asset_values_archive(input: *const u8, length: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(input, length, asset_values::archive))
 }
 
 #[unsafe(no_mangle)]
@@ -3918,17 +3909,12 @@ extern "C" fn loom_picture_layer_ink_image(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_clock_timeline_new() -> u64 {
-    guard(0, clock::create)
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_clock_timeline_free(handle: u64) -> bool {
-    guard(false, || clock::destroy(handle))
-}
-
-border! {
-    fill loom_clock_timeline_step = clock::step;
+extern "C" fn loom_clock_timeline_step(
+    handle: u64, input: *const u8, count: usize, output: *mut u8, length: usize,
+) -> u32 {
+    change((input, count), (no_input(), 0), (no_input(), 0), (output, length), |input, _, _, output| {
+        clock::step(handle, input, output)
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -4024,29 +4010,6 @@ mod spelling_tests {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_gltf_components(kind: *const u8, length: usize) -> usize {
-    guard(1, || {
-        lend(kind, length, |data| {
-            data.and_then(|s| std::str::from_utf8(s).ok()).map_or(1, loom_gltf::writer_components)
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_gltf_bounds(values: *const f32, count: usize, output: *mut f32, length: usize) -> u32 {
-    guard(FAILED, || fill(values, count, output, length, loom_gltf::write_bounds))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_gltf_write(json: *const u8, length: usize, bin: *const u8, size: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(json, length, |json| {
-            lend(bin, size, |bin| crate::bytes(|| loom_gltf::write_glb(json?, bin?)))
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn loom_gltf_read(
     model: *const u8,
     length: usize,
@@ -4067,61 +4030,11 @@ extern "C" fn loom_gltf_read(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_model_walk(
-    id: u64,
-    window: *const u8,
-    length: usize,
-    base: u64,
-    total: usize,
-    numbers: *const u64,
-    count: usize,
-) -> gltf::LoomModelStep {
-    guard(gltf::WALK_FAILED, || {
-        lend_optional(window, length, |window| {
-            lend(numbers, count, |numbers| gltf::walk(id, window, base, total, numbers))
+extern "C" fn loom_model_summary(payload: *const u8, length: usize, numbers: *const u64, count: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(payload, length, |payload| {
+            lend(numbers, count, |numbers| gltf::summary(payload, numbers))
         })
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_model_holds(
-    id: u64,
-    block: usize,
-    values: *const u8,
-    length: usize,
-    count: usize,
-) -> bool {
-    guard(false, || {
-        gltf::lent(id, block, count, length)
-            .is_some_and(|lent| lend(values, lent.bytes, |values| lent.holds(values)))
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_gltf_floats(id: u64, index: usize, output: *mut f32, length: usize) -> bool {
-    guard(false, || {
-        lend_mut(output, length, |output| gltf::floats(id, index, output))
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_gltf_indices(id: u64, index: usize, output: *mut u32, length: usize) -> bool {
-    guard(false, || {
-        lend_mut(output, length, |output| gltf::indices(id, index, output))
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_gltf_joints(id: u64, index: usize, output: *mut u16, length: usize) -> bool {
-    guard(false, || {
-        lend_mut(output, length, |output| gltf::joints(id, index, output))
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_gltf_colors(id: u64, index: usize, output: *mut u8, length: usize) -> bool {
-    guard(false, || {
-        lend_mut(output, length, |output| gltf::colors(id, index, output))
     })
 }
 
@@ -4254,30 +4167,6 @@ control_calls! {
             }
             Some(PathSize { length: path.length, whole })
         })).unwrap_or_default()
-    };
-}
-
-control_calls! {
-    fn loom_stroke_outlines() -> LoomBridgeAnswer = FAILED_ANSWER, crate::vectors::new_tracer();
-    fn loom_stroke_box(id:u64,frame:crate::scroll::ControlRect,inset:f64,tl:f64,tr:f64,br:f64,bl:f64,verbs:*mut u8,n:usize,points:*mut f32,m:usize) -> usize = 0, {
-        if overlaps(verbs, n, points, m) { return 0; }
-        lend_written(verbs, n, |verbs| lend_written(points, m, |points| {
-            crate::vectors::stroke_box(id, frame.into(), inset, [tl, tr, br, bl], verbs?, points?)
-        })).unwrap_or_default()
-    };
-    fn loom_stroke_shifted(dash:*const f64,count:usize,phase:f64,scale:f64) -> bool = false,
-        lend(dash, count, |dash| dash.is_some_and(|dash| loom_render::stroke::Trim { dash, phase, scale, ..Default::default() }.is_shifted()));
-    fn loom_stroke_trace(id:u64,part:crate::vectors::StrokePart,verbs:*const u8,n:usize,points:*const f32,m:usize,dash:*const f64,count:usize,commands:*mut u8,v:usize,coordinates:*mut f32,p:usize) -> crate::vectors::StrokeSize = Default::default(),
-    {
-        if overlaps(verbs, n, coordinates, p) || overlaps(points, m, coordinates, p)
-            || overlaps(dash, count, coordinates, p) || overlaps(commands, v, coordinates, p)
-            || overlaps(verbs, n, commands, v) || overlaps(points, m, commands, v)
-            || overlaps(dash, count, commands, v) { return Default::default(); }
-        lend(verbs, n, |verbs| lend(points, m, |points| lend(dash, count, |dash| {
-            lend_written(commands, v, |commands| lend_written(coordinates, p, |coordinates| {
-                crate::vectors::trace(id, part, verbs?, points?, dash?, commands?, coordinates?)
-            }))
-        }))).unwrap_or_default()
     };
 }
 
@@ -4520,6 +4409,8 @@ control_calls! {
             LoomBridgeAnswer { length, ..LoomBridgeAnswer::empty(DONE) }
         })
     };
+    fn loom_clock_timeline_new() -> u64 = 0, clock::create();
+    fn loom_clock_timeline_free(handle:u64) -> bool = false, clock::destroy(handle);
     fn loom_host_timing(name:*const u8,count:usize) -> clock::HostTiming = clock::HostTiming::default(),
         code_text(name, count, clock::HostTiming::default(), |text| clock::HostTiming {
             points: loom_motion::Timing::named(text).control_points(),
@@ -5086,9 +4977,8 @@ mod search_field {
 }
 
 control_calls! {
-    fn loom_menu_route(code:u32,context:menu::Context,interacted:bool) -> menu::Route = menu::Route::default(), menu::route(code,context,interacted);
+    fn loom_menu_route(stack:u64,code:u32,context:menu::Context,interacted:bool) -> menu::Route = menu::Route::default(), crate::menu_stack::route(stack,code,context,interacted);
     fn loom_menu_monitor(same:bool,drag:bool,up:bool) -> u32 = 0, menu::monitor(same,drag,up);
-    fn loom_menu_activate(flags:u8,mouse:bool) -> u32 = 0, menu::activate(flags,mouse);
 }
 
 fn menu_rows<T>(rows: *const u8, count: usize, missing: T, work: impl FnOnce(&[u8]) -> T) -> T {
@@ -5115,30 +5005,36 @@ extern "C" fn loom_menu_size(width: f64, height: f64, min: f64, max: f64, screen
 }
 
 mod menu_exports {
-    use super::{LoomBridgeAnswer, Number, guard, lend, shown_string};
-    use crate::menu_stack::{self, Arrival, Opening, PointerEvent, RowText, Step, Stroke};
+    use super::{LoomBridgeAnswer, Number, guard, lend, lend_mut, shown_string};
+    use crate::menu_stack::{self, Arrival, Opening, PointerEvent, PointerSpot, RowText, Step, Stroke};
     use loom_runtime::controls::Point;
 
-    numbers!(RowText);
+    numbers!(RowText PointerSpot);
 
     control_calls! {
-        fn loom_menu_stack_rows(stack: u64, level: usize, parent: isize, submenus: bool, from: bool, x: f64, y: f64, pending: bool, rows: *const RowText, count: usize, text: *const u8, size: usize) -> Step = Step::NONE, {
+        fn loom_menu_stack_rows(stack: u64, level: usize, parent: isize, submenus: bool, from: bool, x: f64, y: f64, keyboard: bool, rows: *const RowText, count: usize, text: *const u8, size: usize) -> Step = Step::NONE, {
             if count > 65536 { return Step::NONE; }
-            let opening = Opening { level, parent, submenus, from: from.then_some(Point { x, y }), pending };
+            let opening = Opening { level, parent, submenus, from: from.then_some(Point { x, y }), keyboard };
             shown_string(text, size, |text| {
                 lend(rows, count, |rows| Some(menu_stack::rows(stack, opening, rows?, text)))
             }).unwrap_or(Step::NONE)
         };
         fn loom_menu_stack_select(stack: u64, level: usize, row: isize, reveals: bool) -> Step = Step::NONE, menu_stack::select(stack, level, row, reveals);
-        fn loom_menu_stack_arm(stack: u64, level: usize, row: isize, handles: bool) -> Step = Step::NONE, menu_stack::arm(stack, level, row, handles);
         fn loom_menu_stack_pointer(stack: u64, level: usize, event: PointerEvent) -> Step = Step::NONE, menu_stack::pointer(stack, level, event);
-        fn loom_menu_stack_exited(stack: u64, level: usize, handles: bool) -> Step = Step::NONE, menu_stack::exited(stack, level, handles);
-        fn loom_menu_stack_cancel(stack: u64, child: usize, keyboard: u64, inside: bool, under: isize) -> Step = Step::NONE, menu_stack::cancel(stack, child, keyboard, inside, under);
+        fn loom_menu_stack_exited(stack: u64, level: usize, handles: bool, leaves: bool, inside: bool) -> Step = Step::NONE, menu_stack::exited(stack, level, handles, leaves, inside);
+        fn loom_menu_stack_due(stack: u64, spots: *const PointerSpot, count: usize, path: *mut usize, room: usize) -> Step = Step::NONE, {
+            if count > 65536 || room > 65536 { return Step::NONE; }
+            lend(spots, count, |spots| lend_mut(path, room, |path| Some(menu_stack::due(stack, spots?, path?)))).unwrap_or(Step::NONE)
+        };
+        fn loom_menu_stack_activate(stack: u64, level: usize, row: usize, mouse: bool, path: *mut usize, room: usize) -> Step = Step::NONE, {
+            if room > 65536 { return Step::NONE; }
+            lend_mut(path, room, |path| Some(menu_stack::activate(stack, level, row, mouse, path?))).unwrap_or(Step::NONE)
+        };
+        fn loom_menu_stack_shortcut(stack: u64, level: usize, row: usize) -> Step = Step::NONE, menu_stack::shortcut(stack, level, row);
         fn loom_menu_stack_key(stack: u64, stroke: Stroke, text: *const u8, size: usize) -> Step = Step::NONE, {
             shown_string(text, size, |text| Some(menu_stack::key(stack, stroke, text))).unwrap_or(Step::NONE)
         };
-        fn loom_menu_stack_child(stack: u64, level: usize, row: isize, empty: bool, can_load: bool) -> Step = Step::NONE, menu_stack::child(stack, level, row, empty, can_load);
-        fn loom_menu_stack_focus(stack: u64, row: isize, keyboard: bool) -> Step = Step::NONE, menu_stack::focus(stack, row, keyboard);
+        fn loom_menu_stack_child(stack: u64, level: usize, row: isize, empty: bool, can_load: bool, keyboard: bool) -> Step = Step::NONE, menu_stack::child(stack, level, row, empty, can_load, keyboard);
         fn loom_menu_stack_loaded(stack: u64, level: usize, row: isize, arrival: Arrival) -> Step = Step::NONE, menu_stack::loaded(stack, level, row, arrival);
     }
 }
@@ -5382,32 +5278,8 @@ fn loom_label_line_uses_only_the_requested_slice() {
     assert_eq!([plain(2, 0, 0).kept, plain(0, 2, 0).kept, plain(0, 0, 2).kept], [-1; 3]);
 }
 
-use loom_runtime::access::Role;
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SpokenRole {
-    role: u8,
-    hidden: bool,
-    secret: bool,
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_access_role(name: *const u8, length: usize) -> SpokenRole {
-    guard(SpokenRole { role: 255, hidden: true, secret: false }, || {
-        let unknown = SpokenRole { role: 255, hidden: false, secret: false };
-        let unreadable = SpokenRole { hidden: true, ..unknown };
-        if length > 32 { return unknown; }
-        shown_string(name, length, |name| Some(SpokenRole {
-            role: Role::named(name).map_or(255, |role| role as u8),
-            hidden: name == "none",
-            secret: name == "sensitive",
-        })).unwrap_or(unreadable)
-    })
-}
-
 use crate::navigation::{self as nav, DragInput};
-use loom_motion::pages::{PageMetrics, StageGeometry, SwipeTracker};
+use loom_motion::pages::StageGeometry;
 
 use loom_runtime::controls::text_drop::{self, Transfer};
 
@@ -5433,9 +5305,6 @@ control_calls! {
     fn loom_route_width(stage:nav::Stage) -> f64 = 0., StageGeometry::from(stage).slot_width();
     fn loom_route_duration(stage:nav::Stage,base:f64) -> f64 = base, StageGeometry::from(stage).scaled(base);
     fn loom_route_x(x:f64,width:f64,container:f64,rtl:bool) -> f64 = x, StageGeometry::new(container).page_x(x,width,rtl);
-    fn loom_swipe_begins(x:f64,y:f64) -> bool = false, SwipeTracker::begins(x,y);
-    fn loom_swipe_delta(x:f64,inverted:bool,rtl:bool) -> f64 = 0., SwipeTracker::finger_delta(x,inverted,rtl);
-    fn loom_swipe_track(state:nav::Sample,delta:f64,now:f64) -> nav::Sample = state, state.track(delta,now);
     fn loom_reveal_center(viewport:f64,top:f64,bottom:f64,content:f64,scale:f64,row:f64,height:f64) -> f64 = f64::NAN, nav::center(viewport,top,bottom,content,scale,row,height);
     fn loom_reorder_lift(drag:DragInput,x:f64,y:f64) -> bool = false, drag.lift(x,y);
     fn loom_reorder_hold(drag:DragInput,x:f64,y:f64) -> bool = false, drag.finish(x,y);
@@ -5680,12 +5549,9 @@ control_calls! {
     fn loom_nav_frame(input:nav::Layout) -> nav::PageFrame = nav::PageFrame::default(), input.frame();
     fn loom_nav_initial(frame:ControlRect,left:f64,top:f64) -> ControlRect = ControlRect::default(), nav::initial(frame,left,top);
     fn loom_nav_columns(w:f64,l:f64,t:f64,k:f64,rtl:bool,own:f64,host:f64,reserved:bool,hosted:bool) -> nav::Columns = nav::Columns::default(), nav::columns(w,l,t,k,rtl,own,host,reserved,hosted);
-    fn loom_nav_advance(sample:nav::Sample,phase:u8,event:u64,x:f64,y:f64,time:f64,inverted:bool,rtl:bool,width:f64,flings:bool) -> nav::SwipeUpdate = nav::SwipeUpdate::default(), nav::advance(sample,phase,event,x,y,time,inverted,rtl,width,flings);
+    fn loom_nav_advance(swipe:nav::SwipeUpdate,event:u64,x:f64,y:f64,time:f64,inverted:bool,rtl:bool,width:f64,flings:bool) -> nav::SwipeUpdate = nav::SwipeUpdate::default(), nav::advance(swipe,event,x,y,time,inverted,rtl,width,flings);
     fn loom_nav_swipe(back:bool,phase:u8,previous:u8,answer:bool) -> u8 = 0, nav::navigate(back,phase,previous,answer);
-    fn loom_nav_backward(delta:f64,time:f64) -> bool = false, nav::backward(delta,time);
-    fn loom_nav_moved(phase:u8) -> bool = false, nav::moved(phase);
-    fn loom_nav_settle(sample:nav::Sample,phase:u8,distance:f64) -> f64 = 0., nav::settle(sample,phase,distance);
-    fn loom_nav_end(sample:nav::Sample,phase:u8,width:f64,time:f64,cancelled:bool,flings:bool) -> u8 = 4, nav::end(sample,phase,width,time,cancelled,flings);
+    fn loom_nav_settle(swipe:nav::SwipeUpdate,distance:f64) -> f64 = 0., nav::settle(swipe,distance);
 }
 
 control_calls! {
@@ -5694,7 +5560,6 @@ control_calls! {
 }
 
 control_calls! {
-    fn loom_nav_header(reserved:f64,bottom:f64,height:f64,real:f64) -> nav::Header = nav::Header::default(), nav::header(reserved,bottom,height,real);
     fn loom_nav_moves(w:f64,h:f64) -> bool = false, loom_motion::modal::ModalMorphRun::moves_content(loom_motion::Size{width:w,height:h});
 }
 
@@ -5863,10 +5728,6 @@ extern "C" fn loom_scroll_enqueue(page:u64, id:*const u8, count:usize, kind:u8, 
         } else { (value, None) };
         crate::page::request_scroll(page,scroll::request(name,kind,a,number,animated)?,previous,queues)
     })).unwrap_or_default())
-}
-
-control_calls! {
-    fn loom_menu_delay(kind:u8) -> f64 = 0., menu::delay(kind);
 }
 
 control_calls! {
