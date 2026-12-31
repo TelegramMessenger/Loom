@@ -1617,9 +1617,9 @@ mod turned_tests {
     fn a_turned_layer_is_the_same_when_only_its_used_part_is_drawn() {
         let side = |left: f64, top: f64, right: f64, bottom: f64| Edges { left, top, right, bottom };
         let clip = side(0., 0., 380., 720.);
-        let pixels: Vec<u8> = (0..23 * 17).flat_map(|i| [i as u8 / 3, i as u8 / 2, i as u8, 255]).collect();
+        let pixels: Vec<u8> = (0..23 * 17).flat_map(|i| [i as u8 / 3, i as u8 / 2, i as u8, i as u8]).collect();
         for angle in [0., 0.3, 1.2, std::f64::consts::PI, 5.] {
-            for (zoom, slant, tx, ty) in [([1., 1.], 0., 200., 90.), ([0.7, 0.7], 0., 200.25, 90.5), ([1.9, 1.9], 0., 2.4, 700.6), ([0.2, 0.2], 0., 200.25, 85.3), ([1.6, 0.4], 0.5, 200.6, 85.3)] {
+            for (zoom, slant, tx, ty) in [([1., 1.], 0., 200., 90.), ([1., -1.], 0., 200., 90.), ([-1., 1.], 0., 200., 90.), ([-1.3, 0.9], 0.2, 200.25, 90.5), ([0.7, 0.7], 0., 200.25, 90.5), ([1.9, 1.9], 0., 2.4, 700.6), ([0.2, 0.2], 0., 200.25, 85.3), ([1.6, 0.4], 0.5, 200.6, 85.3)] {
                 for cut in [clip, side(190.5, 70.25, 210., 100.)] {
                     let (sin, cos) = f64::sin_cos(angle);
                     let device = Affine { a: cos * zoom[0], b: sin * zoom[0], c: (slant * cos - sin) * zoom[1], d: (slant * sin + cos) * zoom[1], tx, ty };
