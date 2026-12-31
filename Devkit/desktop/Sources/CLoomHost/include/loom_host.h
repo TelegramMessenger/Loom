@@ -969,6 +969,7 @@ typedef struct {
     LoomWebkitEventKind kind;
     uint32_t page, ticket, code;
     bool flag;
+    bool frame;
     double value;
     const char *_Nullable text, *_Nullable detail;
     LoomWebkitArea area;

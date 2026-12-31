@@ -276,7 +276,7 @@ public final class HostWebPage: PlatformWebView {
             url = URL(string: text)
             if let url { handler?(.address(url)) }
         case .decide:
-            let request = PlatformWebNavigationRequest(url: URL(string: text), isLink: event.flag, isFromMainFrame: true, target: event.code != 0 ? .newWindow : .mainFrame)
+            let request = PlatformWebNavigationRequest(url: URL(string: text), isLink: event.flag, isFromMainFrame: event.frame, target: event.code != 0 ? .newWindow : .mainFrame)
             handler?(.decide(request, PlatformReply(fallback: false, answer)))
         case .failed:
             let reasons: [PlatformWebLoadError] = [.other, .cancelled, .interrupted, .hostNotFound, .fileNotFound]
