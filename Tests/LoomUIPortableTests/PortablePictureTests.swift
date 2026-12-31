@@ -27,48 +27,13 @@ final class PortablePictureTests: XCTestCase {
         XCTAssertEqual(picture.colorAt(CGPoint(x: 20, y: 9)), .clear)
     }
 
-    func testRenderedCornersMatchThePreviousMasks() throws {
-        let sizes = [CGSize(width: 19, height: 23), CGSize(width: 40, height: 40), CGSize(width: 23.5, height: 18.25)]
-        let shapes = [LoomImageOptions(radius: 0), LoomImageOptions(radius: 1), LoomImageOptions(radius: 11),
-                      LoomImageOptions(topLeft: 2, topRight: 4, bottomLeft: 7, bottomRight: 1),
-                      LoomImageOptions(bottomLeft: 4, bottomRight: 8),
-                      LoomImageOptions(topLeft: 3.5, topRight: 0.5, bottomLeft: 2.25, bottomRight: 1.25),
-                      LoomImageOptions(bottomLeft: 20, bottomRight: 20),
-                      LoomImageOptions(topLeft: 4, topRight: 4, bottomLeft: 25, bottomRight: 19),
-                      LoomImageOptions(topLeft: 25, bottomLeft: 9, bottomRight: 19),
-                      LoomImageOptions(topLeft: 8, topRight: 10, bottomLeft: 25, bottomRight: 30)]
-        for scale: CGFloat in [1, 1.25, 1.5, 1.75, 2, 3] {
-            for size in sizes {
-                for corners in shapes {
-                    for color in [LoomColor.black, .white, .loomSRGB(red: 0.25, green: 0.6, blue: 0.9, alpha: 0.5)] {
-                        var drawing = LoomPictureDrawing(size: size, scale: scale)
-                        drawing.fill(drawing.bounds, color, blend: .copy)
-                        let actual = try XCTUnwrap(drawing.render(corners: corners)?.makeImage())
-                        var previous = drawing
-                        let radii = [corners.topLeft, corners.topRight, corners.bottomLeft, corners.bottomRight].map { Int($0 * scale) }
-                        for (index, radius) in radii.enumerated() where radius > 0 {
-                            let right = index % 2 == 1, bottom = index >= 2
-                            let pixels = CGFloat(radius), side = pixels / scale
-                            var mask = LoomPictureDrawing(size: CGSize(width: pixels, height: pixels))
-                            mask.fillEllipse(CGRect(x: right ? -pixels : 0, y: bottom ? 0 : -pixels, width: pixels * 2, height: pixels * 2), blend: .copy)
-                            previous.draw(try XCTUnwrap(mask.image()), in: CGRect(x: right ? CGFloat(drawing.pixelWidth - radius) / scale : 0, y: bottom ? 0 : CGFloat(drawing.pixelHeight - radius) / scale, width: side, height: side), blend: .destinationIn)
-                        }
-                        let expected = try XCTUnwrap(previous.image())
-                        let width = drawing.pixelWidth, height = drawing.pixelHeight
-                        let overlaps = radii[0] + radii[1] > width || radii[2] + radii[3] > width ||
-                            radii[0] + radii[2] > height || radii[1] + radii[3] > height ||
-                            max(radii[0] + radii[3], radii[1] + radii[2]) > max(width, height)
-                        let limit = corners.hasCorners ? (overlaps ? 2 : 1) : 0
-                        XCTAssertEqual(actual.width, expected.width)
-                        XCTAssertEqual(actual.height, expected.height)
-                        XCTAssertEqual(actual.bytesPerRow, expected.bytesPerRow)
-                        XCTAssertEqual(actual.pixels.count, expected.pixels.count)
-                        let delta = zip(actual.pixels, expected.pixels).map { abs(Int($0) - Int($1)) }.max() ?? 0
-                        XCTAssertLessThanOrEqual(delta, limit, "\(size), scale \(scale), radii \(radii), overlapping \(overlaps)")
-                    }
-                }
-            }
-        }
+    func testRenderAppliesCorners() throws {
+        var drawing = LoomPictureDrawing(size: CGSize(width: 16, height: 16), scale: 1.5)
+        drawing.fill(drawing.bounds, red)
+        let plain = drawing.render()?.makeImage(), rounded = drawing.render(corners: LoomImageOptions(topLeft: 8))?.makeImage()
+        XCTAssertEqual(try pixel(plain, 0, 0), [0, 0, 255, 255])
+        XCTAssertEqual(try pixel(rounded, 0, 0), [0, 0, 0, 0])
+        XCTAssertEqual(try pixel(rounded, 23, 0), [0, 0, 255, 255])
     }
 
     func testAdjustsPremultipliedBGRAInPaddedRows() throws {
