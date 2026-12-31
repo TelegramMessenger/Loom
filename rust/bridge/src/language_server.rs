@@ -286,8 +286,9 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
 #[cfg(feature = "language-server")]
 mod hosted {
     use super::runs::{environment, field};
-    use loom_compiler::{ThemeVocabulary, Value, command};
+    use loom_compiler::{Record, ThemeVocabulary, Value, command};
     use loom_tools::protocol::{Fields, encode, object};
+    use loom_tools::theme_export;
     use std::path::Path;
 
     fn words(request: &Value, key: &str) -> Result<Vec<String>, String> {
@@ -322,6 +323,60 @@ mod hosted {
         super::discovery::input_files(folder)
     }
 
+    fn themes(request: &Value) -> Result<Value, String> {
+        let themes = match request.string("directory") {
+            Some(directory) => theme_export::themes(Path::new(directory)),
+            None => theme_export::decode(
+                request.field("exported").as_record().ok_or("missing exported")?,
+            )
+            .map(|theme| (String::new(), theme))
+            .into_iter()
+            .collect(),
+        };
+        let theme = |(name, theme): (String, theme_export::Decoded)| {
+            let colors = theme.colors.iter().map(|(name, &(rgb, alpha))| {
+                let packed = rgb << 8 | (alpha * 255.).round() as u32;
+                (name.as_str().into(), Value::Int(packed.into()))
+            });
+            let fonts = theme.fonts.map_or(Value::Null, |fonts| {
+                Value::Record(Record::from_pairs(fonts.iter().map(|(name, (size, weight))| {
+                    let font = [("size", Value::Double(*size)), ("weight", Value::string(weight))];
+                    (name.as_str().into(), object(font))
+                })))
+            });
+            object([
+                ("name", Value::string(&name)),
+                ("colors", Value::Record(Record::from_pairs(colors))),
+                ("fonts", fonts),
+                ("isDark", Value::Bool(theme.is_dark)),
+            ])
+        };
+        Ok(Value::list(themes.into_iter().map(theme).collect()))
+    }
+
+    fn export_themes(request: &Value, directory: &Path) -> Result<String, String> {
+        let themes = request
+            .field("themes")
+            .as_list()
+            .ok_or("missing themes")?
+            .iter()
+            .map(|theme| match theme.as_list() {
+                Some([name, payload]) => name.as_str().zip(payload.as_record()),
+                _ => None,
+            })
+            .map(|theme| theme.map(|(name, payload)| (name.to_owned(), payload.clone())))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("invalid themes")?;
+        let images = words(request, "images")?;
+        let changed = std::cell::Cell::new(false);
+        let picture = |_: &str| {
+            changed.set(true);
+            None
+        };
+        theme_export::export(&themes, directory, &images, Some(&picture));
+        Ok(changed.get().to_string())
+    }
+
     pub(super) fn call(request: &Value, input: &[u8]) -> Result<String, String> {
         let directory = || field(request, "directory").map(Path::new);
         match field(request, "operation")? {
@@ -341,6 +396,14 @@ mod hosted {
                 Ok(encode(&report))
             }
             "checkFiles" => check_files(request, directory()?).map(super::paths),
+            "themes" => Ok(encode(&themes(request)?)),
+            "themeImages" => Ok(encode(&Value::list(
+                theme_export::exported_image_names(directory()?)
+                    .iter()
+                    .map(|name| Value::string(name))
+                    .collect(),
+            ))),
+            "themeExport" => export_themes(request, directory()?),
             "benchTargets" => {
                 let folder = directory()?;
                 let root = request.string("root").map(Path::new);
@@ -384,7 +447,7 @@ mod hosted {
                 let list =
                     |items: Vec<&str>| Value::list(items.into_iter().map(Value::string).collect());
                 let [integers, bits, issues] = parsed.numeric_options();
-                let values = loom_compiler::Record::from_pairs(
+                let values = Record::from_pairs(
                     parsed
                         .values
                         .into_iter()

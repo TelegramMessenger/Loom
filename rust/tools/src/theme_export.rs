@@ -1,4 +1,4 @@
-//! Port of `LoomThemeArtifact` (Sources/LoomTools/Portable/ThemeExport.swift).
+//! `themes.json` of a theme folder for `LoomThemeArtifact`.
 //!
 //! `themes.json` is written with the same bytes as `JSONSerialization` with
 //! `.prettyPrinted` and `.sortedKeys`, reusing the tools' Foundation-compatible
