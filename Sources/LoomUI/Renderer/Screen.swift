@@ -796,7 +796,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         dress(tokenState)
     }
 
-
     public func repaint(dark: Bool) {
         guard let palette = try? Palette(file: nil, name: dark ? "Night" : "Day") else { return }
         wear(palette)
