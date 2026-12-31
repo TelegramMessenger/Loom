@@ -21,8 +21,9 @@ extern "C" fn app(page: u64, kind: u32, request: u64, length: usize) {
         }
         return;
     }
-    if kind == 10 {
-        let packet = [&b"LPI1"[..], &LETTERS.lock().unwrap()].concat();
+    let letters = LETTERS.lock().unwrap().clone();
+    if kind == 10 && !letters.is_empty() {
+        let packet = [&b"LPI1"[..], &letters].concat();
         assert!(loom_bridge::loom_page_answer(request, packet.as_ptr(), packet.len()));
         return;
     }
@@ -32,6 +33,7 @@ extern "C" fn app(page: u64, kind: u32, request: u64, length: usize) {
 fn opened(source: &str, fonts: Vec<u8>) -> Page {
     crate::desktop::fonts::loom_host_on_fonts(changed);
     ASKED.lock().unwrap().clear();
+    LETTERS.lock().unwrap().clear();
     placed(Page::shown(PAGE, test_page::open_with(source, &[], fonts, app, &["drawsTexts"])))
 }
 
