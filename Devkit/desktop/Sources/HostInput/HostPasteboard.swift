@@ -3,28 +3,19 @@ import CLoomHost
 import Foundation
 import PlatformServices
 
-package enum HostMainQueue {
-    package static var wake: () -> Void = { loom_host_signal() }
-
-    package static func async(_ work: @escaping () -> Void) {
-        DispatchQueue.main.async(execute: work)
-        wake()
-    }
-}
-
 public final class HostPasteboard: PlatformPasteboard {
     private static let shared = HostPasteboard()
     private static let calls = NSLock()
     private static let scheduleLock = NSLock()
     private static var received: Data?
-    private static var scheduler: (@escaping () -> Void) -> Void = HostMainQueue.async
+    private static var scheduler: (@escaping () -> Void) -> Void = onMain
 
     private init() {}
 
     public static func connect(schedule: ((@escaping () -> Void) -> Void)? = nil) -> HostPasteboard? {
         #if os(Linux)
         signal(SIGPIPE, SIG_IGN)
-        scheduleLock.withLock { scheduler = schedule ?? HostMainQueue.async }
+        scheduleLock.withLock { scheduler = schedule ?? onMain }
         return loom_pasteboard_connect({ offer in
             let run = HostPasteboard.scheduleLock.withLock { HostPasteboard.scheduler }
             run { offer() }
@@ -89,20 +80,20 @@ public final class HostPasteboard: PlatformPasteboard {
 
     public func declareTypes(_ types: [PlatformPasteboardType]) -> Int {
         let packed = Self.pack(types.map(\.rawValue))
-        return Int(loom_pasteboard_declare_bytes(packed, packed.count, true))
+        return Self.finish { Int(loom_pasteboard_declare_bytes(packed, packed.count, true)) } ?? changeCount
     }
 
     public func addTypes(_ types: [PlatformPasteboardType]) -> Int {
         let packed = Self.pack(types.map(\.rawValue))
-        return Int(loom_pasteboard_declare_bytes(packed, packed.count, false))
+        return Self.finish { Int(loom_pasteboard_declare_bytes(packed, packed.count, false)) } ?? changeCount
     }
 
     public func setData(_ data: Data?, forType type: PlatformPasteboardType) -> Bool {
         if let data {
             let bytes = [UInt8](data)
-            return loom_pasteboard_set_bytes(type.rawValue, true, bytes, bytes.count)
+            return Self.finish { loom_pasteboard_set_bytes(type.rawValue, true, bytes, bytes.count) } == true
         }
-        return loom_pasteboard_set_bytes(type.rawValue, false, nil, 0)
+        return Self.finish { loom_pasteboard_set_bytes(type.rawValue, false, nil, 0) } == true
     }
 
     public func copyImage(_ image: PlatformImage) -> Bool { write(fileURLs: [], images: [image]) }
@@ -117,24 +108,39 @@ public final class HostPasteboard: PlatformPasteboard {
         guard !files.isEmpty || encoded != nil else { return { false } }
         let packedFiles = Self.pack(files: files)
         let pngBytes = encoded.map { [UInt8]($0) } ?? []
-        return { loom_pasteboard_write_bytes(packedFiles, packedFiles.count, pngBytes, pngBytes.count) }
+        return { Self.finish { loom_pasteboard_write_bytes(packedFiles, packedFiles.count, pngBytes, pngBytes.count) } == true }
     }
 
     private func read(_ type: PlatformPasteboardType, text: Bool) -> Data? {
         Self.calls.withLock {
             Self.received = nil
-            return loom_pasteboard_read(type.rawValue, text) { HostPasteboard.store($0) } ? Self.received : nil
+            return Self.finish { loom_pasteboard_read(type.rawValue, text) { HostPasteboard.store($0) } } == true ? Self.received : nil
         }
     }
 
     private func itemContents() -> (types: [PlatformPasteboardType], files: [URL]) {
         let raw = Self.calls.withLock { () -> Data? in
             Self.received = nil
-            _ = loom_pasteboard_query_bytes(nil, 0) { HostPasteboard.store($0) }
+            _ = Self.finish { loom_pasteboard_query_bytes(nil, 0) { HostPasteboard.store($0) } }
             return Self.received
         }
         guard let raw else { return ([], []) }
         return Self.unpackItems([UInt8](raw))
+    }
+
+    private static func onMain(_ work: @escaping () -> Void) {
+        DispatchQueue.main.async(execute: work)
+        loom_host_signal()
+    }
+
+    private static func finish<T>(_ call: () -> T) -> T? {
+        #if os(Windows)
+        var result: T?
+        while Int(loom_pasteboard_turn(Task.isCancelled)) == LOOM_PASTEBOARD_TRY { result = call() }
+        return result
+        #else
+        return call()
+        #endif
     }
 
     private static func store(_ bytes: LoomPasteboardBytes) {

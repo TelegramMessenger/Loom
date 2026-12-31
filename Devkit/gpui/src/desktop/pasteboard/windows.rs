@@ -105,6 +105,28 @@ impl<S: System> Board<S> {
         }
     }
 
+    pub(super) fn once<T>(&self, attempt: impl FnOnce() -> Option<T>) -> Option<T> {
+        let end = match self.stage.replace(Stage::Over) {
+            Stage::Trying(end) | Stage::Busy(end) => end,
+            _ => Instant::now() + PATIENCE,
+        };
+        self.stage.set(Stage::Trying(end));
+        let result = attempt();
+        if self.waits() {
+            return None;
+        }
+        let done = self.turn(false) == Turn::Done;
+        self.stage.set(if done { Stage::Read } else { Stage::Failed });
+        result.filter(|_| done)
+    }
+
+    pub(super) fn waits(&self) -> bool {
+        let stage = self.stage.replace(Stage::Over);
+        let waits = matches!(stage, Stage::Busy(_));
+        self.stage.set(stage);
+        waits
+    }
+
     pub(super) fn publish(&self, contents: Contents, expected: Option<u32>) -> bool {
         let Some(offers) = self.offers(contents) else { return false };
         let Some(owner) = self.open(true) else { return false };
@@ -614,6 +636,39 @@ mod tests {
         assert_eq!(counts(&board).0, counts(&board).1);
         board.system.state().lost = true;
         assert!(!copy(&board, b"lost"));
+    }
+
+    #[test]
+    fn one_attempt_waits_for_a_turn_and_a_missing_format_answers_at_once() {
+        let board = board();
+        assert!(copy(&board, b"live"));
+        let (sequence, start) = (board.sequence(), Instant::now());
+        assert_eq!(board.turn(false), Turn::Try);
+        assert_eq!(board.once(|| board.read("HTML Format", usize::MAX)), None);
+        assert!(!board.waits());
+        assert_eq!(board.turn(false), Turn::Over);
+        assert!(start.elapsed() < Duration::from_millis(100));
+        board.system.state().busy_until = Some(Instant::now() + Duration::from_secs(3600));
+        assert_eq!(board.turn(false), Turn::Try);
+        let opens = counts(&board).0;
+        assert_eq!(board.once(|| board.publish(contents(&[(UTF8, b"held")]), None).then_some(())), None);
+        assert!(board.waits());
+        assert_eq!(board.once(|| board.read(PLAIN, usize::MAX)), None);
+        assert_eq!(counts(&board).0, opens + 2);
+        assert_eq!(board.turn(false), Turn::Try);
+        board.system.state().busy_until = None;
+        assert_eq!(board.once(|| board.read(PLAIN, usize::MAX)), Some(encoded("live")));
+        assert_eq!(board.turn(false), Turn::Done);
+        board.system.state().busy_until = Some(Instant::now() + Duration::from_secs(3600));
+        assert_eq!(board.turn(false), Turn::Try);
+        assert_eq!(board.once(|| board.publish(contents(&[(UTF8, b"cancelled")]), None).then_some(())), None);
+        assert_eq!(board.turn(true), Turn::Over);
+        board.system.state().busy_until = None;
+        assert_eq!(board.turn(true), Turn::Over);
+        assert_eq!(board.sequence(), sequence);
+        assert_eq!(board.turn(false), Turn::Try);
+        assert_eq!(board.once(|| board.read(PLAIN, usize::MAX)), Some(encoded("live")));
+        assert_eq!(board.turn(false), Turn::Done);
     }
 
     #[test]

@@ -1202,6 +1202,9 @@ typedef void (*LoomPasteboardOffer)(void);
 typedef void (*LoomPasteboardFound)(LoomPasteboardBytes bytes);
 #ifndef _WIN32
 bool loom_pasteboard_connect(void (*_Nonnull schedule)(LoomPasteboardOffer _Nonnull offer));
+#else
+enum { LOOM_PASTEBOARD_OVER = 0, LOOM_PASTEBOARD_TRY = 1, LOOM_PASTEBOARD_DONE = 2 };
+uint32_t loom_pasteboard_turn(bool cancelled);
 #endif
 LoomPasteboardState loom_pasteboard_query(LoomPasteboardBytes wanted, LoomPasteboardFound _Nullable items);
 bool loom_pasteboard_read(const char *_Nonnull kind, bool text, LoomPasteboardFound _Nonnull found);

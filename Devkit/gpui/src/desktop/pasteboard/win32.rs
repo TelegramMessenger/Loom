@@ -54,6 +54,10 @@ pub(super) fn clipboard() -> Option<&'static dyn Clipboard> {
     Some(&BOARD)
 }
 
+pub(super) fn turn(cancelled: bool) -> u32 {
+    LOCAL.with(|board| board.turn(cancelled)) as u32
+}
+
 pub(super) fn board() -> Option<Host<Native>> {
     Some(Host(&LOCAL))
 }

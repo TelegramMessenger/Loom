@@ -10,13 +10,14 @@ use super::{
     },
     Fake, board, held, hold,
 };
+use std::cell::Cell;
 
 const RICH: &str = "TelegramRichTextMessagePboardType";
 const MARKS: [&str; 3] = ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
 const SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 fn desk<'a>(board: &'a Board<Fake>, copy: &'a mut Copy) -> Desk<'a, Fake> {
-    Desk { board, cancelled: &|| false, copy }
+    Desk { board, waiting: Cell::new(false), copy }
 }
 
 fn another(board: &Board<Fake>, parts: &[(&str, &[u8])]) {

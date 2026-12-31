@@ -1,12 +1,12 @@
 use super::{
-    Board, System, Turn, bitmap,
+    Board, System, bitmap,
     files::{PAYLOAD_LIMIT, allowed, decode_files, encode_files, narrowed, normalize_path},
     html::{decode_html, encode_html},
     text::{TEXT_LIMIT, decode_ansi, decode_unicode, encode_unicode},
     types::{self, BITMAPS, CLOUD, CONCEALED, EXCLUDED, FILE_URL, FILES, HISTORY, HTML, JPEG, NARROW, PNG, STRING, UNICODE, URL},
 };
 use crate::desktop::clipboard::file_path;
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
 type Pieces = Vec<(String, Arc<[u8]>)>;
 
@@ -25,7 +25,7 @@ pub(super) struct Picture<'a> {
 
 pub(super) struct Desk<'a, S: System> {
     pub(super) board: &'a Board<S>,
-    pub(super) cancelled: &'a dyn Fn() -> bool,
+    pub(super) waiting: Cell<bool>,
     pub(super) copy: &'a mut Copy,
 }
 
@@ -79,15 +79,13 @@ fn file_address(path: &str) -> Option<String> {
 }
 
 impl<S: System> Desk<'_, S> {
-    fn finish<T>(&self, mut attempt: impl FnMut() -> Option<T>) -> Option<T> {
-        let mut result = None;
-        loop {
-            match self.board.turn((self.cancelled)()) {
-                Turn::Try => result = attempt(),
-                Turn::Done => return result,
-                Turn::Over => return None,
-            }
+    fn finish<T>(&self, attempt: impl FnOnce() -> Option<T>) -> Option<T> {
+        if self.waiting.get() {
+            return None;
         }
+        let result = self.board.once(attempt);
+        self.waiting.set(self.board.waits());
+        result
     }
 
     fn read(&self, format: &str) -> Option<Vec<u8>> {
@@ -95,7 +93,7 @@ impl<S: System> Desk<'_, S> {
     }
 
     fn put(&self, pieces: Pieces, expected: Option<u32>) -> bool {
-        self.finish(|| self.board.publish(pieces.clone(), expected).then_some(())).is_some()
+        self.finish(|| self.board.publish(pieces, expected).then_some(())).is_some()
     }
 
     fn first<T>(&self, formats: &[&str], decode: impl Fn(&str, Vec<u8>) -> Option<T>) -> Option<T> {

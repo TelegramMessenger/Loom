@@ -172,6 +172,12 @@ pub fn loom_pasteboard_write(files: c_slice::Ref<'_, u8>, png: c_slice::Ref<'_, 
     board.write_files_and_png(entries, image)
 }
 
+#[cfg(target_os = "windows")]
+#[ffi_export]
+pub fn loom_pasteboard_turn(cancelled: bool) -> u32 {
+    win32::turn(cancelled)
+}
+
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 #[ffi_export]
 pub fn loom_pasteboard_png(

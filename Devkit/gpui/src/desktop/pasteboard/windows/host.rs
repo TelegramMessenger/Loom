@@ -9,7 +9,7 @@ use crate::desktop::pasteboard::{
     packed::{FileEntry, QuickState},
 };
 use image::ImageFormat;
-use std::{sync::Mutex, thread::LocalKey};
+use std::{cell::Cell, sync::Mutex, thread::LocalKey};
 
 static COPY: Mutex<Option<Copy>> = Mutex::new(None);
 
@@ -45,7 +45,7 @@ fn premultiplied(png: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
 impl<S: System + 'static> Host<S> {
     fn desk<T>(&self, run: impl FnOnce(&mut Desk<S>) -> T) -> T {
         let mut copy = locked(&COPY);
-        self.0.with(|board| run(&mut Desk { board, cancelled: &|| false, copy: copy.get_or_insert_with(Copy::default) }))
+        self.0.with(|board| run(&mut Desk { board, waiting: Cell::new(false), copy: copy.get_or_insert_with(Copy::default) }))
     }
 
     pub(in crate::desktop::pasteboard) fn quick_state(&self) -> QuickState {
