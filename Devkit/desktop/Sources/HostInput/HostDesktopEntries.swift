@@ -1,3 +1,4 @@
+#if os(Linux) || os(Windows)
 import CLoomHost
 import Foundation
 
@@ -20,3 +21,4 @@ public enum HostDesktopEntries {
         return loom_desktop_autostart(executable, home, file, title, &wanted)
     }
 }
+#endif
