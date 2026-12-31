@@ -202,6 +202,9 @@ fn every_coverage_with_maps_glow_and_vertex_colors_keeps_its_bytes() {
     for coverage in 0u32..3 {
         let mut payload = lit();
         payload[68..72].copy_from_slice(&coverage.to_le_bytes());
+        if coverage != 1 {
+            payload[72..76].copy_from_slice(&[0; 4]);
+        }
         let end = payload.len() - 12;
         payload[end - 44..end - 40].copy_from_slice(&32u32.to_le_bytes());
         let colors = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 188, 128];
