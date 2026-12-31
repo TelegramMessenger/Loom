@@ -186,7 +186,7 @@ public final class LoomCodeEditorView: LoomHostView {
             while hasRest, page.handle("rest") {}
             hasRest = false
             onChange?(text)
-        case "scroll": page.handle("move", values)
+        case "scroll": if view?.scroll(id: values.first?.asString ?? "", toOffset: values.last?.asDouble ?? 0, animated: false) == nil { page.handle("move", values) }
         case "focus": focus(values.first?.asString ?? "")
         case "focused": isFocused = values.first == .bool(true)
         case "save": onSave?()
