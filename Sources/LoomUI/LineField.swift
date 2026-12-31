@@ -62,6 +62,7 @@ public final class LoomLineFieldControl: NSObject, LoomHostProvider, LoomFocusPr
             input.isHidden = true
         }
         input.delegate = self
+        input.font = .systemFont(ofSize: 13)
         input.textContainer?.widthTracksTextView = false
         input.clipsToBounds = true
         editor.onBecome = { [weak self] in self?.whenIdle { $0.joinPage() } }
@@ -72,11 +73,13 @@ public final class LoomLineFieldControl: NSObject, LoomHostProvider, LoomFocusPr
     public func update(_ element: Element, theme: LoomTheme, animated: Bool) {
         self.element = element
         let color = theme.color(element.style.foreground, default: "text").native
-        input.font = .systemFont(ofSize: 13)
-        input.textColor = color
-        input.insertionPointColor = color
+        if input.textColor != color {
+            input.textColor = color
+            input.insertionPointColor = color
+        }
         placeholder = element.style.placeholder
-        input.setAccessibilityLabel(element.style.accessibilityLabel.isEmpty ? placeholder : element.style.accessibilityLabel)
+        let label = element.style.accessibilityLabel.isEmpty ? placeholder : element.style.accessibilityLabel
+        if input.accessibilityLabel() != label { input.setAccessibilityLabel(label) }
         refresh()
     }
 
@@ -106,7 +109,8 @@ public final class LoomLineFieldControl: NSObject, LoomHostProvider, LoomFocusPr
         reply = next
         input.isEditable = next.enabled
         input.isSelectable = next.enabled
-        if input.string != next.text, !input.hasMarkedText() || isSearch && next.text.isEmpty {
+        let edited = input.string != next.text && (!input.hasMarkedText() || isSearch && next.text.isEmpty)
+        if edited {
             input.string = next.text
             alignQuery()
             input.setSelectedRange(NSRange(location: (next.text as NSString).length, length: 0))
@@ -114,6 +118,7 @@ public final class LoomLineFieldControl: NSObject, LoomHostProvider, LoomFocusPr
         input.setAccessibilityPlaceholderValue(next.showsPlaceholder ? placeholder : nil)
         if next.shakes > last.shakes { LoomModalMorph.systemBeep() }
         place()
+        if edited || next.focused != last.focused { revealCaret() }
         if next.people.map(\.id) != last.people.map(\.id), let host = input.superview { NSAccessibility.post(element: host, notification: .layoutChanged) }
         hideIdleSearch()
         guard !sending, let window = input.window else { return }
@@ -208,7 +213,7 @@ public final class LoomLineFieldControl: NSObject, LoomHostProvider, LoomFocusPr
         if input.hasMarkedText() { write() }
         let previous = notification.userInfo?["NSOldSelectedCharacterRange"] as? NSRange
         caret.moved(from: previous, to: input.selectedRange())
-        revealCaret()
+        if input.string == reply.text { revealCaret() }
     }
 
     public func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
@@ -241,8 +246,10 @@ public final class LoomLineFieldControl: NSObject, LoomHostProvider, LoomFocusPr
 
     private func place() {
         let target = reply.editor.offsetBy(dx: frame.minX, dy: frame.minY)
-        if input.frame != target { input.frame = target }
-        revealCaret()
+        if input.frame != target {
+            input.frame = target
+            revealCaret()
+        }
         guard reply.visible != reply.editor else {
             if inputClip != nil {
                 input.layer?.mask = nil
