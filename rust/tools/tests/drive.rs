@@ -1617,6 +1617,21 @@ VStack {
             .iter()
             .any(|finding| finding.string("element") == Some("unknown"))
     );
+    let test = dir.join("screen.test.loom");
+    fs::write(
+        &test,
+        "test \"the other form\" {\n    expect(element(\"one\").text == \"1 Folders\")\n}\n",
+    )
+    .unwrap();
+    let tested = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+        .arg("test")
+        .arg(&test)
+        .arg("--strings")
+        .arg(&strings)
+        .output()
+        .unwrap();
+    let printed = String::from_utf8_lossy(&tested.stdout);
+    assert_eq!(printed.trim(), "1 passed, 0 failed");
 }
 
 #[test]

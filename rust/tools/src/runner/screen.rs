@@ -192,13 +192,14 @@ pub(super) struct Surface {
     pub runs_clocks: bool,
     pub record_app_actions: bool,
     pub pictures: Option<loom_runtime::host::PictureSource>,
+    pub is_window: bool,
 }
 
 pub(super) struct Screen<'a> {
     pub sites: &'a [super::Site],
     functions: &'a super::Functions,
     strings: Vec<(&'a str, &'a str)>,
-    own_strings: Arc<HashMap<String, String>>,
+    counted: Option<Arc<HashMap<String, String>>>,
     translations: &'a Arc<Translations>,
     system: Option<&'a crate::check::System>,
     pub viewport: Viewport<'a>,
@@ -394,9 +395,11 @@ impl Screen<'_> {
                 .symbols()
                 .map(|draws| move |name: &str| draws(name, dark));
             let environment = Environment::new(&strings, &[]).map_err(reason)?;
-            let own_strings = strings.iter().map(|&(key, text)| (key.into(), text.into()));
-            let own_strings = Arc::new(own_strings.collect());
-            let environment = super::strings::translated(environment, &own_strings, &p.translations)
+            let counted = surface.is_window.then(|| {
+                let own = strings.iter().map(|&(key, text)| (key.into(), text.into()));
+                Arc::new(own.collect())
+            });
+            let environment = super::strings::translated(environment, &counted, &p.translations)
                 .with_millisecond_clock()
                 .with_test_clock_order()
                 .with_pure_host(&mocks)
@@ -448,7 +451,7 @@ impl Screen<'_> {
                 sites: &p.sites,
                 functions: &p.functions,
                 strings,
-                own_strings,
+                counted,
                 translations: &p.translations,
                 system: p.system.as_ref(),
                 viewport: Viewport::new(doc, scenario, host, surface.scale, theme),
@@ -2030,7 +2033,7 @@ impl Resolver for ScreenResolver<'_, '_> {
         let screen = self.0.borrow();
         let environment = Environment::new(&screen.strings, &[]).map_err(reason)?;
         let environment =
-            super::strings::translated(environment, &screen.own_strings, screen.translations);
+            super::strings::translated(environment, &screen.counted, screen.translations);
         let environment = match screen.system {
             Some(system) => system(environment),
             None => environment,

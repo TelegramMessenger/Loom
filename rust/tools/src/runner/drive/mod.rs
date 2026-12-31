@@ -117,6 +117,7 @@ fn open<T>(
             scale: desktop.scale,
             palette,
             pictures: desktop.pictures.clone(),
+            is_window: true,
             ..Surface::default()
         };
         Screen::run_on(prepared, &scenario, surface, |screen| {
