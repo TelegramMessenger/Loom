@@ -199,7 +199,7 @@ public final class WindowsPlatform: HostServices {
 
     public static var describeUnread: (Int32) -> String = { "\($0) unread" }
 
-    public static func copy(_ text: String) -> Bool { HostPasteboard.connect()?.copy(text) ?? false }
+    public static func copy(_ text: String) -> Bool { !text.utf8.contains(0) && HostPasteboard.connect()?.copy(text) == true }
 
     public static func inputReceived() { idle?.inputReceived() }
 
