@@ -477,7 +477,17 @@ pub(super) fn measured_rows(snap: &loom_runtime::page::Snapshot<'_, '_>, metrics
         let mut characters = loom_strings::characters(text);
         let mut unit = 0;
         for &line in list(value)? {
-            let &[at, y, height, positions] = list(line)? else { return None };
+            let &[at, y, height, positions, ref look @ ..] = list(line)? else { return None };
+            let (y, height) = (scalar(y)?, scalar(height)?);
+            let band = match look {
+                [] => None,
+                &[ascent, leading, line_height] => {
+                    let ascent = scalar(ascent)?;
+                    let band = crate::find_text::selection_band(y + ascent, scalar(line_height)?, height - ascent, scalar(leading)?);
+                    Some([band.y, band.height])
+                }
+                _ => return None,
+            };
             let first: usize = integer(at)?;
             let xs = list(positions)?;
             let last = first.checked_add(xs.len().checked_sub(1)?)?;
@@ -491,7 +501,7 @@ pub(super) fn measured_rows(snap: &loom_runtime::page::Snapshot<'_, '_>, metrics
                 letters.push(Letter { start, end: unit, leading, trailing, rtl: leading > trailing });
             }
             let rtl = letters.first().is_some_and(|l| l.rtl);
-            rows.push(Row { units: first..last, y: scalar(y)?, height: scalar(height)?, right_to_left: rtl, places: CaretPlaces::new(&letters, rtl, false) });
+            rows.push(Row { units: first..last, y, height, band, right_to_left: rtl, places: CaretPlaces::new(&letters, rtl, false) });
         }
         Some(Rows { rows, area })
     }))
@@ -1121,6 +1131,14 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
             momentum: Phase::from_flags(integer(momentum)?),
             precise,
             modifiers: integer(mods)?,
+            inverted,
+        },
+        &[Input::Int(control::PAGER_WHEEL), x, y, dx, dy, phase, momentum, Input::Bool(inverted)] => Control::PagerWheel {
+            point: point(x, y)?,
+            dx: scalar(dx)?,
+            dy: scalar(dy)?,
+            phase: Phase::from_flags(integer(phase)?),
+            momentum: Phase::from_flags(integer(momentum)?),
             inverted,
         },
         &[Input::Int(control::KEY), Input::Text(key)] | &[Input::Int(control::KEY), Input::Text(key), Input::Bool(_)] if key.len() <= 128 => Control::Key(key),
@@ -7402,7 +7420,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let live = guard.as_mut().unwrap();
         let area = Frame { x: 0., y: 0., width: 200., height: 50. };
         let letters = [Letter { start: 0, end: 5, leading: 0., trailing: 50., rtl: false }];
-        let row = Row { units: 0..5, y: 0., height: 50., right_to_left: false, places: CaretPlaces::new(&letters, false, false) };
+        let row = Row { units: 0..5, height: 50., places: CaretPlaces::new(&letters, false, false), ..Row::default() };
         let press = Press { point: Point { x: 10., y: 25. }, clicks: 1, extends: false };
         let field = live.page.typing().unwrap();
         assert!(field.hold_selection(press, 1, &Rows { rows: vec![row], area }));
@@ -8647,7 +8665,10 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(f64::from_le_bytes(held[24..32].try_into().unwrap()), 50.);
         let lent = |target| super::super::queries::query(id, &[Text("lentRow"), target]);
         assert_eq!(lent(Bool(true)).expect("the pressed sticker is lent")[..8], held[8..16]);
+        let pressed = || super::super::queries::query(id, &[Text("openingId")]).unwrap();
+        assert_eq!(pressed(), [&7_u32.to_le_bytes()[..], b"sticker"].concat());
         asked(id, &[Int(7)]);
+        assert_eq!(pressed(), [0; 4]);
         assert!(anchor(Text("opening")).is_none());
         assert!(lent(Bool(true)).is_none());
         assert!(crate::free(id));

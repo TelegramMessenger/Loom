@@ -61,6 +61,7 @@ pub struct Surface {
     pub raises_thumbs: bool,
     pub overflows_viewport: bool,
     pub inactive: bool,
+    pub behind: bool,
     pub app_active: bool,
     pub app_pointer: bool,
     pub draws_below: f64,
@@ -1567,6 +1568,7 @@ impl<'doc> Page<'doc> {
         }
         self.navigation.cancel(id);
         self.layout.scroll_by_key(&self.session, scroll, step, glides);
+        if let Some(interaction) = &mut self.interaction { interaction.revision = None; }
         Some(())
     }
 

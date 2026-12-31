@@ -421,6 +421,14 @@ pub enum Input<'a> {
         modifiers: u32,
         inverted: bool,
     },
+    PagerWheel {
+        point: Point,
+        dx: f64,
+        dy: f64,
+        phase: Phase,
+        momentum: Phase,
+        inverted: bool,
+    },
     WheelRules {
         rolls: bool,
         embedded: bool,
@@ -1109,6 +1117,7 @@ impl Controls {
                 | Input::DragBegin { point, .. }
                 | Input::DragMove { point, .. }
                 | Input::DragEnd { point, .. }
+                | Input::PagerWheel { point, .. }
                 | Input::Wheel { point, .. } => Some(point),
                 _ => None,
             });
@@ -2174,6 +2183,11 @@ impl Controls {
                     use super::wheel::Axis;
                     let along = if vertical { Axis::Vertical } else { Axis::Horizontal };
                     self.stretch_edge(scene, point, delta, along, None, input.time);
+                }
+                Input::PagerWheel { point, dx, dy, phase, momentum, inverted } => {
+                    if self.pager_wheel(scene, point, dx, dy, phase, momentum, inverted, input.time) {
+                        self.changes.push(Change::Consumed);
+                    }
                 }
                 Input::WheelRules { rolls, embedded } => {
                     self.rolls_wheel = rolls;
@@ -3993,17 +4007,7 @@ impl Controls {
     }
 
     pub(crate) fn tracks_instances(&self) -> bool {
-        self.press.is_some()
-            || self.row_swipe.is_some()
-            || self.press_handler.is_some()
-            || self.removed_press_handler.is_some()
-            || self.drag.is_some()
-            || self.removed_drag.is_some()
-            || self.focus.is_some()
-            || self.hover.is_some()
-            || self.hover_color.is_some()
-            || self.hover_content.is_some()
-            || self.pinches.iter().any(|p| p.instance.is_some())
+        self.removed_press_handler.is_some() || self.removed_drag.is_some() || self.held_instances().iter().any(Option::is_some)
     }
 
     pub fn capture(&self, session: &mut crate::session::Session<'_>) -> CapturedInstances {
