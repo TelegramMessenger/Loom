@@ -1,4 +1,5 @@
 use crate::display::PinPosition;
+use crate::template_slots::TemplateSlots;
 use super::{
     Point,
     actions::{Actions, Tap},
@@ -220,6 +221,9 @@ pub struct ControlPage {
     templates: ControlTemplates,
 }
 
+const PLAIN_LIMIT: usize = 32;
+type PlainShape = (Element, u16, bool);
+
 const CTL_EMPTY: u32 = 0;
 const CTL_FALLBACK: u32 = u32::MAX;
 
@@ -253,8 +257,9 @@ enum ControlEntry {
 #[derive(Default)]
 struct ControlTemplates {
     doc_tag: (u64, bool),
-    slots: Vec<u32>,
+    slots: TemplateSlots,
     entries: Vec<ControlEntry>,
+    plain: Vec<(PlainShape, u32)>,
     indices: Vec<u16>,
 }
 
@@ -264,6 +269,7 @@ impl ControlTemplates {
             self.doc_tag = tag;
             self.slots.clear();
             self.entries.clear();
+            self.plain.clear();
             self.indices.clear();
         }
     }
@@ -333,23 +339,19 @@ fn build_control_template(
     table_row_activation: bool,
 ) -> Result<u32> {
     let idx = node_id.0 as usize;
-    if idx >= templates.slots.len() {
-        let count = doc.tree.nodes.len();
-        if idx >= count {
-            return Ok(CTL_FALLBACK);
-        }
-        templates.slots.resize(count, CTL_EMPTY);
-    }
+    let Some(entry_slot) = templates.slots.entry(idx, doc.tree.nodes.len()) else {
+        return Ok(CTL_FALLBACK);
+    };
     let Some(doc_node) = doc.tree.node(node_id) else {
-        templates.slots[idx] = CTL_FALLBACK;
+        *entry_slot = CTL_FALLBACK;
         return Ok(CTL_FALLBACK);
     };
     let Some(doc_props) = doc_node.properties.slice(&doc.tree.properties) else {
-        templates.slots[idx] = CTL_FALLBACK;
+        *entry_slot = CTL_FALLBACK;
         return Ok(CTL_FALLBACK);
     };
     if doc_props.len() != props.len() || doc_props.len() > u16::MAX as usize {
-        templates.slots[idx] = CTL_FALLBACK;
+        *entry_slot = CTL_FALLBACK;
         return Ok(CTL_FALLBACK);
     }
     let start = templates.indices.len();
@@ -370,7 +372,7 @@ fn build_control_template(
         }
         if matches!(prop.key, 138 | 161 | 181 | 189 | 269) {
             templates.indices.truncate(start);
-            templates.slots[idx] = CTL_FALLBACK;
+            *entry_slot = CTL_FALLBACK;
             return Ok(CTL_FALLBACK);
         }
         if control_prop_key(prop.key) {
@@ -382,6 +384,12 @@ fn build_control_template(
                 has_dynamic = true;
             }
         }
+    }
+    let plain = !has_dynamic && start == templates.indices.len();
+    let shape = (element_kind, doc_props.len() as u16, has_id_prop);
+    if plain && let Some(&(_, slot)) = templates.plain.iter().find(|(key, _)| *key == shape) {
+        *entry_slot = slot;
+        return Ok(slot);
     }
     let entry = if !has_dynamic {
         let mut node = HitNode {
@@ -473,7 +481,10 @@ fn build_control_template(
     };
     templates.entries.push(entry);
     let slot = templates.entries.len() as u32;
-    templates.slots[idx] = slot;
+    if plain && templates.plain.len() < PLAIN_LIMIT {
+        templates.plain.push((shape, slot));
+    }
+    *entry_slot = slot;
     Ok(slot)
 }
 
@@ -1501,7 +1512,7 @@ impl ControlPage {
                 None => (false, false),
             };
             let node_idx = item.node.0 as usize;
-            let mut slot = self.templates.slots.get(node_idx).copied().unwrap_or(CTL_EMPTY);
+            let mut slot = self.templates.slots.get(node_idx);
             if slot == CTL_EMPTY {
                 slot = build_control_template(
                     &mut self.templates,
@@ -4555,7 +4566,7 @@ mod tests {
                 _ => false,
             };
             plain.templates.doc_tag = (doc.program.identity(), table_row_activation);
-            plain.templates.slots = vec![CTL_FALLBACK; doc.tree.nodes.len()];
+            plain.templates.slots = TemplateSlots::Dense(vec![CTL_FALLBACK; doc.tree.nodes.len()]);
             plain.sync(session, page).unwrap();
             plain.written()
         };
@@ -4571,7 +4582,8 @@ mod tests {
         cached.sync(&swipes_session, &mut swipes_page).unwrap();
         assert!(cached.templates.entries.iter().any(|e| matches!(e, ControlEntry::Static(_))));
         assert!(cached.templates.entries.iter().any(|e| matches!(e, ControlEntry::Filtered(_))));
-        assert!(cached.templates.slots.contains(&CTL_FALLBACK));
+        assert!((0..swipes_session.document().tree.nodes.len())
+            .any(|i| cached.templates.slots.get(i) == CTL_FALLBACK));
         let expected_ltr = sync_fallback(&swipes_session, &mut swipes_page);
         assert_eq!(cached.written(), expected_ltr);
 
@@ -4595,6 +4607,61 @@ mod tests {
         cached.sync(&narrow_session, &mut narrow_page).unwrap();
         assert_ne!(cached.templates.doc_tag, prev_tag);
         assert_eq!(cached.written(), sync_fallback(&narrow_session, &mut narrow_page));
+    }
+
+    #[test]
+    fn plain_controls_share_only_matching_defaults_until_the_document_changes() {
+        use crate::{
+            document::Document,
+            model::{Node, NodeId, NodeTable, Property, PropertyValue, StringId, TableRange},
+            values::Arena,
+        };
+
+        let mut doc = Document {
+            title: StringId(0),
+            slots: Vec::new(),
+            functions: Vec::new(),
+            constants: Default::default(),
+            program: Default::default(),
+            tree: NodeTable::default(),
+            root: NodeId(0),
+            handlers: Vec::new(),
+            sources: Vec::new(),
+            meta: None,
+        };
+        let arena = Arena::default();
+        let mut templates = ControlTemplates::default();
+        let mut add = |templates: &mut ControlTemplates, kind: Element, keys: &[u16]| {
+            let node = NodeId(doc.tree.nodes.len() as u32);
+            let start = doc.tree.properties.len() as u32;
+            let mut props = Vec::new();
+            for &key in keys {
+                doc.tree.properties.push(Property {
+                    key,
+                    value: PropertyValue::Constant(Value::Null),
+                });
+                props.push(EvaluatedProperty { key, value: Value::Null, action: None, binding: None });
+            }
+            doc.tree.nodes.push(Node {
+                kind: kind as u8,
+                locals: 0,
+                properties: TableRange { start, count: keys.len() as u32 },
+                children: TableRange { start: 0, count: 0 },
+            });
+            let values = Values { constants: &doc.constants, arena: &arena };
+            build_control_template(templates, &doc, values, node, kind, &props, false).unwrap()
+        };
+
+        let rect = add(&mut templates, Element::Rect, &[1]);
+        assert_eq!(add(&mut templates, Element::Rect, &[2]), rect);
+        assert_ne!(add(&mut templates, Element::Circle, &[1]), rect);
+        assert_ne!(add(&mut templates, Element::Rect, &[]), rect);
+        assert_ne!(add(&mut templates, Element::Rect, &[48]), rect);
+        assert_ne!(add(&mut templates, Element::Rect, &[58]), rect);
+        assert_eq!(templates.entries.len(), 5);
+        templates.sync((1, false));
+        assert_eq!(add(&mut templates, Element::Rect, &[1]), 1);
+        assert_eq!(templates.entries.len(), 1);
     }
 
     #[test]

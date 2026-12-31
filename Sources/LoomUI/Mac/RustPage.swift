@@ -249,6 +249,27 @@ extension LoomRustSession {
 }
 
 extension LoomMacDisplay {
+    func bindGradients(to spaces: LoomGradientSpaces<CAGradientLayer>) {
+        gradientSpace = { layer, name, samples, at in
+            if let name { spaces.bind(layer, space: name, samples: samples, sampleAt: at.map { CGFloat(truncating: $0) }) }
+            else { _ = spaces.unbind(layer) }
+        }
+    }
+
+    func bindCaptureMasks() {
+        var masks: [LoomCaptureMask] = []
+        protectLayer = { layer, active in
+            if !active {
+                if let mask = layer.mask as? LoomCaptureMask, masks.count < 32 { mask.mask = nil; masks.append(mask) }
+                layer.mask = nil
+                return false
+            }
+            if layer.mask == nil { if let mask = masks.popLast() { layer.mask = mask } else { LoomCaptureMask.protect(layer) } }
+            if #available(macOS 10.15, *), let mask = layer.mask as? LoomCaptureMask { return mask.preventsCapture }
+            return false
+        }
+    }
+
     func bindShaders(passthrough: Bool = false) -> () -> Void {
         blurLayer = { radius, scale, rect, flags, contentsScale, list in
             let layer = LoomLayer(), within = rect.isEmpty ? nil : SIMD4<Float>(Float(rect.minX), Float(rect.minY), Float(rect.width), Float(rect.height))
@@ -277,17 +298,7 @@ extension LoomMacDisplay {
 
 private extension LoomMacDisplay {
     func bindPageLayers() -> () -> Void {
-        var masks: [LoomCaptureMask] = []
-        protectLayer = { layer, active in
-            if !active {
-                if let mask = layer.mask as? LoomCaptureMask, masks.count < 32 { mask.mask = nil; masks.append(mask) }
-                layer.mask = nil
-                return false
-            }
-            if layer.mask == nil { if let mask = masks.popLast() { layer.mask = mask } else { LoomCaptureMask.protect(layer) } }
-            if #available(macOS 10.15, *), let mask = layer.mask as? LoomCaptureMask { return mask.preventsCapture }
-            return false
-        }
+        bindCaptureMasks()
         detachInline = { ($0 as? LoomInlineEmoji)?.removeAll() }
         bindDeferredPaint = { TextRasterizer.shared.bindDeferred($0, to: $1) }
         return bindShaders()
@@ -646,10 +657,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
                 layer.resetAnimations()
             }
         }
-        display.gradientSpace = { [spaces = view.renderer.gradientSpaces] layer, name, samples, at in
-            if let name { spaces.bind(layer, space: name, samples: samples, sampleAt: at.map { CGFloat(truncating: $0) }) }
-            else { _ = spaces.unbind(layer) }
-        }
+        display.bindGradients(to: view.renderer.gradientSpaces)
         display.providesTextFields = view.nativeKinds.contains(.textField)
         display.maskImage = { [weak self] name, use in
             if let image = self?.view.appliedTheme.images?(name) { use(image) }
