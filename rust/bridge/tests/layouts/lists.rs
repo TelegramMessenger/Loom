@@ -498,3 +498,78 @@ ScrollView { List { for entry in messages { Text(entry.key) }.rowHeight(entry.va
     view.change("messages", record([("a", entry(50)), ("b", entry(30))]));
     assert_eq!(view.facts().heights, [50., 30.]);
 }
+
+const COLUMNS: &str = "state items = []
+ScrollView(.horizontal) { List(.horizontal, spacing: 4) { for item in items key item.id { Rect().frame(width: item.w).fillHeight().id(str(item.id)) } } }.frame(width: 400, height: 80)";
+
+fn columns(count: i64, width: fn(i64) -> i64, right_to_left: bool) -> (View, u32) {
+    let items = list((0..count).map(|id| record([("id", id.into()), ("w", width(id).into())])));
+    let view = View::new(COLUMNS, &[("items", items)], Opening { size: [400., 80.], right_to_left, ..CHAT });
+    let strip = view.first(Kind::HScroll);
+    (view, strip)
+}
+
+fn move_by(view: &mut View, strip: u32, distance: f64) {
+    let furthest = view.tree().content(strip).width - 400.;
+    view.scroll(strip, [(view.offset(strip)[0] + distance).clamp(0., furthest), 0.], false);
+}
+
+fn uneven_columns(id: i64) -> i64 {
+    if id % 3 == 0 { 120 } else { 40 }
+}
+
+#[test]
+fn a_long_strip_builds_the_columns_in_view_and_releases_the_others() {
+    let (mut view, strip) = columns(10_000, |_| 60, false);
+    assert_eq!(view.geometry().offsets.len(), 10_000);
+    assert!(view.rows(0).len() < 40);
+    assert_eq!(view.geometry().offsets[1], 64.);
+    assert_eq!(view.tree().content(strip).width, 639_996.);
+    assert_eq!(view.frame(view.named("2")), [128., 0., 60., 80.]);
+    move_by(&mut view, strip, 320_000.);
+    for _ in 0..20 {
+        move_by(&mut view, strip, 1.);
+    }
+    let rows = view.rows(0);
+    assert!(rows.contains(&5_002) && !rows.contains(&3) && rows.len() < 60);
+    assert_eq!(view.offset(strip)[0], 320_020.);
+    assert_eq!(view.visible(strip)["5002"], [108., 0., 60., 80.]);
+}
+
+#[test]
+fn a_strip_of_uneven_columns_shows_each_with_its_own_width() {
+    let (mut view, strip) = columns(2_000, uneven_columns, false);
+    move_by(&mut view, strip, 20_000.);
+    for _ in 0..5 {
+        move_by(&mut view, strip, 1.);
+    }
+    let shown = view.visible(strip);
+    assert!(shown.len() > 3 && shown.values().any(|frame| frame[0] <= 0.));
+    for (id, frame) in shown {
+        assert_eq!(frame[2], uneven_columns(id.parse().unwrap()) as f64, "{id}");
+    }
+}
+
+#[test]
+fn columns_from_right_to_left_stay_in_place_while_others_are_measured() {
+    let (mut view, strip) = columns(2_000, uneven_columns, true);
+    let mut check = |view: &mut View, distance: f64| {
+        let before = view.visible(strip);
+        let (id, frame) = before.iter().find(|(_, frame)| (100. ..250.).contains(&frame[0])).unwrap();
+        move_by(view, strip, distance);
+        assert!((view.visible(strip)[id][0] - (frame[0] - distance)).abs() <= 0.5, "{id}");
+        let (width, offsets) = (view.tree().content(strip).width, &view.geometry().offsets);
+        for row in view.rows(0) {
+            let [x, _, own, _] = view.frame(view.named(&row.to_string()));
+            assert!((x + own - (width - offsets[row as usize])).abs() <= 0.5, "{row}");
+        }
+    };
+    for _ in 0..10 {
+        check(&mut view, -50.);
+    }
+    move_by(&mut view, strip, -20_000.);
+    move_by(&mut view, strip, -1.);
+    for _ in 0..20 {
+        check(&mut view, 50.);
+    }
+}
