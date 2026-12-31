@@ -69,10 +69,11 @@ pub fn paragraph(text: &str, offset: usize, utf16: bool) -> Range<usize> {
 pub fn dictionary_word(text: &str, at: usize, utf16: bool, words: impl Fn(&str) -> Vec<usize>) -> Option<Range<usize>> {
     let run = word(text, at, utf16)?;
     let Some(shown) = copy(text, run.clone(), utf16).filter(|shown| without_spaces(shown)) else { return Some(run) };
-    let cuts = words(shown);
+    let mut cuts = words(shown).into_iter().peekable();
     let (mut found, mut end, mut units) = (run.clone(), run.start, 0);
     for letter in characters(shown) {
-        if cuts.binary_search(&units).is_ok() {
+        while cuts.next_if(|&cut| cut < units).is_some() {}
+        if cuts.next_if_eq(&units).is_some() {
             if end > at {
                 found.end = end;
                 break;

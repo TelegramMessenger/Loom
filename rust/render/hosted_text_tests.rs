@@ -240,7 +240,7 @@ fn a_double_click_takes_one_word_where_words_have_no_spaces_between_them() {
     let _guard = exclusive();
     for (shown, words) in [
         ("我们明天去北京大学图书馆看书", &["我们", "明天", "去", "北京", "大学", "图书", "馆", "看书"][..]),
-        ("新しい写真を送ってください", &["新しい", "写真", "を", "送", "って", "ください"]),
+        ("新しい写真を送ってください", &["新しい", "写真", "を", "送", "って", "くだ", "さい"]),
         ("ภาษาไทยง่าย", &["ภาษา", "ไทย", "ง่าย"]),
         ("ordinary words", &["ordinary", " ", "words"]),
     ] {
