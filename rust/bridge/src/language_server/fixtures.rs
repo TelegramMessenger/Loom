@@ -48,23 +48,21 @@ fn scalar(input: Input<'_>) -> Value {
 
 pub(super) fn on_page(bytes: &[u8]) -> Option<Result<String, String>> {
     packet::unpacked(bytes, 2_000_000, |value| {
-        let Input::List(
-            [
-                Input::Int(page),
-                Input::Text(id),
-                Input::Int(instance),
-                argument,
-            ],
-        ) = value
-        else {
+        let Input::List([Input::Int(page), Input::Text(id), instance, argument]) = value else {
             return None;
         };
         crate::with_page_snapshot(*page as u64, |snapshot| {
             let runtime = snapshot.session;
             let instances = runtime.instances();
-            let at = instances
-                .iter()
-                .position(|item| item.identity.0 == *instance as u64)?;
+            let at = match instance {
+                Input::Int(instance) => instances
+                    .iter()
+                    .position(|item| item.identity.0 == *instance as u64)?,
+                Input::Null => {
+                    snapshot.layout.unique_instance(runtime, id, None).ok()?[0]? as usize
+                }
+                _ => return None,
+            };
             match argument {
                 Input::Int(to) => {
                     let rows = steps::Rows {
@@ -77,10 +75,14 @@ pub(super) fn on_page(bytes: &[u8]) -> Option<Result<String, String>> {
                         Err(reason) => Err(format!("cannot move #{id}: {reason}")),
                     })
                 }
-                Input::Text(option) => Some(
-                    steps::reveal(runtime, at, id, option)
-                        .map(|row| format!("[{}]", instances[row].identity.0)),
-                ),
+                Input::Text(option) => {
+                    Some(steps::reveal(runtime, at, id, option).and_then(|row| {
+                        if matches!(instance, Input::Null) && row != at {
+                            return Err(steps::no_reveal(id));
+                        }
+                        Ok(format!("[{}]", instances[row].identity.0))
+                    }))
+                }
                 _ => None,
             }
         })?

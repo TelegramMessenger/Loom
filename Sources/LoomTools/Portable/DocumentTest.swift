@@ -211,8 +211,10 @@ extension LoomTestScreen {
             self.scroll(scroll, by: plan.number - (plan.absolute ? Double(scroll.scrollPosition) : 0))
         case "swipe":
             let option = plan.text
-            let rows: [UInt64] = try planned(id, .string(option), on: existing())
-            guard let instance = rows.first, let row = runtime.projectedElement(instance: instance), let action = row.style.onReveal else { throw LoomBridgeError.failed }
+            let element = try existing()
+            let rows: [UInt64] = try planned(id, .string(option), on: element)
+            let row = rows.first.flatMap { runtime.projectedElement(instance: $0) } ?? element
+            guard let action = row.style.onReveal else { throw LoomBridgeError.failed }
             runtime.perform(action: action, on: row, arguments: [.string(option)])
         case "select":
             let element = try existing()
@@ -242,8 +244,9 @@ extension LoomTestScreen {
     }
 
     private func planned<Reply: Decodable>(_ id: String, _ argument: Value, on element: Element) throws -> [Reply] {
-        guard let page = runtime.handle, let instance = runtime.projectedInstance(of: element) else { throw LoomBridgeError.failed }
-        let reply = try page.use { try LoomToolRequest.send(7, LoomRustPacket(.list([.int(Int(truncatingIfNeeded: $0)), .string(id), .int(Int(truncatingIfNeeded: instance)), argument])).bytes) }
+        guard let page = runtime.handle else { throw LoomBridgeError.failed }
+        let instance = runtime.projectedInstance(of: element).map { Value.int(Int(truncatingIfNeeded: $0)) } ?? .null
+        let reply = try page.use { try LoomToolRequest.send(7, LoomRustPacket(.list([.int(Int(truncatingIfNeeded: $0)), .string(id), instance, argument])).bytes) }
         return try JSONDecoder().decode([Reply].self, from: reply)
     }
 
