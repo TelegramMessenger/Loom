@@ -64,7 +64,7 @@ enum Stage<O> {
     Pending(O, Offers, Option<u32>),
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Turn {
     Over,
     Try,
