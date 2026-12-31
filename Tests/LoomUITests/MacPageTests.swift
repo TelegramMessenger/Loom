@@ -188,6 +188,94 @@ final class MacPageTests: XCTestCase, PageEvents {
     }
 
     @available(macOS 14.0, *)
+    func testDirectTextMovingFromSRGBToP3AtTheSameScaleMatchesAFreshP3Window() throws {
+        let document = try LoomCompiler.compile(##"Text("Colour").foreground("#FF7700").font(size: 22)"##)
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.platform.directPage = "colour"
+        let rect = CGRect(x: 0, y: 0, width: 180, height: 50)
+        func pixels(start: NSColorSpace) throws -> Data {
+            let window = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            window.colorSpace = start
+            let app = LoomApplicationPage(id: "colour", document: document, context: context, initialState: [:], frame: rect, trust: .app)
+            let host = try XCTUnwrap(app.platformView as? LoomMacPageView)
+            window.contentView = host
+            defer { app.page?.close(); window.close() }
+            app.startSources()
+            let scale = window.backingScaleFactor
+            func text() throws -> Data {
+                host.layoutSubtreeIfNeeded()
+                var layers = [try XCTUnwrap(host.layer)]
+                while let layer = layers.popLast() {
+                    if let label = layer as? CATextLayer, label.string as? String == "Colour" {
+                        let space = LoomRasterSpace.of(host.window)
+                        let image = try XCTUnwrap(LoomLayerSnapshot.image(of: label, native: (scale, space)))
+                        let bytes = try XCTUnwrap(image.dataProvider?.data as Data?)
+                        XCTAssertTrue(bytes.contains { $0 != 0 })
+                        return bytes
+                    }
+                    layers += layer.sublayers ?? []
+                }
+                return try XCTUnwrap(nil as Data?, "No native text layer")
+            }
+            let initial = try text()
+            if start == .displayP3 { return initial }
+            window.colorSpace = .displayP3
+            host.viewDidChangeBackingProperties()
+            XCTAssertEqual(window.backingScaleFactor, scale)
+            let moved = try text()
+            XCTAssertNotEqual(initial, moved)
+            return moved
+        }
+        XCTAssertEqual(try pixels(start: .sRGB), try pixels(start: .displayP3))
+    }
+
+    @available(macOS 14.0, *)
+    func testDirectPageTilesTheThemePattern() throws {
+        let document = try LoomCompiler.compile(#"Rect().gradient(type: "wallpaper", phase: 0).fillWidth().fillHeight()"#)
+        let pattern = try XCTUnwrap(LoomBitmap.image([0, 0, 255, 255], width: 1, height: 1, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB()))
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.platform.directPage = "pattern"
+        context.theme.wallpaper = .pattern(pattern, size: CGSize(width: 32, height: 32), colors: [.white], intensity: 50, rotation: 0)
+        let app = LoomApplicationPage(id: "pattern", document: document, context: context, initialState: [:],
+                                      frame: CGRect(x: 0, y: 0, width: 240, height: 100), trust: .app)
+        app.startSources()
+        var layers = [try XCTUnwrap(app.platformView.layer)]
+        while let layer = layers.popLast() {
+            if layer.contents as AnyObject? === pattern { return }
+            layers += layer.sublayers ?? []
+        }
+        XCTFail("Missing theme pattern")
+    }
+
+    @available(macOS 14.0, *)
+    func testDirectPageUsesTheStyledLettersOfMarkdownAndSpans() throws {
+        let document = try LoomCompiler.compile("""
+            VStack {
+                Text("**Open** [the guide](guide)").markdown()
+                Text(spans: [["text": "Prefix "], ["text": "Link", "link": "target"]])
+            }
+            """)
+        var context = LoomUIContext(theme: .light, localize: { $0 })
+        context.platform.directPage = "links"
+        let app = LoomApplicationPage(id: "links", document: document, context: context, initialState: [:],
+                                      frame: CGRect(x: 0, y: 0, width: 240, height: 100), trust: .app)
+        app.startSources()
+        var layers = [try XCTUnwrap(app.platformView.layer)]
+        var labels: [String] = []
+        while let layer = layers.popLast() {
+            if let label = (layer as? CATextLayer)?.string as? NSAttributedString {
+                labels.append(label.string)
+                let first = label.attribute(.foregroundColor, at: 0, effectiveRange: nil)
+                let last = label.attribute(.foregroundColor, at: label.length - 1, effectiveRange: nil)
+                XCTAssertNotEqual(first as? NSObject, last as? NSObject)
+            }
+            layers += layer.sublayers ?? []
+        }
+        XCTAssertEqual(labels.sorted(), ["Open the guide", "Prefix Link"])
+    }
+
+    @available(macOS 14.0, *)
     func testDirectPageUsesTheDocumentBackgroundAndTheCurrentRowFont() throws {
         let document = try LoomCompiler.compile("""
             meta background = "surface"
@@ -248,6 +336,8 @@ final class MacPageTests: XCTestCase, PageEvents {
         window.isReleasedWhenClosed = false
         window.contentView = host
         defer { app.page?.close(); window.close() }
+        var enabled: LoomApp.Value?
+        app.onUpdate { [weak app] _ in enabled = app?.value(of: "enabled") }
         app.startSources()
         app.setScrollInsets(top: 50, bottom: 12)
         for label in ["Notifications", "Search"] {
@@ -264,6 +354,7 @@ final class MacPageTests: XCTestCase, PageEvents {
             host.mouseUp(with: click)
         }
         XCTAssertEqual(host.session.value(of: "enabled"), .bool(true))
+        XCTAssertEqual(enabled, .bool(true))
         host.insertText("language", replacementRange: NSRange(location: NSNotFound, length: 0))
         XCTAssertEqual(host.session.value(of: "query"), .string("language"))
     }

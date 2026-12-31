@@ -1,12 +1,15 @@
 import AppKit
+import CLoomBridge
 import CLoomMacDisplay
 import LoomApp
+import LoomBridge
 import LoomCore
 import LoomCoreAnimationCA
 
 final class LoomMacPageView: NSView, LoomRuntimeDelegate {
     private weak var page: Page?
     let session: LoomRustSession
+    var onUpdate: ((LoomMetrics) -> Void)?
     private let text: TextSystem
     private let content = CALayer()
     private let display: LoomMacDisplay
@@ -17,11 +20,13 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
     private var composition: LoomApp.Value?
 
     init(page: Page, document: Document, context: LoomUIContext, values: [String: LoomApp.Value], frame: CGRect, images: LoomImageSource?,
-         media: LoomNativeControlFactory? = nil) {
+         media: LoomNativeControlFactory? = nil, mediaMeasure: LoomNativeControlMeasure? = nil) {
         self.page = page
         self.media = document.has(.media) ? media ?? context.makeNativeControl : nil
         let environment = ContextEnvironment(context)
         text = TextSystem(theme: context.theme)
+        text.measureMedia = mediaMeasure
+        text.measureNativeControl = context.measureNativeControl
         environment.textSystem = text
         session = LoomRustSession(document: document, environment: environment, initialState: values,
                                   lazy: context.virtualizesLists, libraries: context.libraries, trust: .app,
@@ -44,8 +49,27 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
         display.maskImage = { [weak self] name, use in
             if let image = self?.text.theme.images?(name) { use(image) }
         }
-        display.resourceLayer = { [weak self] resource, _, _, name, frame in
+        display.wallpaperImage = { [weak self] name, _, _, use in
+            guard let theme = self?.text.theme else { return nil }
+            if name.isEmpty, case let .pattern(image, _, _, _, _)? = theme.wallpaper { use(image) }
+            else if let image = theme.images?(name) { use(image) }
+            return nil
+        }
+        display.resourceLayer = { [weak self] resource, _, instance, name, frame in
             guard let self else { return nil }
+            if resource == .text {
+                let label = CATextLayer()
+                var unused: UInt8 = 0
+                guard let page = session.handle,
+                      let bytes = try? loom_page_element_into(page.id, instance, &unused, 0).bytes() else { return label }
+                var reader = LoomRustReader(bytes)
+                guard let leaf = reader.hostedLeaf() else { return label }
+                let runs = leaf.textRuns
+                guard !runs.hasSpoiler else { return label }
+                label.string = LoomSpanShaper.attributed(runs.rich, font: leaf.style.font, color: leaf.style.foreground,
+                                                        theme: text.theme, resolvesInk: true)?.text
+                return label
+            }
             let layer = CALayer()
             if resource == .media, self.media != nil { return layer }
             layer.contentsScale = text.scale
@@ -120,13 +144,16 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
             for plane in [display.lowerRoot, content, display.upperRoot] { plane.bounds.size = bounds.size }
             session.publishViewSize(bounds.size)
         }
+        let changed = session.hasPendingChanges
         session.deferFlushForRust()
         let theme = text.theme
         let applied = session.render(surface, [], theme: appearance ? (LoomRustSession.colors(theme), LoomWallpaperMode.packet((theme.wallpaper, theme.wallpaperPhase))) : nil)
         guard applied, session.handle === handle else { session.onPagePresentation?(false); return }
         let shown = display.present(page: handle.id, scale: text.scale) != .fallback
         if !shown { releaseSlots() }
-        session.onPagePresentation?(shown && mountSlots())
+        let mounted = shown && mountSlots()
+        session.onPagePresentation?(mounted)
+        if mounted && changed && page?.closed == false { onUpdate?(LoomMetrics()) }
     }
 
     private static func releaseSlot(_ element: Element) {

@@ -133,7 +133,8 @@ public final class LoomApplicationPage: PageEvents {
     private let id: String
 
     public init(id: String?, document: Document, context: LoomUIContext, initialState: [String: LoomApp.Value], frame: CGRect,
-                            images: LoomImageSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust, hostTextRegistry: LoomHostText? = nil, events: PageEvents? = nil) {
+                images: LoomImageSource? = nil, media: LoomNativeControlFactory? = nil, mediaMeasure: LoomNativeControlMeasure? = nil,
+                layers: LoomHostedLayerFactory? = nil, trust: LoomTrust, hostTextRegistry: LoomHostText? = nil, events: PageEvents? = nil) {
         self.id = id ?? "embedded"
         requests = events
         base = context
@@ -145,7 +146,7 @@ public final class LoomApplicationPage: PageEvents {
                 let source = images.map { images in PageImages(page) { name in
                     images.handles(name) ? UInt64(bitPattern: Int64(images.contentIdentity(name).hashValue)) : nil
                 } }
-                let host = LoomMacPageView(page: page, document: document, context: base, values: values, frame: frame, images: source, media: media)
+                let host = LoomMacPageView(page: page, document: document, context: base, values: values, frame: frame, images: source, media: media, mediaMeasure: mediaMeasure)
                 platformView = host
                 try page.attach(host.session) { [weak self] environment in
                     host.apply(environment, context: self?.base.applying(environment))
@@ -157,6 +158,7 @@ public final class LoomApplicationPage: PageEvents {
         #endif
         connect(LoomView(document: document, context: context, initialState: initialState, frame: frame, images: images,
                          media: media, layers: layers, trust: trust, startsSources: false, rendersInitially: false, hostTextRegistry: hostTextRegistry))
+        if let mediaMeasure { view.mediaMeasure = mediaMeasure }
     }
 
     public init(id: String?, view: LoomView, context: LoomUIContext, events: PageEvents? = nil) {
@@ -199,6 +201,17 @@ public final class LoomApplicationPage: PageEvents {
 
     @discardableResult public func handle(_ name: String, _ arguments: [LoomApp.Value] = []) -> Bool {
         view?.handle(name, arguments) ?? page?.session?.handle(name, arguments) ?? false
+    }
+
+    public func value(of slot: String) -> LoomApp.Value? {
+        view?.value(of: slot) ?? page?.session?.value(of: slot)
+    }
+
+    public func onUpdate(_ update: @escaping (LoomMetrics) -> Void) {
+        #if os(macOS) && !LOOM_PORTABLE
+        if let host = platformView as? LoomMacPageView { host.onUpdate = update; return }
+        #endif
+        view?.onUpdate = update
     }
 
     public func setScrollInsets(top: CGFloat, bottom: CGFloat) {

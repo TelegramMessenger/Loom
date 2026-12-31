@@ -163,11 +163,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func bindPrivateText(_ time: Double) {
         guard !type.secrets.isEmpty, let page = runtime.handle?.id else { return }
         (type.privatePage, painter.time) = (page, time)
-        loom_text_private_begin(page, time)
-        for (id, _, e) in type.secretTexts.values.compactMap(\.element).flatMap({ hostedPage?.handles([$0]) ?? [] }) {
-            if let block = e.textLayout as? TextBlock, block.secret { loom_text_private_bind(page, UInt64(truncatingIfNeeded: id), block.id, type.secret(e.style)) }
-        }
-        if loom_text_private_end_frame(page, parent == nil) { redraw(49) }
+        if loom_text_private_end_frame(page, time, parent == nil, hostedPage?.hasLeavingViews == true) { redraw(49) }
     }
 
     func prepareRustPage(_ size: CGSize, _ scale: Double, _ time: Double, forPicture: Bool = false) -> DisplayPage? {
@@ -179,10 +175,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if document.uses(.physics, .game), !setPhysicsBudget() { return nil }
         if let reason = updateHostedPage(size, scale: scale, time: time) { _ = decline(reason); return nil }
         guard let handle = hostedPage?.handle else { _ = decline("hosted page lost"); return nil }
-        if !type.secrets.isEmpty, document.uses(.transition) {
-            if hostedPage?.hasLeavingViews != true { type.departingSecrets.removeAll() }
-            else if type.departingSecrets.isEmpty { type.departingSecrets = type.secretTexts.values.compactMap { $0.element?.textLayout as? TextBlock } }
-        }
         rustPageTime = (time, clock.uptime())
         if let next = takeFocusReveal() { hostedPage?.revealFocus(next) }
         guard hostedPage?.framesCurrent == true || hostedPage?.wheelFrames == true || runtime.adoptFrames(runtime) else { _ = decline("host frames unavailable"); return nil }
@@ -197,6 +189,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if document.uses(.steps) {
             runtime.root.forEachInSubtree { e in if e.kind == .tokenField, e.textLayout is TokenList { type.tokens(e).presented() } }
         }
+        bindPrivateText(time)
         syncInputState()
         if let page = hostedPage { checkSpelling(page) }
         if document.uses(.physics) { painter.bodies = hostedPage }
@@ -281,7 +274,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if keepsFocus || !missed.isEmpty || top { routed[0].append(.list([.bool(keepsFocus), .list(missed), .bool(top)])) }
         }
         guard let data = hostedPage?.send(routed, at: p, modifiers: modifiers, activation: hostActivation), data.count >= 9 else { return false }
-        if events.first?.first == .int(0) { swipePress = !rustHoldsTab && painter.swipes.open != nil && data[4] != 0 }
+        if events.first?.first == .int(0) { swipePress = data[4] & 4 != 0 }
         let end = 9 + 5 * (0..<4).reduce(0) { $0 | Int(data[5 + $1]) << (8 * $1) }
         guard end < data.count else {
             if swipePress { redraw() }
@@ -347,7 +340,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func wakeHostedPage(byWheel: Bool = false) {
         guard drawsRustPage, let hostedPage, !byWheel || !painter.isStage && (!leafPage || !usesRustWheel || runtime.scrollHandlers) else { return }
-        if needsSwiftLayout, !hostedPage.holdsLists { return hostedPage.takeSwipes() }
+        if needsSwiftLayout, !hostedPage.holdsLists { return hostedPage.followSwipes() }
         if runtime.hasPendingChanges { hostingView?.hostIsBehind = true }
         if !runtime.lazyForEaches.isEmpty { keepElements() }
         hostedPage.wake { _ = layout(in: shownSize) }
@@ -363,7 +356,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func pathOpacity(_ e: Element) -> Double? { drawsRustPage ? hostedPage?.shownOpacity(of: e) ?? 0 : nil }
     func indicator(_ e: Element) -> Double { drawsRustPage ? hostedPage?.shownOpacity(of: e, indicator: true) ?? 0 : painter.indicator(e) }
     func rustSide(of toggle: Element, turnedTo side: Bool? = nil) -> Bool? { hostedPage?.side(of: toggle, turnedTo: side) }
-    private var holdsRustSwipe: Bool { drawsRustPage && hostedPage?.holdsSwipes == false && (!painter.swipes.isEmpty || painter.swipes.tracks) }
 
     #endif
 
@@ -423,7 +415,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         (rustWheelMoves, wheelRoll) = (true, precise ? nil : p)
         if precise || !painter.swipes.tracks { rustWheelPoint = begins && precise ? p : nil }
         if hostedPage?.usesSwipes == true {
-            hostedPage?.followSwipes { wakeHostedPage() }
+            hostedPage?.followSwipes()
             if precise, painter.swipes.tracksRow { answer.consumed = true }
             if painter.swipes.tracksReveal { claimedWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) }
         }
@@ -475,7 +467,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func dropRustSwipe() {
         guard drawsRustPage, let hostedPage, hostedPage.settle() else { return }
         _ = inputRustPage(at: .zero, events: [[.int(14)]])
-        hostedPage.followSwipes { wakeHostedPage() }
+        hostedPage.followSwipes()
         RenderWindows.current.redraw(51)
     }
     #else
@@ -496,7 +488,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func leaveRust() {}
     func wakeHostedPage(byWheel: Bool = false) {}
     public func wakeForReading() {}
-    private var holdsRustSwipe: Bool { false }
     private func dropRustSwipe() {}
     @discardableResult func hostedPointer(_ events: [[Value]], at p: CGPoint, modifiers: UInt32, keepsFocus: Bool = false) -> Bool {
         guard let event = events.first else { return false }
@@ -941,8 +932,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             relayout()
             forgetOldSecrets()
         }
-        if !type.secrets.isEmpty && hostedPage == nil { _ = updateHostedPage(size, scale: scale, time: time) }
-        bindPrivateText(time)
+        if !type.secrets.isEmpty && !permitsRustDisplay {
+            if hostedPage == nil { _ = updateHostedPage(size, scale: scale, time: time) }
+            bindPrivateText(time)
+        }
         #endif
     }
 
@@ -1385,9 +1378,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func primaryChild(at p: CGPoint) -> Screen? {
         guard let child = child(p) else { return nil }
-        guard let row = painter.swipes.open?.element, let local = inside(p, of: row) else { return child }
-        let body = CGRect(origin: .zero, size: row.frame.size)
-        return body.contains(local) || body.offsetBy(dx: -painter.swipes.offset(row), dy: 0).contains(local) ? nil : child
+        return painter.swipes.open != nil && hostedPage?.liesOnOpenRow(p) == true ? nil : child
     }
 
     private func preparePress(at p: CGPoint, button: UInt32) -> Bool {
@@ -1417,7 +1408,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     @discardableResult
     func closeSwipe() -> Bool {
         if painter.swipes.tracks { dropRustSwipe() }
-        if holdsRustSwipe { wakeHostedPage() }
         return painter.swipes.close()
     }
 

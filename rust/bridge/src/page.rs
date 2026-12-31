@@ -18,6 +18,7 @@ pub(crate) mod keyframes;
 pub(crate) mod flights;
 mod state;
 mod text_hit;
+pub(crate) mod spelling;
 #[cfg(test)]
 mod rules_tests;
 #[cfg(test)]
@@ -111,12 +112,13 @@ struct LivePage {
     selection: Option<selection::Selection>,
     drag_revision: Option<u64>,
     editing: (Option<loom_runtime::identity::InstanceId>, u64),
+    spelling: Vec<spelling::Field>,
     pressed_search: Option<loom_runtime::identity::InstanceId>,
     find: find::Find,
     scrolls: ScrollPlaces,
     pins: Option<Box<pins::Pins>>,
     moves: list_moves::Moves,
-    swipe_calls: Vec<swipes::Call>,
+    told_swipes: swipes::Swipes,
     key_calls: Vec<swipes::KeyCall>,
     activation: Option<(u64, u32)>,
     told: Option<(u64, u64, bool)>,
@@ -209,6 +211,11 @@ fn answer_handle(handle: &PageHandle, work: impl FnOnce(&mut Option<Box<LivePage
 }
 
 impl LivePage {
+    fn take_swiped_rows(&mut self, previous: &Self) {
+        let rows = previous.page.swiped_rows().into_iter().filter(|row| !row.tracking && row.pressed.is_none());
+        self.page.restore_swiped_rows(rows.collect());
+    }
+
     fn register_host_texts(&mut self, names: &[&str]) {
         let affected = self.page.set_host_texts(names);
         if !affected.is_empty() {
@@ -233,12 +240,13 @@ impl LivePage {
             selection: None,
             drag_revision: None,
             editing: (None, 0),
+            spelling: Vec::new(),
             pressed_search: None,
             find: Default::default(),
             scrolls: ScrollPlaces::default(),
             pins: None,
             moves: Default::default(),
-            swipe_calls: Vec::new(),
+            told_swipes: swipes::Swipes::default(),
             key_calls: Vec::new(),
             activation: None,
             told: None,
@@ -709,7 +717,7 @@ impl Hosted {
     }
 
     fn measures(&self, instance: u32, session: &Session<'_>) -> bool {
-        self.measures_texts() && !find::is_secret(session, instance) && session.instances().get(instance as usize)
+        self.measures_texts() && session.instances().get(instance as usize)
             .and_then(|item| item.properties.slice(session.properties()))
             .is_some_and(|props| loom_runtime::layout::host_text::host_text_ref(props, session.values()).is_none())
     }
@@ -762,6 +770,11 @@ impl Hosted {
     fn text(&mut self, item: &TextItem<'_>, width: f64, session: &Session<'_>, line_breaks: Option<bool>) -> Option<TextAnswer> {
         let floored = if line_breaks.is_some() { width } else { floored_text_width(width) };
         let key_width = if width.is_finite() { floored } else { f64::INFINITY };
+        if find::is_secret(session, item.instance) && self.measures_texts() {
+            let ([width, height], broke, _) = self.own_text(item.instance, key_width, session)?;
+            self.last_broke = Some((session.instances().get(item.instance as usize)?.identity, broke));
+            return Some(TextAnswer { size: Size { width, height }, reusable: false });
+        }
         self.reset_scratch();
         self.scratch.extend_from_slice(&key_width.to_le_bytes());
         self.scratch.extend_from_slice(&item.line_limit.to_le_bytes());
@@ -1038,6 +1051,17 @@ impl Hosted {
             self.texts.insert(key, TextCache::new(sample, baseline));
         }
         Some(size)
+    }
+
+    pub fn private_label(&self, name: &str) -> Option<(u64, Option<String>)> {
+        let mut request = host::named(name)?;
+        let mut reply = Vec::new();
+        if !self.asker.ask_into(host::PRIVATE_LABEL, &mut request, &mut reply) { return None; }
+        let end = reply.len().checked_sub(8)?;
+        let page = u64::from_le_bytes(reply[end..].try_into().ok()?);
+        reply.truncate(end);
+        let present = reply.pop()? != 0;
+        Some((page, if present { Some(String::from_utf8(reply).ok()?) } else { None }))
     }
 
     pub fn icon(&self, name: &str) -> Option<Size> {
@@ -1415,6 +1439,9 @@ impl TextHost for Measurements {
 
     fn text_baseline(&mut self, session: &Session<'_>, instance: u32) -> Option<f64> {
         let host = self.hosted.as_mut()?;
+        if find::is_secret(session, instance) && host.measures_texts() {
+            return host.own_text(instance, f64::INFINITY, session)?.2;
+        }
         let item = session.instances().get(instance as usize)?;
         let limit = item.properties.slice(session.properties())?.iter().rev()
             .find(|p| p.key == 27 && p.action.is_none())
@@ -1688,6 +1715,10 @@ pub(crate) fn open_with_facts(
                 };
                 #[cfg(feature = "language-server")]
                 let probe = _profile.then(loom_runtime::probe::Probe::start);
+                let (mode, swiped) = match mode {
+                    [mode @ .., Input::Text("swipedRows"), page] => (mode, integer::<u64>(*page).and_then(find::<PageHandle>)),
+                    _ => (mode, None),
+                };
                 let (mode, scope, previous) = match mode {
                     [mode @ .., Input::Text("documentScope"), Input::List([page])] => {
                         (mode, None, Some(find::<PageHandle>(integer::<u64>(*page)?)?))
@@ -1834,7 +1865,7 @@ pub(crate) fn open_with_facts(
                     out.profile(probe)?;
                     metrics.hosted.as_mut()?.opening_profile = out.0;
                 }
-                Some(page.map(|page| (LivePage::boxed(page, surface, metrics, library), previous)))
+                Some(page.map(|page| (LivePage::boxed(page, surface, metrics, library), previous, swiped)))
             });
             match opened {
                 None if checked.is_some() || broken.is_some() => {
@@ -1855,15 +1886,22 @@ pub(crate) fn open_with_facts(
                     refuse(limit.into())
                 }
                 Some(Err(error)) => refuse(format!("{error:?}")),
-                Some(Ok((live, _))) if live.metrics.missing => {
+                Some(Ok((live, ..))) if live.metrics.missing => {
                     refuse("a text or a picture was not measured".into())
                 }
-                Some(Ok((mut live, previous))) => {
+                Some(Ok((mut live, previous, swiped))) => {
                     if let Some(previous) = previous {
                         let mut previous = previous.try_lock().ok()?;
                         let previous = previous.as_mut()?;
                         if previous.metrics.hosted.as_ref()?.asker.host != asker.host { return None; }
+                        live.take_swiped_rows(previous);
                         live.page.inherit_document_scope(&mut previous.page);
+                    }
+                    if let Some(previous) = swiped.as_ref().and_then(|page| page.try_lock().ok())
+                        && let Some(previous) = previous.as_ref()
+                        && previous.metrics.hosted.as_ref().is_some_and(|hosted| hosted.asker.host == asker.host)
+                    {
+                        live.take_swiped_rows(previous);
                     }
                     facts.set(facts::of(live.page.session()));
                     Some(Mutex::new(Some(live)))
@@ -2406,6 +2444,8 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let (moving, due) = live.with_pins(live.page.host_motion_schedule());
         let moving = moving || crate::split::moves(live.split);
         let is_busy = live.page.shows_busy().ok()?;
+        live.page.play_row_icons();
+        let has_swipe_news = swipes::swipes(&live.page) != live.told_swipes;
         let rows = u8::from(live.page.is_reordering()) << 5;
         let is_lifted = live.page.lifted_row_hole().is_some();
         let snapshot = live.page.snapshot().ok()?;
@@ -2466,7 +2506,7 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
             }
         }
         w.0[0] |= u8::from(!moving && snapshot.display.drawing().and_then(|s| s.cleanup) == Some(due)) << 7;
-        w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2 | u8::from(snapshot.layout.has_swiped_rows()) << 3;
+        w.0[0] |= u8::from(is_busy) << 1 | u8::from(snapshot.layout.is_moving()) << 2 | u8::from(has_swipe_news) << 3;
         w.0[0] |= u8::from(!snapshot.layout.cleared_tokens().is_empty()) << 6;
         w.0[0] |= u8::from(live.scrolls.row_generation != snapshot.layout.row_generation) << 4;
         if !snapshot.layout.needed_host_texts.is_empty() {

@@ -989,9 +989,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("mediaSlots")] => super::media_slots::write(page, live.surface.now, &[Input::Int(loom_runtime::layout::tree::Kind::Media as i64)], &mut w)?,
         [Input::Text(mode @ ("mediaSlots" | "mediaUpdates" | "movingMedia")), Input::List(kinds), Input::Int(since), Input::Bool(controls), ref rest @ ..] => {
-            let presented = match rest { [] => &[], [Input::List(presented)] => *presented, _ => return None };
+            let (presented, shields) = match rest {
+                [] => (&[][..], false),
+                [Input::List(presented)] => (*presented, false),
+                [Input::List(presented), Input::Bool(shields)] => (*presented, *shields),
+                _ => return None,
+            };
             let changes = if mode == "movingMedia" { &mut live.moving_media } else { &mut live.media };
-            changes.write(page, live.surface.now, kinds, since as u64, controls, presented, mode, &mut w)?
+            changes.write(page, live.surface.now, kinds, since as u64, controls, presented, shields, mode, &mut w)?
         }
         [Input::Text("mediaSlots"), Input::List(kinds)] => super::media_slots::write(page, live.surface.now, kinds, &mut w)?,
         [Input::Text("visiblePlayback"), Input::List(players), x, y, width, height, Input::Int(owner), distance] => {
@@ -1214,10 +1219,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             }
         }
         [Input::Text("swipes")] => {
-            let rows = page.swiped_rows();
-            let held = page.held_swipe();
-            let calls = std::mem::take(&mut live.swipe_calls);
-            super::swipes::write(&mut w, page.snapshot().ok()?.session, rows, held, calls)?;
+            live.told_swipes = super::swipes::swipes(page);
+            super::swipes::write(&mut w, page.session(), &live.told_swipes)?;
+        }
+        [Input::Text("swipes"), Input::Int(row)] => {
+            let (offset, is_held) = page.swiped_place(loom_runtime::identity::InstanceId(row as u64))?;
+            w.floats(&[offset])?;
+            w.byte(is_held.into())?;
         }
         [Input::Text("rowWheel"), ref event @ .., scroll, distance] => {
             let slide = super::interaction::slide(scroll, distance)?;
@@ -1657,20 +1665,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let now = page.snapshot().ok()?.layout.field_time()?;
             w.floats(&[loom_runtime::controls::field_display::Blink::delay((now - number(since)?).max(0.))])?;
         }
-        [Input::Text("spelling"), way, Input::Text(text), Input::List(marks)] => {
-            let field = row_ways::rows(page, &[way])?.pop()??;
-            let length = text.encode_utf16().count();
-            let mut spans = Vec::new();
-            let mut previous = 0;
-            for &mark in marks {
-                let Input::List(&[start, end]) = mark else { return None };
-                let span = integer::<usize>(start)?..integer::<usize>(end)?;
-                if span.start < previous || span.is_empty() || span.end > length { return None }
-                previous = span.end;
-                spans.push(span);
-            }
-            page.mark_misspelled(field, text, &spans).ok()?;
-            w.byte(1)?;
+        [Input::Text("spelling"), Input::Int(number)] => {
+            let id = loom_runtime::identity::InstanceId(number as u64);
+            let snapshot = page.snapshot().ok()?;
+            snapshot.layout.spelling_element(snapshot.session, id).ok()??;
+            live.spelling.iter().find(|field| field.identity == id)?.describe(&mut w)?;
         }
         [Input::Text("markText"), way, from, to, color] => {
             let text = loom_runtime::layout::page::MarkedText { from: integer(from)?, to: integer(to)?, color: integer(color)?, stamp: 0 };

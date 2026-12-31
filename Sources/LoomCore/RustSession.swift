@@ -297,7 +297,8 @@ public final class LoomRustSession {
         get { storedTrust }
         set {
             let oldValue = storedTrust
-            let previous = oldValue != newValue && (documentScope != nil || libraries?.documentScope != nil) ? handle : nil
+            let isScoped = documentScope != nil || libraries?.documentScope != nil
+            let previous = oldValue != newValue && (isScoped || document.uses(.reveal)) ? handle : nil
             if oldValue != newValue, let session = pageSession {
                 openingSlots = session.snapshot()
                 suppliedSlots = session.carriedSlots() ?? suppliedSlots
@@ -309,7 +310,7 @@ public final class LoomRustSession {
             else if oldValue == .app { resetSlotLimits() }
             resolveHost()
             if oldValue != newValue {
-                openHost(previous, reopening: true)
+                openHost(previous, reopening: true, isScoped: isScoped)
                 if sourcesStarted { pageSession?.activateSources() }
             }
         }
@@ -1350,10 +1351,10 @@ public final class LoomRustSession {
         DispatchQueue.global(qos: .utility).async { withExtendedLifetime(slots) {} }
     }
 
-    private func openHost(_ previous: LoomBridgeObject? = nil, reopening: Bool = false) {
+    private func openHost(_ previous: LoomBridgeObject? = nil, reopening: Bool = false, isScoped: Bool = true) {
         let platform = opening == .platform
         pageRefused = false
-        guard permitsPageSession, open(nil, [:], scope: reopening ? previous : libraries?.documentScope?.handle, reopening: reopening) else {
+        guard permitsPageSession, open(nil, [:], scope: reopening ? previous : libraries?.documentScope?.handle, reopening: reopening, isScoped: isScoped) else {
             handle = nil
             pageRefused = true
             root = Element(node: document.root, kind: .spacer)
@@ -1373,7 +1374,7 @@ public final class LoomRustSession {
         pending.needsLayout = true
     }
 
-    private func open(_ settings: Value?, _ initialState: [String: Value], scope: LoomBridgeObject?, reopening: Bool = false) -> Bool {
+    private func open(_ settings: Value?, _ initialState: [String: Value], scope: LoomBridgeObject?, reopening: Bool = false, isScoped: Bool = true) -> Bool {
         Self.lock.withLock { Self.hosts[id] = Host(session: self) }
         let bytes = settings != nil ? document.memoized("offscreenBytes") { [UInt8](document.withoutBehaviour().encoded()) }
             : (trust == .app ? document.bundledBytes : nil) ?? [UInt8](document.encoded())
@@ -1394,7 +1395,7 @@ public final class LoomRustSession {
         if trust < .app, maximumElements < LoomRuntimeLimits.elements { mode += [.string("elementLimit"), .int(maximumElements)] }
         if !lazyAllowed { mode.append(.string("eagerRows")) }
         if let id = scope.map({ Value.int(Int(truncatingIfNeeded: $0.id)) }) {
-            mode += [.string("documentScope"), reopening ? .list([id]) : id]
+            mode += isScoped ? [.string("documentScope"), reopening ? .list([id]) : id] : [.string("swipedRows"), id]
         }
         if profiler != nil { mode.append(.string("profile")) }
         let config = LoomRustPacket(.list([settings, Self.bindings(document, trust, libraries), .list(initial), .record([:]), .null] + mode), compact: true)
@@ -1450,6 +1451,13 @@ public final class LoomRustSession {
             let message = String(decoding: bytes, as: UTF8.self)
             if let owner = session.owner { owner.reason = message } else { NSLog("Loom page session %@", message) }
         case 12: answer = environment.map { Array($0.localized(String(decoding: bytes, as: UTF8.self)).utf8) }
+        case 29:
+            guard let page = session?.handle?.id, let host = session?.text as? LoomHostLinkMeasurer, !host.secrets.isEmpty, let name = reader.text(), reader.isAtEnd else { return }
+            let text = host.secrets[name]
+            var value = Array((text ?? "").utf8)
+            value.append(text == nil ? 0 : 1)
+            for shift in stride(from: 0, to: 64, by: 8) { value.append(UInt8(truncatingIfNeeded: page &>> shift)) }
+            answer = value
         case 23:
             guard let session, let runtime, let measurer = session.text, !(measurer is LoomRustMeasurer),
                   let index = reader.count(), let node = reader.count(), let row = reader.count(), let operation = reader.byte(),

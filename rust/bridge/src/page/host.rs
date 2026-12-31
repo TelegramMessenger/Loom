@@ -52,6 +52,7 @@ pub(super) const FORMATTED: u32 = 21;
 const GRADIENT_COLORS: u32 = 24;
 pub(super) const LINE_CARETS: u32 = 14;
 pub(super) const TEXT_ROWS: u32 = 28;
+pub(super) const PRIVATE_LABEL: u32 = 29;
 
 const SHOWN_LETTERS: u32 = 1 << 31;
 pub(super) const CONTROL_RESOURCE: u32 = 1 << 30;
@@ -961,7 +962,9 @@ fn append_rows(
                     w.put(&HOSTED_MOTION_KEY.to_le_bytes())?;
                     motion.write(&mut w)?;
                 }
-                if page.is_protected(item.identity) {
+                if page.is_protected(item.identity)
+                    || matches!(rows, Rows::Target(Some(_))) && loom_runtime::controls::field_capture::protected_ancestor(page, instance as usize)
+                {
                     count = count.checked_add(1)?;
                     w.put(&164u16.to_le_bytes())?;
                     w.value(page.values(), Value::Bool(true), 0)?;
