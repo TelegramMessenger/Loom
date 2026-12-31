@@ -40,4 +40,25 @@ final class LinearProgressTests: XCTestCase {
         XCTAssertNil(LoomLinearOptions.playback(.record(["duration": 10, "seek": .double(1e300)]))?.seek)
     }
 
+    func testContainerFollowsAlignmentInsetsAndPixels() {
+        XCTAssertEqual(geometry([:]).container(in: bounds, scale: 2), CGRect(x: 4, y: 17, width: 200, height: 4))
+        XCTAssertEqual(geometry(["align": "top"]).container(in: bounds, scale: 2), CGRect(x: 4, y: 0, width: 200, height: 4))
+        XCTAssertEqual(geometry(["align": "center"]).container(in: bounds, scale: 2).minY, 8.5)
+        XCTAssertEqual(geometry(["align": "center"]).container(in: bounds, scale: 1).minY, 8)
+    }
+
+    func testPointerFractionsClampToTheTrack() {
+        let track = geometry([:])
+        XCTAssertEqual([-5, 4, 104, 204, 300].map { track.fraction(atX: $0, bounds: bounds, scale: 1) }, [0, 0, 0.5, 1, 1])
+        XCTAssertEqual(track.fraction(atX: 5, bounds: CGRect(x: 0, y: 0, width: 10, height: 4), scale: 1), 0)
+    }
+
+    func testRangesAppearOnlyAroundTheCurrentValue() {
+        let g = geometry(["ranges": .list([.list([0, 0.5]), .list([0.25, 0.75])])])
+        let c = g.container(in: bounds, scale: 1)
+        XCTAssertEqual(g.visibleRanges(at: 0.1), [0..<0.5])
+        XCTAssertEqual(g.visibleRanges(at: 0.3), [0..<0.5, 0.25..<0.75])
+        XCTAssertEqual(g.visibleRanges(at: 0.9), [])
+        XCTAssertEqual(g.frame(of: 0.25..<0.75, in: c, scale: 1), CGRect(x: 50, y: 0, width: 100, height: 4))
+    }
 }

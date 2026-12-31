@@ -13,7 +13,6 @@ public enum LoomAccessibilityRole: UInt8 {
     }
 
     private static func flags(_ name: String) -> UInt8 { name.isEmpty ? 0 : loom_access_flags(Array(name.utf8.prefix(33)), name.utf8.prefix(33).count) }
-    public static func exposesNestedChildren(named name: String) -> Bool { flags(name) & 4 != 0 }
     public static func isWithheld(_ role: String?, readsSensitive: @autoclosure () -> Bool) -> Bool {
         let bits = flags(role ?? "")
         return bits == 1 || bits == 2 && !readsSensitive()
@@ -21,11 +20,6 @@ public enum LoomAccessibilityRole: UInt8 {
     #if DEBUG
     package static var crossing: ((StaticString, String) -> Void)?
     #endif
-
-    public static func clippedFrame(_ frame: CGRect, visible: CGRect, clipped: Bool, includesOffscreen: Bool, trusted: Bool) -> CGRect {
-        let choice = loom_access_shown_frame(clipped, includesOffscreen, trusted, !visible.isNull && !visible.isEmpty)
-        return choice == 1 ? frame : choice == 2 ? visible : .zero
-    }
 
     public var holdsState: Bool { self == .checkBox || self == .radioButton || self == .toggle }
 }

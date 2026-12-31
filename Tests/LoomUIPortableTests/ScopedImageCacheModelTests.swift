@@ -10,5 +10,4 @@ final class ScopedImageCacheModelTests: XCTestCase {
         XCTAssertEqual(limit(nil), 400)
         XCTAssertEqual(limit(7), 7)
     }
-
 }

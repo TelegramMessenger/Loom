@@ -55,7 +55,7 @@ package.targets = [
                 resources: [.copy("Docs")],
                 swiftSettings: onAndroid ? [.define("LOOM_WITHOUT_METAL")] : []),
         .target(name: "LoomGlassHosting", dependencies: ["LoomGeometry"]),
-        .target(name: "CLoomMacDisplay", cSettings: macDisplaySettings, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("QuartzCore"), .linkedFramework("CoreImage"), .linkedFramework("Metal"), .unsafeFlags(["_loom_ca_pattern_fit", "_loom_ca_raise_in_scrolls", "_loom_ca_open_direct", "_loom_ca_route", "_loom_ca_inside", "_loom_ca_last", "_loom_ca_letters", "_loom_ca_viewport", "_loom_ca_present", "_loom_ca_slide", "_loom_ca_bitmap_info", "_loom_ca_path_fit", "_loom_picture_read", "_loom_bridge_free", "_loom_bridge_read", "_loom_page_motion", "_loom_page_advance", "_loom_ca_scene_asset", "_loom_page_scene_call", "_loom_page_scene_clock", "_loom_page_scene_fixed", "_loom_page_scene_pointer"].flatMap { ["-Xlinker", "-U", "-Xlinker", $0] })]),
+        .target(name: "CLoomMacDisplay", dependencies: ["CLoomBridge"], cSettings: macDisplaySettings, linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("QuartzCore"), .linkedFramework("CoreImage"), .linkedFramework("Metal"), .unsafeFlags(["_loom_ca_pattern_fit", "_loom_ca_raise_in_scrolls", "_loom_ca_open_direct", "_loom_ca_route", "_loom_ca_inside", "_loom_ca_last", "_loom_ca_letters", "_loom_ca_viewport", "_loom_ca_present", "_loom_ca_slide", "_loom_ca_bitmap_info", "_loom_ca_path_fit", "_loom_picture_read", "_loom_bridge_free", "_loom_bridge_read", "_loom_page_motion", "_loom_page_advance", "_loom_ca_scene_asset", "_loom_page_scene_call", "_loom_page_scene_clock", "_loom_page_scene_fixed", "_loom_page_scene_pointer"].flatMap { ["-Xlinker", "-U", "-Xlinker", $0] })]),
         .target(name: "LoomUI", dependencies: ["LoomApp", .target(name: "CLoomMacDisplay", condition: .when(platforms: [.macOS])), "LoomCoreAnimation", "LoomCoreAnimationCA", "LoomGlassHosting", "LoomSIMD", "LoomCore", "LoomAtomic", "LoomNavigation", "LoomGeometry", "LoomWireBytes", "CLoomBridge", "LoomBridge"],
                 exclude: ["Renderer"], resources: [.process("Shaders")],
                 swiftSettings: benchSettings),
@@ -85,7 +85,6 @@ package.targets = [
         .testTarget(name: "Loom3DTests", dependencies: ["Loom3D", "LoomCore", "LoomCompiler", "LoomUI"]),
         .testTarget(name: "Loom3DPortableTests", dependencies: ["Loom3D", "LoomCore", "LoomCompiler", "LoomModelPayload"]),
         .testTarget(name: "LoomBridgeTests", dependencies: ["CLoomBridge", "LoomBridge", "LoomSpelling"]),
-        .testTarget(name: "LoomSpellingTests", dependencies: ["LoomSpelling"]),
         .testTarget(name: "LoomGLTFTests", dependencies: ["LoomGLTF", "LoomModelPayload", "Loom3D", "LoomSIMD", "LoomUI"]),
         .testTarget(name: "LoomAudioPayloadTests", dependencies: ["LoomAudioPayload"]),
         .testTarget(name: "LoomAudioTests", dependencies: ["CLoomBridge", "LoomAudio", "LoomAudioPayload", "LoomCore", "LoomCompiler", "LoomUI"]),
@@ -104,7 +103,7 @@ if portableOnly {
     #else
     let platformTargets = Set(["LoomAssetWire", "LoomAssetCore", "LoomAssetClient"])
     #endif
-    let portableTargets = platformTargets.union(["LoomApp", "LoomAppTests", "LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGameTests", "LoomWireBytes", "LoomSpelling", "LoomSpellingTests", "CLoomBridge", "LoomRustLibrary", "LoomBridge", "LoomBridgeTests", "LoomAudioPayload", "LoomAudioPayloadTests", "LoomModelPayload", "LoomGLTF", "LoomGLTFTests", "LoomCore", "LoomCompiler"])
+    let portableTargets = platformTargets.union(["LoomApp", "LoomAppTests", "LoomPortableSIMD", "LoomSIMD", "LoomGeometry", "LoomCoreAnimation", "LoomGameTests", "LoomWireBytes", "LoomSpelling", "CLoomBridge", "LoomRustLibrary", "LoomBridge", "LoomBridgeTests", "LoomAudioPayload", "LoomAudioPayloadTests", "LoomModelPayload", "LoomGLTF", "LoomGLTFTests", "LoomCore", "LoomCompiler"])
     package.targets = package.targets.filter { portableTargets.contains($0.name) || $0.name == "LoomUIPortableTests" || $0.name == "LoomToolsPortableTests" || $0.name == "LoomNavigationTests" || $0.name == "Loom3DPortableTests" }
     package.targets.first { $0.name == "LoomNavigationTests" }?.swiftSettings = [.define("LOOM_PORTABLE")]
     package.targets.first { $0.name == "LoomUIPortableTests" }?.swiftSettings = [.define("LOOM_PORTABLE")]

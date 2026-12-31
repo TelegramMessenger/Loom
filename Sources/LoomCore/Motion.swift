@@ -81,18 +81,13 @@ public struct LoomKeyframeCopies: Hashable {
     public var alpha: [Double]
     public var weights: [[Double]]
     public var color: Value
-
-    static func parse(_ v: Value?) -> LoomKeyframeCopies? {
-        guard let v, var reader = LoomRustReader.frames(v, copies: true), reader.byte() == 1 else { return nil }
-        return reader.copies()
-    }
 }
 
 private extension LoomRustReader {
-    static func frames(_ value: Value, copies: Bool) -> Self? {
+    static func frames(_ value: Value) -> Self? {
         let bytes = LoomRustPacket.compactRecord(value)
         var buffer = [UInt8](repeating: 0, count: 512)
-        let reply = loom_host_keyframes(bytes, bytes.count, copies, &buffer, buffer.count)
+        let reply = loom_host_keyframes(bytes, bytes.count, &buffer, buffer.count)
         guard reply.state == LOOM_BRIDGE_DONE else { return nil }
         if reply.id == 0 { return Self(buffer, count: reply.length) }
         return (try? reply.bytes()).map { Self($0) }
@@ -181,7 +176,7 @@ public struct LoomKeyframes: Hashable {
     }
 
     private static func parseRecord(_ v: Value) -> LoomKeyframes? {
-        guard var reader = LoomRustReader.frames(v, copies: false), let hasCopies = reader.byte() else { return nil }
+        guard var reader = LoomRustReader.frames(v), let hasCopies = reader.byte() else { return nil }
         if hasCopies == 2 {
             guard let duration = reader.double(), let delay = reader.double(), let reverse = reader.byte(),
                   let curve = reader.frameTiming(), let times = reader.frameNumbers(),
@@ -259,69 +254,4 @@ public struct LoomSpringCurve: Hashable {
     }
 
     public func remaining(at time: Double) -> Double { loom_host_spring_remaining(raw, time) }
-}
-
-extension LoomCurve {
-    @inlinable public static func matched(styleCurve: LoomCurve?, styleDuration: Double, limit: Double = .infinity, updateCurve: LoomCurve?, updateDuration: Double) -> LoomCurve {
-        let timing = loom_match_timing(styleCurve != nil, styleDuration, limit, updateCurve != nil, updateDuration)
-        if timing.source == 1, let styleCurve { return styleCurve }
-        if timing.source == 2, let updateCurve { return updateCurve }
-        return LoomCurve(kind: .timing(timing.source == 3 ? "default" : "easeOut"), duration: timing.seconds, delay: 0)
-    }
-}
-
-public struct LoomMatchedViews<Place> {
-    @usableFromInline internal typealias Noted = (link: ElementLink, place: Place)
-    @usableFromInline internal weak var root: Element?
-    @usableFromInline internal var shown: [Noted] = [], before: [Noted] = []
-    @usableFromInline internal var taken: [ElementLink] = []
-    @usableFromInline internal var indexed = false
-    @usableFromInline internal var state: LoomBridgeObject?
-
-    public init() {}
-    public var isEmpty: Bool { before.isEmpty }
-
-    @inlinable internal mutating func writable() -> UInt64 {
-        if !isKnownUniquelyReferenced(&state) { state = try? LoomBridgeObject(loom_match_copy(state?.id ?? 0)) }
-        return state?.id ?? 0
-    }
-
-    @inlinable public mutating func begin(_ root: Element, leaving: Bool) {
-        if state != nil { loom_match_begin(writable(), leaving) }
-        if !leaving { taken.removeAll(keepingCapacity: true) }
-        self.root = root
-        swap(&shown, &before)
-        shown.removeAll(keepingCapacity: true)
-        indexed = false
-    }
-
-    @inlinable public mutating func note(_ e: Element, _ place: Place) { add(e, place, false) }
-    @inlinable public mutating func addLeft(_ e: Element, _ place: Place) { add(e, place, true) }
-
-    @inlinable internal mutating func add(_ e: Element, _ place: Place, _ left: Bool) {
-        let id = e.style.matchedGeometry, link = e.link
-        guard loom_match_add(writable(), left, id, id.utf8.count, UInt64(UInt(bitPattern: ObjectIdentifier(link))), left ? before.count : shown.count) else { return }
-        if left { before.append((link, place)) } else { shown.append((link, place)) }
-    }
-
-    @inlinable public mutating func take(_ id: String) -> Place? {
-        guard !id.isEmpty, !before.isEmpty else { return nil }
-        let attached: [UInt8] = indexed ? [] : before.map { [root] in
-            guard var top = $0.link.element else { return 0 }
-            while let parent = top.parent { top = parent }
-            return top === root ? 1 : 0
-        }
-        indexed = true
-        let result = loom_match_take(writable(), id, id.utf8.count, attached, attached.count)
-        let i = result.index - 1
-        guard before.indices.contains(i) else { return nil }
-        if result.retain { taken.append(before[i].link) }
-        return before[i].place
-    }
-
-    @inlinable public func isTaken(_ e: Element) -> Bool {
-        withExtendedLifetime(state) { loom_match_taken(state?.id ?? 0, UInt64(UInt(bitPattern: ObjectIdentifier(e.link)))) }
-    }
-
-    @inlinable public mutating func clear() { self = Self() }
 }

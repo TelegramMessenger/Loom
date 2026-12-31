@@ -1253,6 +1253,21 @@ final class RustPageChangeTests: XCTestCase {
         }
     }
 
+    func testQueuedSwiftPrefetchStopsWhenTheRustPageTakesTheRows() throws {
+        let (view, _) = try makeHostedView("state rows = range(200)\nScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(height: 40) }.rowHeight(40) } }", state: [:], size: CGSize(width: 200, height: 160))
+        view.animatesEnteringListMoves = true
+        view.updateNow()
+        let scroll = try XCTUnwrap(view.firstScroll())
+        view.scroll(scroll, toOffset: 2800, animated: false)
+        XCTAssertTrue(view.hasPendingPrefetch)
+        view.animatesEnteringListMoves = false
+        view.updateNow()
+        XCTAssertTrue(view.rustDeferredLayout)
+        let passes = view.metrics.idlePasses
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(view.metrics.idlePasses, passes); XCTAssertFalse(view.hasPendingPrefetch); XCTAssertEqual(view.rustPage?.firstVisibleRow()?.index, 70)
+    }
+
     func testASwiftTreeBuiltAfterTheRustPageIsLaidOutWhole() throws {
         let child = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"), frame: .zero, trust: .app, rendersInitially: false)
         let control = LoomViewSlot(child)
@@ -1482,7 +1497,9 @@ final class RustPageChangeTests: XCTestCase {
         cover.removeFromSuperlayer(); view.refreshParticlePlayback(); XCTAssertEqual(emitter.speed, 1)
         view.isHidden = true; XCTAssertEqual(emitter.speed, 0); view.isHidden = false
         view.effectBudget = .plugin; view.updateNow(); flush(view)
-        XCTAssertFalse(view.rustDeferredLayout)
+        XCTAssertEqual(view.rustPage?.isLive, true)
+        let bounded = pieces(try XCTUnwrap(view.rustPage?.shownContent)).compactMap { $0 as? CAEmitterLayer }
+        XCTAssertEqual(bounded.map(\.birthRate), [0])
     }
 
     private func exercisePage(_ source: String, state: [String: Value] = [:], _ body: (LoomView) throws -> Void) throws {

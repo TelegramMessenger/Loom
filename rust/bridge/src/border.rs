@@ -13,11 +13,13 @@ use crate::{
 };
 use loom_asset_values::document::{Limits, read as read_document};
 use loom_physics_2d::Kernels;
+use loom_spelling::Turn;
 use std::{
     mem::forget,
     panic::{AssertUnwindSafe, catch_unwind},
     ptr::NonNull,
     slice,
+    time::Duration,
 };
 
 const LONGEST_INPUT: usize = 64 * 1024 * 1024;
@@ -550,76 +552,26 @@ extern "C" fn loom_spelling_open(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_spelling_misspellings(
-    dictionaries: *const u64,
-    scripts: *const u8,
-    dictionary_count: usize,
-    served: u32,
+extern "C" fn loom_spelling_check(
+    speller: u64,
     text: *const u16,
-    text_length: usize,
+    length: usize,
     start: usize,
     end: usize,
-    most: usize,
     caret: usize,
+    most: usize,
     longest_ns: u64,
-    ignored: *const u16,
-    ignored_length: usize,
-    learned: *const u16,
-    learned_length: usize,
-    refused: *const u16,
-    refused_length: usize,
+    waits: bool,
 ) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
-        lend(dictionaries, dictionary_count, |dictionaries| {
-            lend(scripts, dictionary_count, |scripts| {
-                lend(text, text_length, |text| {
-                    lend_optional(ignored, ignored_length, |ignored| {
-                        lend_optional(learned, learned_length, |learned| {
-                            lend_optional(refused, refused_length, |refused| {
-                                spelling::misspellings(spelling::Reading {
-                                    dictionaries,
-                                    scripts,
-                                    served,
-                                    text,
-                                    start,
-                                    end,
-                                    most,
-                                    caret,
-                                    longest_ns,
-                                    ignored,
-                                    learned,
-                                    refused,
-                                })
-                            })
-                        })
-                    })
-                })
-            })
-        })
+        let turn = Turn { range: start..end, caret, most, longest: Duration::from_nanos(longest_ns) };
+        lend(text, length, |text| spelling::check(speller, text, &turn, waits))
     })
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_spelling_suggestions(
-    dictionaries: *const u64,
-    dictionary_count: usize,
-    word: *const u16,
-    length: usize,
-    written: *const u16,
-    written_length: usize,
-    found: *const u16,
-    found_length: usize,
-    limit: usize,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(dictionaries, dictionary_count, |dictionaries| {
-            lend(word, length, |word| {
-                lend(written, written_length, |written| {
-                    lend_optional(found, found_length, |found| spelling::suggestions(dictionaries, word, written, found, limit))
-                })
-            })
-        })
-    })
+extern "C" fn loom_spelling_suggestions(speller: u64, word: *const u16, length: usize, limit: usize, accepts: bool, keeps: bool) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || lend(word, length, |word| spelling::spelling_word(speller, word, limit, accepts, keeps)))
 }
 
 #[unsafe(no_mangle)]
@@ -1008,12 +960,12 @@ fn compare_text(
 }
 
 use crate::text_morph::{
-    self, LoomTextMorphChange, LoomTextMorphEdit, LoomTextMorphLetter, LoomTextMorphLine,
-    LoomTextMorphRaster, LoomTextMorphSize, LoomTextMorphSlice, LoomTextMorphTiming,
-    LoomTextMorphTrack,
+    self, LoomTextMorphCell, LoomTextMorphChange, LoomTextMorphEdit, LoomTextMorphFill,
+    LoomTextMorphLayer, LoomTextMorphLetter, LoomTextMorphLine, LoomTextMorphPlan,
+    LoomTextMorphRaster, LoomTextMorphSize,
 };
 
-numbers!(LoomTextMorphLine LoomTextMorphSlice LoomTextMorphLetter LoomTextMorphTrack);
+numbers!(LoomTextMorphLine LoomTextMorphLetter LoomTextMorphCell LoomTextMorphFill LoomTextMorphLayer);
 
 #[unsafe(no_mangle)]
 extern "C" fn loom_page_text_slides(id: u64, instance: u32) -> bool {
@@ -1039,7 +991,7 @@ extern "C" fn loom_text_morph_edit(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_text_morph_slices(
+extern "C" fn loom_text_morph_tracks(
     units: *const u16,
     count: usize,
     lines: *const LoomTextMorphLine,
@@ -1049,53 +1001,45 @@ extern "C" fn loom_text_morph_slices(
     size: LoomTextMorphSize,
     old: LoomTextMorphRaster,
     new: LoomTextMorphRaster,
-    x: f64,
-    y: f64,
-    bands: bool,
-    output: *mut LoomTextMorphSlice,
-    capacity: usize,
-) -> isize {
-    guard(-1, || {
-        let mut found = None;
-        change(
-            (units, count),
-            (lines, line_count),
-            (carets, caret_count),
-            (output, capacity),
-            |units, lines, carets, output| {
-                found = text_morph::slices(units, lines, carets, size, [old, new], [x, y], bands, output);
-                found.is_some()
-            },
-        );
-        found.map_or(-1, |count| count as isize)
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_text_morph_tracks(
-    units: *const u16,
-    count: usize,
     letters: *const LoomTextMorphLetter,
     letter_count: usize,
-    kept: *const f64,
-    kept_count: usize,
+    cells: *const LoomTextMorphCell,
+    cell_count: usize,
+    fills: *const LoomTextMorphFill,
+    fill_count: usize,
+    old_is_hosted: bool,
     motion: LoomTextMorphChange,
-    output: *mut LoomTextMorphTrack,
+    output: *mut LoomTextMorphLayer,
     capacity: usize,
-) -> LoomTextMorphTiming {
-    guard(LoomTextMorphTiming::default(), || {
-        let mut timing = None;
-        change(
-            (units, count),
-            (letters, letter_count),
-            (kept, kept_count),
-            (output, capacity),
-            |units, letters, kept, output| {
-                timing = text_morph::tracks(units, letters, kept, motion, output);
-                timing.is_some()
-            },
-        );
-        timing.unwrap_or_default()
+) -> LoomTextMorphPlan {
+    guard(LoomTextMorphPlan::default(), || {
+        lend(units, count, |units| {
+            lend(lines, line_count, |lines| {
+                lend(carets, caret_count, |carets| {
+                    lend(letters, letter_count, |letters| {
+                        lend(cells, cell_count, |cells| {
+                            lend(fills, fill_count, |fills| {
+                                lend_mut(output, capacity, |output| {
+                                    let texts = text_morph::Texts {
+                                        units: units?,
+                                        lines: lines?,
+                                        carets: carets?,
+                                        size,
+                                        rasters: [old, new],
+                                        letters: letters?,
+                                        cells: cells?,
+                                        fills: fills?,
+                                        old_is_hosted,
+                                    };
+                                    text_morph::layers(&texts, motion, output?)
+                                })
+                            })
+                        })
+                    })
+                })
+            })
+        })
+        .unwrap_or_default()
     })
 }
 
@@ -1310,17 +1254,19 @@ extern "C" fn loom_ca_open_direct() -> LoomBridgeAnswer {
 
 #[unsafe(no_mangle)]
 pub(crate) extern "C" fn loom_ca_present(handle: u64, page: u64, scale: f64, context: usize, sink: Option<crate::mac_display::Sink>, now: f64) -> u32 {
-    use crate::page::host::DISPLAY_TICK;
-    let Some(sink) = sink else { return FAILED };
-    let present = || crate::mac_display::present(handle, page, scale, context, sink).unwrap_or(FAILED);
-    if now == 0. { return guard(FAILED, present) }
-    if !now.is_finite() || now < 0. || !scale.is_finite() || scale <= 0. || DISPLAY_TICK.replace(true) { return FAILED }
-    let result = guard(FAILED, || {
-        if crate::page::advance_display(page, now).is_none() { return FAILED }
-        present()
-    });
-    DISPLAY_TICK.set(false);
-    result
+    guard(FAILED, || {
+        use crate::page::host::DISPLAY_TICK;
+        let Some(sink) = sink else { return FAILED };
+        let present = || crate::mac_display::present(handle, page, scale, context, sink).unwrap_or(FAILED);
+        if now == 0. { return present() }
+        if !now.is_finite() || now < 0. || !scale.is_finite() || scale <= 0. || DISPLAY_TICK.replace(true) { return FAILED }
+        let result = guard(FAILED, || {
+            if crate::page::advance_display(page, now).is_none() { return FAILED }
+            present()
+        });
+        DISPLAY_TICK.set(false);
+        result
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -2060,28 +2006,9 @@ mod tests {
         assert!(!free(p.id));
     }
 
-    fn state(text: *const u16, length: usize) -> u32 {
-        let answer = loom_spelling_suggestions(std::ptr::dangling(), 0, text, length, text, length, std::ptr::dangling(), 0, 4);
-        assert!(!loom_bridge_free(answer.id));
-        answer.state
-    }
-
-    #[test]
-    fn a_null_pointer_and_a_length_that_is_too_large_are_refused() {
-        let text = [0x61, 0x62];
-        for length in [0, 1, usize::MAX] {
-            assert_eq!(state(null(), length), REFUSED);
-        }
-        for length in [isize::MAX as usize / 2 + 1, isize::MAX as usize, usize::MAX] {
-            assert_eq!(state(text.as_ptr(), length), REFUSED);
-        }
-        assert_eq!(state(text.as_ptr(), 2), DONE);
-    }
-
     #[test]
     fn a_pointer_between_two_elements_is_refused() {
         let (text, numbers) = ([0x61, 0x62], [1.0, 2.0]);
-        assert_eq!(state(text.as_ptr().wrapping_byte_add(1), 1), REFUSED);
         for shift in 0..=8 {
             let number = numbers.as_ptr().wrapping_byte_add(shift);
             let first = lend::<f64, _>(number, 1, |numbers| numbers.map(|numbers| numbers[0]));
@@ -2337,8 +2264,6 @@ mod tests {
 
     #[test]
     fn a_length_of_0_never_reads_the_pointer() {
-        assert_eq!(state(without_provenance(1), 0), DONE);
-        assert_eq!(state(without_provenance(2), 0), DONE);
         let empty = bytes(|| Some(Vec::new()));
         assert_eq!((empty.length, empty.state), (0, DONE));
         assert!(!loom_bridge_read(empty.id, null_mut(), 0));
@@ -2444,7 +2369,7 @@ mod tests {
         let fragile = keep(|_| 0, || Some(Fragile));
         assert!(!loom_bridge_free(fragile.id));
         assert!(find::<Fragile>(fragile.id).is_none());
-        assert_eq!(state([0x61, 0x62].as_ptr(), 2), DONE);
+        assert_eq!(bytes(|| Some(vec![1, 2])).state, DONE);
     }
 
     #[test]
@@ -4065,47 +3990,29 @@ extern "C" fn loom_reel_released(numbers: *mut u64, count: usize) -> usize {
 #[cfg(test)]
 mod spelling_tests {
     use super::*;
-    use std::ptr::{NonNull, null};
-
-    fn check(dictionaries: *const u64, count: usize, text: *const u16, length: usize) -> LoomBridgeAnswer {
-        let (scripts, none) = ([0u8], NonNull::<u16>::dangling().as_ptr());
-        loom_spelling_misspellings(
-            dictionaries, scripts.as_ptr(), count, 0, text, length, 0, length, usize::MAX, usize::MAX, u64::MAX,
-            none, 0, none, 0, null(), 0,
-        )
-    }
+    use std::ptr::null;
 
     #[test]
     fn spelling_c_entry_points_refuse_null_and_round_trip() {
-        let aff = b"SET UTF-8\nTRY aehlorstw\n";
-        let dic = b"2\nhello\nworld\n";
-        assert_eq!(
-            loom_spelling_open(null(), 0, dic.as_ptr(), dic.len()).state,
-            REFUSED
-        );
-        assert_eq!(
-            loom_spelling_open(aff.as_ptr(), aff.len(), null(), 0).state,
-            REFUSED
-        );
+        let (aff, dic) = (b"SET UTF-8\nTRY aehlorstw\n", b"2\nhello\nworld\n");
+        assert_eq!(loom_spelling_open(null(), 0, dic.as_ptr(), dic.len()).state, REFUSED);
+        assert_eq!(loom_spelling_open(aff.as_ptr(), aff.len(), null(), 0).state, REFUSED);
         let opened = loom_spelling_open(aff.as_ptr(), aff.len(), dic.as_ptr(), dic.len());
-        assert_eq!((opened.state, opened.length), (DONE, 2));
+        assert_eq!(opened.state, DONE);
 
         let word: Vec<u16> = "wrold".encode_utf16().collect();
-        let ids = [opened.id];
-        assert_eq!(check(null(), 1, word.as_ptr(), word.len()).state, REFUSED);
-        assert_eq!(check(ids.as_ptr(), 1, null(), 1).state, REFUSED);
-        let checked = check(ids.as_ptr(), 1, word.as_ptr(), word.len());
-        assert_eq!(checked.state, DONE);
-        assert!(loom_bridge_free(checked.id));
-        let guesses = |text: *const u16, length: usize, written: *const u16| {
-            loom_spelling_suggestions(ids.as_ptr(), 1, text, length, written, word.len(), std::ptr::dangling(), 0, 4)
-        };
-        assert_eq!(guesses(null(), 1, word.as_ptr()).state, REFUSED);
-        assert_eq!(guesses(word.as_ptr(), word.len(), null()).state, REFUSED);
-
-        let sug = guesses(word.as_ptr(), word.len(), word.as_ptr());
-        assert_eq!(sug.state, DONE);
-        assert!(loom_bridge_free(sug.id));
+        let check = |text| loom_spelling_check(opened.id, text, word.len(), 0, word.len(), usize::MAX, usize::MAX, u64::MAX, true);
+        assert_eq!(check(null()).state, REFUSED);
+        assert_eq!(loom_spelling_suggestions(opened.id, null(), 1, 0, true, true).state, REFUSED);
+        assert_eq!(loom_spelling_suggestions(opened.id, null(), 1, 4, false, false).state, REFUSED);
+        let answers = [
+            check(word.as_ptr()),
+            loom_spelling_suggestions(opened.id, word.as_ptr(), word.len(), 4, false, false),
+            loom_spelling_suggestions(opened.id, word.as_ptr(), word.len(), 0, true, true),
+        ];
+        for answer in answers {
+            assert!(answer.state == DONE && loom_bridge_free(answer.id));
+        }
         assert!(loom_bridge_free(opened.id));
     }
 }
@@ -4533,8 +4440,8 @@ control_calls! {
     fn loom_overlay_limit(app:bool) -> usize = 0, {
         crate::overlay::limit(app)
     };
-    fn loom_host_keyframes(input:*const u8,count:usize,copies:bool,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
-        let Some(data) = lend(input, count, |input| crate::page::keyframes::frames(input?,copies)) else { return REFUSED_ANSWER };
+    fn loom_host_keyframes(input:*const u8,count:usize,out:*mut u8,capacity:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
+        let Some(data) = lend(input, count, |input| crate::page::keyframes::frames(input?)) else { return REFUSED_ANSWER };
         let length = data.len();
         if length > capacity { return crate::bytes(|| Some(data)) }
         lend_mut(out, capacity, |out| {
@@ -4543,24 +4450,6 @@ control_calls! {
             LoomBridgeAnswer { length, ..LoomBridgeAnswer::empty(DONE) }
         })
     };
-    fn loom_match_timing(style:bool,seconds:f64,limit:f64,update:bool,duration:f64) -> loom_motion::layer_motion::MatchTiming = Default::default(),
-        loom_motion::layer_motion::match_timing(style, seconds, limit, update, duration);
-    fn loom_match_copy(id:u64) -> LoomBridgeAnswer = FAILED_ANSWER, clock::copy_matches(id);
-    fn loom_match_begin(id:u64,leaving:bool) -> () = (), {
-        clock::matches(id, |views| views.begin(leaving));
-    };
-    fn loom_match_add(id:u64,left:bool,key:*const u8,length:usize,link:u64,place:usize) -> bool = false,
-        code_text(key, length, false, |name| clock::matches(id, |views| {
-            if left { views.add_left(name,link,place); !name.is_empty() }
-            else { views.note(name,link,place); true }
-        }).unwrap_or(false));
-    fn loom_match_take(id:u64,key:*const u8,length:usize,flags:*const u8,count:usize) -> clock::Selection = clock::Selection::default(),
-        code_text(key, length, clock::Selection::default(), |name| lend(flags,count,|flags| {
-            clock::matches(id, |views| views.take_with(name, |_, index| {
-                flags.and_then(|items| items.get(index)).is_some_and(|&flag| flag != 0)
-            })).flatten().map(|(index, retain)| clock::Selection { index: index + 1, retain }).unwrap_or_default()
-        }));
-    fn loom_match_taken(id:u64,link:u64) -> bool = false, clock::matches(id, |views| views.is_taken(link)).unwrap_or(false);
     fn loom_host_timing(name:*const u8,count:usize) -> clock::HostTiming = clock::HostTiming::default(),
         code_text(name, count, clock::HostTiming::default(), |text| clock::HostTiming {
             points: loom_motion::Timing::named(text).control_points(),
@@ -5387,11 +5276,9 @@ control_calls! {
             }))).unwrap_or(refused)
         })
     };
-    fn loom_label_step(stack:label_stack::Stack, line:isize, remaining:isize, count:isize) -> u32 = label_stack::STOP,
-        stack.step(line, remaining, count);
-    fn loom_label_placement(stack:label_stack::Stack, lines:usize, alignment:u8,
-                            height:f64, spacing:f64, lift:f64) -> label_stack::Placement = Default::default(),
-        stack.placement(lines, alignment, height, spacing, lift);
+    fn loom_label_stack(stack:label_stack::Stack, alignment:u8, height:f64, spacing:f64, lift:f64)
+        -> label_stack::Stacking = Default::default(),
+        stack.stacking(alignment, height, spacing, lift);
     fn loom_label_lift(height:f64, spacing:f64, cap:f64, reference_height:f64, reference_cap:f64) -> f64 = 0.,
         label_stack::lift(height, spacing, cap, reference_height, reference_cap);
     fn loom_label_cut_width(width:f64, limit:f64, measured:f64, attempt:usize) -> f64 = 0.,
@@ -5704,10 +5591,6 @@ control_calls! {
     fn loom_shown_extend(start:isize,end:isize,index:isize) -> ShownRange = NO_RANGE, if index < 0 {ShownRange{start,end}} else {ShownRange{start:start.min(index),end:end.max(index)}};
 }
 
-control_calls! {
-    fn loom_access_shown_frame(clipped:bool,offscreen:bool,trusted:bool,visible:bool) -> u8 = 0, if trusted && !clipped && (offscreen || visible) {1} else if visible {2} else {0};
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn loom_access_flags(name:*const u8,length:usize) -> u8 {
     guard(1, || {
@@ -5715,8 +5598,6 @@ extern "C" fn loom_access_flags(name:*const u8,length:usize) -> u8 {
         shown_string(name,length,|s|Some(match s {
             "none"=>1,
             "sensitive"=>2,
-            "tabGroup"=>4,
-            _ if Role::exposes_children(s)=>12,
             _=>0,
         })).unwrap_or(1)
     })
@@ -5778,7 +5659,7 @@ extern "C" fn loom_access_tree(id: u64, sensitive: bool, surface: crate::page::S
 }
 
 control_calls! {
-    fn loom_access_bounds(item:crate::page::SpokenPlace,surface:crate::page::SpokenSurface,clipped:bool) -> ControlRect = ControlRect::default(), crate::page::spoken_bounds(item,surface,clipped).unwrap_or_default();
+    fn loom_access_bounds(item:crate::page::SpokenPlace,surface:crate::page::SpokenSurface,clipped:bool,part:ControlRect) -> ControlRect = ControlRect::default(), crate::page::spoken_bounds(item,surface,clipped,part).unwrap_or_default();
 }
 
 #[unsafe(no_mangle)]

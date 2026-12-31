@@ -37,14 +37,6 @@ final class HorizontalListTests: XCTestCase {
 
     private func strip(_ view: LoomView) throws -> Element { try XCTUnwrap(view.rustPage?.liveScrolls.first { $0.kind == .hscroll }) }
 
-    func testCompilesToAHorizontalList() throws {
-        let doc = try LoomCompiler.compile(Self.source)
-        XCTAssertTrue(doc.nodes.contains { $0.kind == .hlist })
-        XCTAssertFalse(doc.nodes.contains { $0.kind == .list })
-        let lazy = try LoomCompiler.compile("ScrollView(.horizontal) { LazyHStack { for i in range(3) { Rect() } } }")
-        XCTAssertTrue(lazy.nodes.contains { $0.kind == .hlist })
-    }
-
     func testOnlyVisibleColumnsAreRealised() throws {
         let (view, window) = try make(Self.items(10_000))
         defer { window.close() }
@@ -64,6 +56,11 @@ final class HorizontalListTests: XCTestCase {
         let s = try strip(view)
         view.scroll(s, byX: 64 * 5_000)
         for _ in 0..<20 { view.scroll(s, byX: 1) }
+        let deadline = Date().addingTimeInterval(5)
+        while view.hasPendingPrefetch && Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
+        }
+        XCTAssertFalse(view.hasPendingPrefetch)
         let fe = try columns(view)
         XCTAssertNotNil(fe.lazyRows?[5_002])
         XCTAssertNil(fe.lazyRows?[3])

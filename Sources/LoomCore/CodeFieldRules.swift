@@ -44,6 +44,5 @@ extension LoomCodeEntry {
         return "\(digit)"
     }
 
-
     public static func pasted(_ texts: [String]) -> [Int]? { texts.lazy.map(digits(in:)).first { !$0.isEmpty } }
 }

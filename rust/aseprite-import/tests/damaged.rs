@@ -261,6 +261,17 @@ fn the_transparent_index_is_clear_except_in_a_background() {
 }
 
 #[test]
+fn six_bit_palette_packets_reach_indexed_pixels() {
+    let old = chunk(0x0011, &[2, 0, 1, 1, 63, 0, 21, 1, 1, 0, 42, 63]);
+    let paint = cel(0, 2, false, &[0, 1, 2, 3]);
+    let data = file(2, 8, &[layer(0, false, 255), old, paint]);
+    assert_eq!(
+        canvases(&data)[0],
+        [[0; 4], [255, 0, 85, 255], [0; 4], [0, 170, 255, 255]]
+    );
+}
+
+#[test]
 fn the_old_palette_counts_only_without_a_new_one() {
     let old = chunk(4, &[2, 0, 0, 1, 9, 9, 9, 0, 1, 1, 2, 3]);
     let paint = cel(0, 1, false, &[1]);
@@ -439,6 +450,15 @@ fn a_sheet_sorts_counts_and_cuts_its_colours() {
     );
     assert_eq!((cut.width, cut.height, cut.palette.len()), (2, 2, 10));
     assert!(cut.indices.iter().all(|&i| i != 0));
+}
+
+#[test]
+fn frames_without_a_duration_use_the_file_speed() {
+    let first = vec![layer(0, false, 255), solid(0, 2, RED)];
+    let second = vec![solid(0, 2, [0, 255, 0, 255])];
+    let mut data = frames(2, 32, &[(0, first), (100, second)]);
+    data[18..20].copy_from_slice(&200u16.to_le_bytes());
+    assert_eq!(sheet(&data).clips[0].holds, [0.2, 0.1]);
 }
 
 #[test]

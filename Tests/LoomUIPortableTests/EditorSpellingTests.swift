@@ -8,20 +8,12 @@ import LoomSpelling
 import XCTest
 
 final class EditorSpellingTests: XCTestCase {
-    private final class Service: LoomSpellingService {
-        var onNews: ((LoomSpellingNews) -> Void)?
-        var asked: [String] = []
-        func check(_ word: String, _ script: LoomSpellingScript) { asked.append(word) }
-        func suggestions(for word: String, _ script: LoomSpellingScript, limit: Int, isWanted: @escaping @Sendable () -> Bool, done: @escaping ([[String]]) -> Void) { done([]) }
-        func learn(_ word: String, _ script: LoomSpellingScript, done: @escaping (Bool) -> Void) { done(true) }
-    }
-
     private let window = LoomViewWindow(size: CGSize(width: 300, height: 200))
     private var view: LoomView!
     private var editor: LoomTypesetEditor!
 
     override func setUpWithError() throws {
-        use(LoomSpellingChecker { [words = try words()] script, done in if script == .latin { done([words]) } })
+        use(try checker())
         view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 10, width: 200, height: 100), trust: .app)
         window.root.addSubview(view)
         editor = makeEditor()
@@ -34,8 +26,8 @@ final class EditorSpellingTests: XCTestCase {
         (LoomTypesetEditor.speller, editor, view) = (nil, nil, nil)
     }
 
-    private func words() throws -> LoomSpellingDictionary {
-        try XCTUnwrap(LoomSpellingDictionary(affixes: Array("SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n".utf8), words: Array("3\nhello\nworld/S\nthe\n".utf8)))
+    private func checker(_ work: LoomSpellingChecker.Work? = nil) throws -> LoomSpellingChecker {
+        try XCTUnwrap(LoomSpellingChecker(affixes: "SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n", words: "3\nhello\nworld/S\nthe\n", work: work))
     }
 
     private func use(_ speller: LoomSpellingChecker) {
@@ -166,37 +158,23 @@ final class EditorSpellingTests: XCTestCase {
     }
 
     func testMarksAppearWhenTheDictionaryArrivesButNotUnderTheWordBeingTyped() throws {
-        var answers: [([LoomSpellingDictionary]) -> Void] = []
-        use(LoomSpellingChecker { _, done in answers.append(done) })
+        var answers: [() -> Void] = []
+        use(try checker { find, done in answers.append { done(find()) } })
         type("teh wrold")
         XCTAssertEqual(marked(editor), [])
-        answers.first?([try words()])
+        answers.first?()
         XCTAssertEqual(marked(editor), ["teh"])
         XCTAssertFalse(dots.isEmpty)
         editor.select(NSRange(location: 0, length: 0))
         XCTAssertEqual(marked(editor), ["teh", "wrold"])
     }
 
-    func testTheWordBeingTypedIsAskedAboutOnce() {
-        let service = Service()
-        use(LoomSpellingChecker(service: service) { _, done in done([]) })
-        type("hello wrold ")
-        XCTAssertEqual(service.asked, ["hello", "wrold"])
-        XCTAssertEqual(marked(editor), [])
-        type("teh")
-        service.onNews?(.checked(right: ["hello"], wrong: ["wrold"]))
-        XCTAssertEqual(marked(editor), ["wrold"])
-        XCTAssertEqual(service.asked, ["hello", "wrold"])
-        type(" ")
-        XCTAssertEqual(service.asked, ["hello", "wrold", "teh"])
-    }
-
     func testNewsDuringACompositionWaitForItsEnd() throws {
-        var answers: [([LoomSpellingDictionary]) -> Void] = []
-        use(LoomSpellingChecker { _, done in answers.append(done) })
+        var answers: [() -> Void] = []
+        use(try checker { find, done in answers.append { done(find()) } })
         type("wrold\n")
         editor.mark("teh", selecting: NSRange(location: 3, length: 0), replacing: none)
-        answers.first?([try words()])
+        answers.first?()
         XCTAssertEqual(marked(editor), [])
         editor.insert("the ", replacing: none)
         XCTAssertEqual(marked(editor), ["wrold"])
@@ -270,9 +248,9 @@ final class EditorSpellingTests: XCTestCase {
 
     func testTheCorrectionsArriveWhenTheyAreFound() throws {
         var answers: [() -> Void] = [], found: [LoomMisspelling?] = []
-        let words = try words()
-        use(LoomSpellingChecker(work: { find, done in answers.append { done(find()) } }) { script, done in if script == .latin { done([words]) } })
+        use(try checker { find, done in answers.append { done(find()) } })
         type("wrold teh ")
+        answers.removeFirst()()
         let caret = editor.caretRect(at: 2)
         editor.misspelling(at: CGPoint(x: caret.midX, y: caret.midY)) { found.append($0) }
         XCTAssertTrue(found.isEmpty)
@@ -332,8 +310,10 @@ final class EditorSpellingTests: XCTestCase {
 
     func testALateCorrectionOnlyChangesTheSameText() throws {
         var answers: [() -> Void] = []
-        let words = try words()
-        correcting { use(LoomSpellingChecker(work: { find, done in answers.append { done(find()) } }) { _, done in done([words]) }) }
+        let checker = try checker { find, done in answers.append { done(find()) } }
+        _ = checker.misspellings(in: "hello")
+        answers.removeFirst()()
+        correcting { use(checker) }
         type("wrold and")
         XCTAssertEqual(answers.count, 1)
         answers.removeFirst()()
@@ -363,28 +343,29 @@ final class EditorSpellingTests: XCTestCase {
         }
     }
 
-    func testAWordWaitsForTheAnswerOfTheSystem() {
-        final class Late: LoomSpellingService {
-            var onNews: ((LoomSpellingNews) -> Void)?
-            func check(_ word: String, _ script: LoomSpellingScript) {}
-            func suggestions(for word: String, _ script: LoomSpellingScript, limit: Int, isWanted: @escaping @Sendable () -> Bool, done: @escaping ([[String]]) -> Void) { done([["the"]]) }
-            func learn(_ word: String, _ script: LoomSpellingScript, done: @escaping (Bool) -> Void) { done(true) }
-        }
-        let service = Late()
-        correcting { use(LoomSpellingChecker(service: service) { _, done in done([]) }) }
+    func testAWordWaitsForTheAnswerOfTheChecker() throws {
+        var answers: [() -> Void] = []
+        let speller = try checker { find, done in answers.append { done(find()) } }
+        _ = speller.misspellings(in: "hello")
+        try XCTUnwrap(answers.popLast())()
+        correcting { use(speller) }
         editor.isContinuousSpellCheckingEnabled = false
-        type("teh wo")
-        XCTAssertEqual(editor.string, "teh wo")
-        service.onNews?(.checked(right: [], wrong: ["teh"]))
-        XCTAssertEqual(editor.string, "the wo")
-        XCTAssertEqual(editor.selection, NSRange(location: 6, length: 0))
-        type(" hte wo")
-        service.onNews?(.checked(right: ["wo"], wrong: ["hte"]))
-        XCTAssertEqual(editor.string, "the wo the wo")
+        type("teh hello")
+        XCTAssertEqual(editor.string, "teh hello")
+        XCTAssertEqual(answers.count, 1)
+        try XCTUnwrap(answers.popLast())()
+        XCTAssertEqual(editor.string, "the hello")
+        XCTAssertEqual(editor.selection, NSRange(location: 9, length: 0))
+        type(" wrold hello")
+        XCTAssertEqual(editor.string, "the hello wrold hello")
+        XCTAssertEqual(answers.count, 1)
+        try XCTUnwrap(answers.popLast())()
+        XCTAssertEqual(editor.string, "the hello world hello")
         type(" thee ")
+        XCTAssertEqual(answers.count, 1)
         (0..<3).forEach { _ in _ = editor.performCommand("deleteBackward:") }
-        service.onNews?(.checked(right: [], wrong: ["thee"]))
-        XCTAssertEqual(editor.string, "the wo the wo th")
+        try XCTUnwrap(answers.popLast())()
+        XCTAssertEqual(editor.string, "the hello world hello th")
     }
 
     func testTheHostCanRefuseACorrection() {

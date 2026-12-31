@@ -152,7 +152,6 @@ mod sounds;
 mod speaker;
 #[cfg(target_os = "windows")]
 mod speech;
-#[cfg(target_os = "windows")]
 mod spelling;
 mod stage;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -176,8 +175,6 @@ mod tray;
 mod turn;
 #[cfg(target_os = "windows")]
 mod transport;
-#[cfg(target_os = "windows")]
-mod video;
 #[cfg(target_os = "linux")]
 mod wayland_queue;
 #[cfg(target_os = "windows")]
