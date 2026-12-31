@@ -32,8 +32,6 @@
     "RunLoopAlarm.swift": "main queue of the host",
     "SceneModels.swift": "--models",
     "ScreenCheck/CheckData.swift": "--drive --data: generated data",
-    "ScreenCheck/CheckKind.swift": "what PictureFlashes gets and reports",
-    "ScreenCheck/PictureFlashes.swift": "HoldsFirstTests: pictures that go blank for a frame",
     "ScreenCheck/ScreenCheck.swift": "headless host of --drive",
     "ScreenCheck/ScreenPictureSet.swift": "--drive --data long: longer texts",
     "ScreenLoading.swift": "opens a document with the start options",
