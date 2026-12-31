@@ -250,7 +250,9 @@ impl Server {
         self.preludes.open.remove(uri);
         self.preludes.parsed.get_mut().clear();
         self.new_aliases.remove(uri);
-        self.prelude_dirty |= self.is_prelude(uri);
+        // A link may have changed since this buffer supplied the prelude.
+        self.prelude_dirty |=
+            self.prelude.as_ref().is_some_and(|(u, _)| u == uri) || self.is_prelude(uri);
         self.revisions.remove(uri);
         self.dirty.retain(|s| s != uri);
         self.refused.retain(|(s, _)| s != uri);
@@ -305,15 +307,28 @@ impl Server {
                 }
                 self.preludes.open.insert(uri.into(), path);
             }
-            for (other, doc) in &self.docs {
-                if other != uri
-                    && !self.dirty.contains(other)
-                    && (is_nearby_prelude || !doc.names().imports.is_empty())
-                {
-                    self.dirty.push_back(other.clone())
-                }
+            self.queue_checks(is_nearby_prelude);
+        }
+    }
+
+    fn queue_checks(&mut self, all: bool) {
+        // didChange temporarily takes the edited buffer out of docs, but its
+        // revision and its place at the front of the queue are already set.
+        if self.dirty.len() == self.revisions.len() {
+            return;
+        }
+        // The usual queue has just the edited document. Keep it allocation-free.
+        let mut queued = self.dirty.iter();
+        let first = queued.next();
+        let rest: HashSet<_> = queued.collect();
+        let mut next = Vec::new();
+        for (uri, doc) in &self.docs {
+            if first != Some(uri) && !rest.contains(uri) && (all || !doc.names().imports.is_empty())
+            {
+                next.push(uri.clone())
             }
         }
+        self.dirty.extend(next);
     }
 
     pub fn bind_prelude(&mut self, source: String, path: &std::path::Path) {
@@ -437,13 +452,15 @@ impl Server {
                     .unwrap_or_default()
                     .iter()
                     .filter_map(|change| change.string("uri"))
-                    .any(|uri| self.is_prelude(uri));
-            for (uri, doc) in &mut self.docs {
+                    .any(|uri| self.is_prelude(uri))
+                // The watcher may spell the URI differently from the open buffer.
+                || self.prelude.as_ref().is_some_and(|(uri, _)| {
+                    self.docs.contains_key(uri) && !self.is_prelude(uri)
+                });
+            for doc in self.docs.values_mut() {
                 Rc::make_mut(doc).local.take();
-                if !self.dirty.contains(uri) {
-                    self.dirty.push_back(uri.clone())
-                }
             }
+            self.queue_checks(true);
             return;
         }
         let item = params.field("textDocument");
