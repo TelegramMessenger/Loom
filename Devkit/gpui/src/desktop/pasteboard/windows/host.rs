@@ -91,3 +91,21 @@ impl<S: System + 'static> Host<S> {
         self.desk(|desk| desk.write_files(&addresses, &pictures))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{png, premultiplied};
+
+    #[test]
+    fn a_picture_keeps_every_pixel_through_its_png() {
+        let mut pixels = Vec::new();
+        for alpha in 0..=255u8 {
+            for channel in 0..=alpha {
+                pixels.extend([channel, channel / 2, alpha - channel, alpha]);
+            }
+        }
+        let width = pixels.len() / 4;
+        let encoded = png(width as u32, 1, &pixels).expect("a PNG");
+        assert_eq!(premultiplied(&encoded), Some((width, 1, pixels)));
+    }
+}
