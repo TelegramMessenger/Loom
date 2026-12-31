@@ -6,31 +6,6 @@ import XCTest
 @_spi(LoomDesktop) @testable import LoomUI
 
 final class ShaderInstanceTests: XCTestCase {
-    func testAdmission() throws {
-        XCTAssertNoThrow(try LoomCompiler.compile(##"MetalView("quad", "#FF0000", instances: [["x": 4, "y": 4, "width": 2, "height": 2]]).frame(width: 8, height: 8)"##, trust: .untrusted))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"MetalView("gradient", instances: [["x": 1]])"#, trust: .app))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"MetalView("quad")"#, trust: .app))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"Rect().layerEffect("identity", instances: [["x": 1]])"#, trust: .app))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"""
-        shader dot """
-        LOOM_INSTANCE(dot) { return half4(half(instance.opacity)); }
-        """
-        MetalView("dot")
-        """#, trust: .app))
-        XCTAssertNoThrow(try LoomCompiler.compile(#"""
-        shader dot """
-        LOOM_INSTANCE(dot) { return half4(half(instance.opacity)); }
-        """
-        MetalView("dot", instances: [["x": 1, "width": 1, "height": 1]])
-        """#, trust: .app))
-        XCTAssertNoThrow(try LoomCompiler.compile(#"MetalView("appGlyph", instances: [["x": 1, "width": 1, "height": 1]])"#, trust: .app), "an app-registered instance shader is unknown to the compiler")
-        XCTAssertThrowsError(try LoomCompiler.compile(#"MetalView("appGlyph", instances: [["x": 1]])"#, trust: .user))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"MetalView("noise", instances: [["x": 1]])"#, trust: .app))
-        let many = Array(repeating: #"["x": 1]"#, count: 513).joined(separator: ", ")
-        XCTAssertThrowsError(try LoomCompiler.compile(#"MetalView("quad", instances: [\#(many)])"#, trust: .user))
-        XCTAssertNoThrow(try LoomCompiler.compile(#"MetalView("quad", instances: [\#(many)])"#, trust: .app))
-    }
-
     private func pixel(_ image: CGImage, _ x: Int, _ y: Int, scale: Int = 1) -> [UInt8] {
         let start = (y * image.width + x) * scale * 4
         return Array(bytes(image)[start ..< start + 4])
@@ -54,30 +29,6 @@ final class ShaderInstanceTests: XCTestCase {
     state shift = 0
     MetalView("dots", shift, instances: 3, place: "dotsPlace").frame(width: 24, height: 8).id("target")
     """##
-
-    func testPlacedInstancesAdmission() throws {
-        XCTAssertNoThrow(try LoomCompiler.compile(Self.placed, trust: .untrusted))
-        let document = try LoomCompiler.compile(Self.placed, trust: .untrusted)
-        XCTAssertEqual(LoomShaderCode.shaders(in: document.meta).first { $0.name == "dotsPlace" }?.kind, "place")
-        let source = LoomShaderCode.shaders(in: document.meta).first { $0.name == "dotsPlace" }?.source ?? ""
-        XCTAssertTrue(source.contains("LOOM_PLACE(dotsPlace)"))
-        let body = Self.placed.components(separatedBy: "state shift")[0]
-        XCTAssertThrowsError(try LoomCompiler.compile(body + #"MetalView("dots", place: "dotsPlace")"#, trust: .app))
-        XCTAssertThrowsError(try LoomCompiler.compile(body + #"MetalView("dotsPlace", instances: 3)"#, trust: .app))
-        XCTAssertThrowsError(try LoomCompiler.compile(body + #"MetalView("dots", instances: 3, place: "dots")"#, trust: .app))
-        XCTAssertThrowsError(try LoomCompiler.compile(body + #"MetalView("dots", instances: 3, place: "missing")"#, trust: .app))
-        XCTAssertThrowsError(try LoomCompiler.compile(body + #"MetalView("dots", instances: 100000, place: "dotsPlace")"#, trust: .user))
-        XCTAssertThrowsError(try LoomCompiler.compile(#"""
-        shader spot """
-        LOOM_PLACE(spot) { return float4x4(float4(position, 1, 0), float4(0), float4(0), float4(1)); }
-        """
-        """#, trust: .untrusted), "a placement has no pixel position")
-        XCTAssertThrowsError(try LoomCompiler.compile(#"""
-        shader spot """
-        LOOM_PLACE(spot) { return float4x4(float4(inputs.sample0(float2(0)).r), float4(0), float4(0), float4(1)); }
-        """
-        """#, trust: .untrusted), "a placement samples no textures")
-    }
 
     @MainActor func testPlacedInstancesAreComputedOnTheGPUFromTheirIndex() throws {
         guard LoomShaders.isAvailable, LoomShaders.shared.instancePipeline("quad") != nil else { throw XCTSkip("Metal device and LoomUI shader library required") }

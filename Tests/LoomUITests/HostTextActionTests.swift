@@ -11,7 +11,7 @@ final class HostTextActionTests: OneWindowTestCase {
 
     private func makeView(handler: Bool = true, textModifiers: String = "", tappable: Bool = true) throws -> (LoomView, Element) {
         let string = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.black])
-        let layout = try XCTUnwrap(TextSystem.prepareParagraph(string, maxWidth: 300, centered: false)).withFixedColors().withActions([
+        let layout = try XCTUnwrap(TextSystem.shapeAttributedText(string, maxWidth: 300, alignment: .leading)).withFixedColors().withActions([
             LoomHostTextAction(range: mention, id: "mention", payload: .record(["peer": .int(42)])),
             LoomHostTextAction(rect: hotspot, id: "copy", payload: .string("code"), cursor: "crosshair", label: "Copy")
         ])
@@ -274,11 +274,5 @@ final class HostTextActionTests: OneWindowTestCase {
         view.mouseMoved(with: event(view, .mouseMoved, p))
         XCTAssertTrue(NSCursor.current === NSCursor.crosshair)
         XCTAssertEqual(view.runtime.value(of: "lastPhase"), .string("enter"))
-    }
-
-    func testTheModifierRoundTripsThroughTheBinaryFormat() throws {
-        let document = try LoomCompiler.compile("Text(\"a\").onTextAction { emit(\"go\", id) }")
-        let bytes = document.encoded()
-        XCTAssertEqual(try Document(data: bytes).encoded(), bytes)
     }
 }

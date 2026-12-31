@@ -23,8 +23,8 @@ mod extent;
 pub mod fill;
 mod hosted;
 mod pattern;
-mod pixels;
-pub use {enlarged::Ground, pixels::enlarges};
+pub mod pixels;
+pub use {enlarged::Ground, pixels::{enlarges, ground}};
 mod soft;
 mod still;
 pub mod strips;
@@ -48,7 +48,7 @@ pub use hosted::push_rows;
 #[cfg(any(test, feature = "desktop"))]
 pub use hosted::loom_image_create;
 #[cfg(feature = "desktop")]
-pub use hosted::{loom_image_push_rows, loom_image_session, preserve};
+pub use hosted::{is_playing, loom_image_push_rows, loom_image_session, preserve};
 
 #[cfg(feature = "desktop")]
 pub fn release_hosted(session: u64, id: u32) {
@@ -427,6 +427,8 @@ struct Media {
     extent: Extent,
     wanted: Option<i64>,
     tick: i64,
+    #[cfg(feature = "desktop")]
+    plays: bool,
     pixels: Option<Pixmap>,
     prepared: HashMap<u32, Arc<RenderImage>>,
     strips: Vec<Arc<RenderImage>>,
@@ -1390,7 +1392,6 @@ pub fn loom_image_keep(id: u32, tint: u32) -> u32 {
     })
 }
 
-#[ffi_export]
 pub fn loom_image_stamp(id: u32) -> u32 {
     STORE.with_borrow(|s| s.items.get(id.wrapping_sub(1) as usize).map_or(0, |media| media.content))
 }

@@ -7,6 +7,8 @@ use loom_render::runtime::{Grid, Page, PageEvent, PageSurface, Size, StateInput}
 mod bands;
 #[path = "window_shots/bend.rs"]
 mod bend;
+#[path = "window_shots/charts.rs"]
+mod charts;
 #[path = "window_shots/effects.rs"]
 mod effects;
 #[path = "window_shots/fills.rs"]
@@ -29,6 +31,8 @@ mod looks;
 mod masks;
 #[path = "window_shots/matched.rs"]
 mod matched;
+#[path = "window_shots/padded.rs"]
+mod padded;
 #[path = "window_shots/programs.rs"]
 mod programs;
 #[path = "window_shots/records.rs"]
@@ -41,20 +45,28 @@ mod roll;
 mod scroll_paths;
 #[path = "window_shots/shapes.rs"]
 mod shapes;
+#[path = "window_shots/spans.rs"]
+mod spans;
 #[path = "window_shots/strokes.rs"]
 mod strokes;
 #[path = "window_shots/swaps.rs"]
 mod swaps;
+#[path = "window_shots/symbols.rs"]
+mod symbols;
 #[path = "window_shots/tab_lens.rs"]
 mod tab_lens;
 #[path = "window_shots/textures.rs"]
 mod textures;
+#[path = "window_shots/transition_sides.rs"]
+mod transition_sides;
 #[path = "window_shots/turned.rs"]
 mod turned;
 #[path = "window_shots/vector.rs"]
 mod vector;
 #[path = "window_shots/words.rs"]
 mod words;
+#[path = "window_shots/worlds.rs"]
+mod worlds;
 
 #[derive(PartialEq)]
 pub(super) struct Shot {

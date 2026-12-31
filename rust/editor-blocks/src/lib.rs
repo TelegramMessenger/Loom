@@ -1,0 +1,24 @@
+//! The document of the block editor and the places in it. Every position counts UTF-16 units over the
+//! whole document, as `nodeStart`, `textStart` and `textLength` of the Swift editor do.
+#![forbid(unsafe_code)]
+
+mod editor;
+mod format;
+mod keys;
+mod model;
+mod numbers;
+mod places;
+mod positions;
+mod runs;
+mod tree;
+mod typing;
+
+pub use editor::{Command, Editor};
+pub use format::Target;
+
+pub use model::{
+    Alignment, Block, BlockId, ButtonAlignment, Cell, Color, Direction, Document, Group, GroupKind, Kind, List, Marker,
+    Media, MediaKind, Paragraph, ParagraphFormat, Row, Run, Style, Table, VerticalAlignment,
+};
+pub use numbers::{Attribute, EmptyTexts, Numbers};
+pub use positions::{Field, Region, length};

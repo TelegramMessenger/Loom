@@ -1363,6 +1363,10 @@ impl Steps {
         self.is_whole
     }
 
+    pub fn plays(&self, scene: &Scene) -> bool {
+        scene.visible_parts().all(|part| self.pieces.iter().all(|piece| piece.view.is_none() || piece.items.end <= part.items.start || piece.items.start >= part.items.end))
+    }
+
     #[cfg(test)]
     pub fn shows_like_a_whole_frame(&self, scene: &Scene, scale: f32) -> bool {
         let shown = self.pieces.iter().flat_map(Piece::visible);
@@ -1380,6 +1384,7 @@ impl Steps {
     pub fn paint(&self, scene: &Scene, views: Option<Vec<AnyElement>>, window: &mut Window, cx: &mut App) {
         scene.show_cursor(window);
         group::begin_steps(self.gone.take().into_iter());
+        scene.begin_groups(0, window);
         let mut letters = Letters::default();
         let mut views = views.map(Vec::into_iter);
         for piece in &self.pieces {

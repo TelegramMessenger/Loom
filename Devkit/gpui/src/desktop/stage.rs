@@ -340,6 +340,7 @@ struct OpenGroup {
     bounds: Bounds<Pixels>,
     kept: usize,
     start: usize,
+    plays: bool,
 }
 
 #[derive(Default)]
@@ -532,8 +533,8 @@ pub fn end() -> Scene {
         } else {
             s.frame.hidden = s.frame.covered_prefix(&parts, s.scale);
             s.find_behind(&parts);
-            s.frame.cover_patterns(&parts, s.scale);
         }
+        s.frame.settle_patterns(&parts, s.scale, s.navigation.active());
         let next = s.end_cycles();
         s.end_arcs();
         let cap = s.frame.items.capacity();
@@ -683,6 +684,10 @@ impl Scene {
             (Some(a), Some(b)) if Rc::ptr_eq(a, b) => true,
             _ => self.items_alike(other) && self.stops() == other.stops(),
         }
+    }
+
+    pub(super) fn shares_items(&self, other: &Self) -> bool {
+        self.frame.as_ref().zip(other.frame.as_ref()).is_some_and(|(a, b)| Rc::ptr_eq(a, b))
     }
 
     pub(super) fn cursor_differs(&self, other: &Self) -> bool {
@@ -1304,8 +1309,17 @@ impl Scene {
         group::begin_frame();
         let all = self.items();
         let shown = self.frame.as_deref().map_or(all, |frame| visible_tail(all, frame.viewport, window.scale_factor()));
+        self.begin_groups(all.len() - shown.len(), window);
         self.paint_items(all.len() - shown.len()..all.len(), &mut text::Letters::default(), window, cx);
         self.mark_whole(window);
+    }
+
+    fn begin_groups(&self, start: usize, window: &Window) {
+        let Some(frame) = &self.frame else { return };
+        let mut ground = (start..).zip(&self.items()[start..]).take_while(|(_, item)| !matches!(item.shape, Shape::Group(..)));
+        if ground.any(|(at, item)| item.covers_viewport(frame.viewport, window.scale_factor()) && !self.parts.iter().any(|part| part.items.contains(&at))) {
+            group::begin_opaque();
+        }
     }
 
     fn paint_items(&self, range: Range<usize>, letters: &mut text::Letters, window: &mut Window, cx: &mut gpui::App) {
@@ -1603,7 +1617,6 @@ pub fn glass(glass: Glass) {
     stage(|s| s.push(None, Shape::Glass(glass)));
 }
 
-#[ffi_export]
 pub fn loom_clip_push(x: f32, y: f32, w: f32, h: f32) {
     stage(|s| {
         let clip = rect(x, y, w, h);
@@ -1615,7 +1628,6 @@ pub fn loom_clip_push(x: f32, y: f32, w: f32, h: f32) {
     });
 }
 
-#[ffi_export]
 pub fn loom_clip_pop() {
     stage(|s| {
         if s.clips.len() > 1 {
@@ -1656,7 +1668,7 @@ pub fn loom_group_begin(x: f32, y: f32, w: f32, h: f32, clears: bool) -> bool {
         s.replay.cut(&bounds, &clip);
         let bounds = bounds.intersect(&s.inner_clip(clip));
         s.clips.push(bounds);
-        s.groups.push(OpenGroup { bounds, kept: 1, start: s.frame.items.len() });
+        s.groups.push(OpenGroup { bounds, kept: 1, start: s.frame.items.len(), plays: false });
         s.frame.items.push(Item { clip: bounds, shape: Shape::Group(Group::Keep { clears }, bounds), curve: CornerCurve::Circular });
         true
     })
@@ -1678,7 +1690,7 @@ pub fn loom_group_end(kind: u32, opacity: f32) -> bool {
         let Some(group) = Group::finish(kind, finite(opacity).clamp(0., 1.)) else { return false };
         let Some(open) = s.groups.last_mut().filter(|open| open.kept >= group.reads()) else { return false };
         open.kept -= group.reads();
-        let (bounds, start, is_done) = (open.bounds, open.start, open.kept == 0);
+        let (bounds, start, plays, is_done) = (open.bounds, open.start, open.plays, open.kept == 0);
         if is_done {
             s.groups.pop();
             s.clips.pop();
@@ -1689,7 +1701,7 @@ pub fn loom_group_end(kind: u32, opacity: f32) -> bool {
             s.parts.lose(start);
         }
         if is_done && s.keeps_groups() && matches!(group, Group::Mask) {
-            soft::lift_full(s, start);
+            soft::lift_full(s, start, plays);
         }
         let is_flat = match group {
             _ if is_split || !is_done || s.keeps_groups() => true,
@@ -1772,7 +1784,6 @@ pub fn loom_shadow(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d: f3
     stage(|s| s.push(None, Shape::Shadow(rect(x, y, w, h), corners(a, b, c, d), shadow)));
 }
 
-#[ffi_export]
 pub fn loom_path_begin() {
     stage(|s| {
         s.steps.clear();
@@ -1806,27 +1817,22 @@ fn step(step: Step) {
     });
 }
 
-#[ffi_export]
 pub fn loom_path_move(x: f32, y: f32) {
     step(Step::Move(finite(x), finite(y)));
 }
 
-#[ffi_export]
 pub fn loom_path_line(x: f32, y: f32) {
     step(Step::Line(finite(x), finite(y)));
 }
 
-#[ffi_export]
 pub fn loom_path_cubic(ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
     step(Step::Cubic([ax, ay, bx, by, x, y].map(finite)));
 }
 
-#[ffi_export]
 pub fn loom_path_close() {
     step(Step::Close);
 }
 
-#[ffi_export]
 pub fn loom_path_dash(length: f32) {
     stage(|s| {
         if s.dash.len() < 32 {
@@ -1894,7 +1900,6 @@ impl Stage {
     }
 }
 
-#[ffi_export]
 pub fn loom_path_miter(limit: f32) {
     stage(|s| s.miter = finite(limit).max(1.));
 }
@@ -2126,7 +2131,6 @@ impl Stage {
     }
 }
 
-#[ffi_export]
 pub fn loom_path_fill(color: u32, even_odd: bool) {
     stage(|s| {
         if s.visible_clip(None).is_none() {
@@ -2144,7 +2148,6 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
     });
 }
 
-#[ffi_export]
 pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
     stage(|s| {
         if s.visible_clip(None).is_none() {

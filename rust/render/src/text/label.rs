@@ -1,12 +1,14 @@
 use super::{
+    block_layout::{Backdrop, Block, Options},
     line_fit::{self, Reading, Scalar, Shaped, index_at},
     line_geometry::{self, Laid, Paragraph, Placed, Question},
     stack::{self, Stack},
 };
 use loom_text_tools::{composed_starts, seam};
+pub mod flow;
 mod rows;
 pub mod walk;
-pub use rows::{LineName, Spot, SpotAsk};
+pub use rows::{Spot, Want, WantedSpot};
 use std::{
     collections::HashMap,
     ops::Range,
@@ -63,6 +65,9 @@ pub struct Row {
     pub cut: bool,
     pub truncation: u8,
     pub room: f64,
+    pub edge: isize,
+    pub boxed: bool,
+    pub marked: bool,
 }
 
 #[derive(Clone, Default)]
@@ -111,6 +116,7 @@ pub struct Mark<'a> {
     pub looks: &'a [Look],
 }
 
+#[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Wanted {
     pub start: isize,
@@ -132,17 +138,28 @@ pub struct Ask {
     pub height: f64,
     pub spacing: f64,
     pub lift: f64,
+    pub indent: f64,
+    pub reserve: f64,
+    pub above: isize,
     pub stack: Stack,
     pub alignment: u8,
     pub truncation: u8,
+    pub cuts_only_when_text_remains: bool,
+    pub keeps_widest_line: bool,
+    pub breaks_clusters: bool,
 }
 
 #[derive(Default)]
 pub struct Stacked {
     pub lines: Vec<Line>,
     pub width: f64,
+    pub turned_width: f64,
     pub height: f64,
     pub truncated: bool,
+    pub has_source: bool,
+    pub boxes: Vec<Backdrop>,
+    pub box_width: f64,
+    pub keeps: line_fit::Widths,
 }
 
 type Reshaped = HashMap<(isize, isize), Arc<[Shaped]>>;
@@ -150,12 +167,19 @@ type Reshaped = HashMap<(isize, isize), Arc<[Shaped]>>;
 #[derive(Default)]
 struct Progress {
     ask: Ask,
-    lines: Vec<Line>,
-    truncated: bool,
+    laid: walk::Lines<Line>,
+    balanced: Option<f64>,
     filled: bool,
     kept: Option<Vec<(isize, isize, Option<f64>)>>,
     size: f64,
     checked: usize,
+}
+
+struct Flowing {
+    ask: Ask,
+    options: Options,
+    blocks: Vec<Block>,
+    laid: flow::Flowed<Line>,
 }
 
 const WHITE: u8 = 1;
@@ -191,7 +215,7 @@ pub struct Label {
     tabs: bool,
     reshaped: Mutex<Reshaped>,
     progress: Mutex<Option<Progress>>,
-    rows: Mutex<rows::Rows>,
+    flowing: Mutex<Option<Flowing>>,
 }
 
 pub struct Source<'a> {
@@ -245,7 +269,7 @@ impl Label {
             tabs: false,
             reshaped: Default::default(),
             progress: Default::default(),
-            rows: Default::default(),
+            flowing: Default::default(),
         };
         let added = label.shape(letters);
         let kept = earlier.map_or(0, |earlier| index_at(&earlier.clusters, offset));
@@ -461,17 +485,6 @@ impl Label {
         read(&shaped, taken).ok_or(Missing::Letters(wanted))
     }
 
-    pub fn walk(&self, start: isize, count: isize, placed: &mut [Placed]) -> Result<Row, Missing> {
-        self.shaped(start, count, |source, taken| {
-            let first = index_at(source, start);
-            let end = index_at(source, start.saturating_add(taken)).max(first);
-            if line_fit::splits(source, first) || line_fit::splits(source, end) {
-                return None;
-            }
-            Some(self.read_range(source, first, end, start, taken, placed, false)?.row)
-        })
-    }
-
     pub fn line(&self, start: isize, count: isize, draws: bool) -> Result<Line, Missing> {
         self.shaped(start, count, |source, taken| {
             let first = index_at(source, start);
@@ -501,24 +514,29 @@ impl Label {
 
     fn fit(&self, start: isize, width: f64, wraps: bool) -> Result<line_geometry::Found, Missing> {
         let mut question = Question { start, width, wraps, ..Default::default() };
-        let mut shaped: Arc<[Shaped]> = [].into();
+        let mut shaped: Option<Arc<[Shaped]>> = None;
         loop {
-            let found = self.found(question, &shaped);
+            let found = self.found(question, shaped.as_deref().unwrap_or_default());
             if !found.reshape {
                 return Ok(found);
             }
             let wanted = Wanted { start, length: found.length };
-            shaped = self
-                .reshaped()
-                .get(&(start, found.length))
-                .cloned()
-                .ok_or(Missing::Letters(wanted))?;
+            shaped = Some(
+                self.reshaped()
+                    .get(&(start, found.length))
+                    .cloned()
+                    .ok_or(Missing::Letters(wanted))?,
+            );
             (question.reshaped, question.covered, question.limit) = (true, found.length, found.end);
         }
     }
 
     fn count(&self, start: isize, width: f64) -> Result<isize, Missing> {
         Ok(self.fit(start, width, true)?.length)
+    }
+
+    pub fn cluster_length(&self, start: isize, width: f64) -> Result<isize, Missing> {
+        Ok(self.fit(start, width, false)?.length)
     }
 
     fn cluster_end(&self, start: isize, width: f64) -> Result<isize, Missing> {
@@ -567,24 +585,37 @@ impl Label {
     pub fn stack<'a>(
         &self,
         ask: Ask,
+        mark: impl FnMut(isize, bool) -> Result<Mark<'a>, Missing>,
+    ) -> Result<Option<Stacked>, Missing> {
+        self.stack_lines(ask, true, mark)
+    }
+
+    pub fn stack_lines<'a>(
+        &self,
+        ask: Ask,
+        draws: bool,
         mut mark: impl FnMut(isize, bool) -> Result<Mark<'a>, Missing>,
     ) -> Result<Option<Stacked>, Missing> {
         let Ask { width, height, spacing, lift, stack, alignment, truncation, .. } = ask;
         if ask.length >= 0 {
-            let line = self.line(ask.start, ask.length, true)?;
-            let line = self.cut(&line, width, &mark(0, true)?, truncation);
+            let line = self.line(ask.start, ask.length, draws)?;
+            let mut line = self.cut(&line, width, &mark(0, true)?, truncation);
+            if !draws {
+                line.placed.clear();
+            }
             return Ok(Some(Stacked { width: line.row.width, lines: vec![line], truncated: true, ..Default::default() }));
         }
         let length = self.len();
-        if length <= 0 || !width.is_finite() || width <= 0. {
+        let has_room = if ask.cuts_only_when_text_remains { !width.is_nan() } else { width > 0. && width.is_finite() };
+        if length <= 0 || !has_room {
             return Ok(None);
         }
         let stacking = stack.stacking(alignment, height, spacing, lift);
         let held = self.progress().take().filter(|held| held.ask == ask);
         let mut progress = held.unwrap_or_else(|| Progress { ask, ..Progress::default() });
-        let sized = self.fill(&mut progress, stacking, &mut mark).and_then(|()| {
-            let widest = progress.lines.iter().fold(0f64, |widest, line| widest.max(line.ink().ceil()));
-            if stack.mode != stack::SINGLE && widest > 0. {
+        let sized = self.fill(&mut progress, stacking, draws, &mut mark).and_then(|()| {
+            let widest = progress.laid.lines.iter().fold(0f64, |widest, line| widest.max(line.ink().ceil()));
+            if !ask.keeps_widest_line && stack.mode != stack::SINGLE && widest > 0. {
                 self.size(&mut progress, widest, width)
             } else {
                 Ok(widest)
@@ -597,7 +628,7 @@ impl Label {
                 return Err(missing);
             }
         };
-        let Progress { mut lines, truncated, .. } = progress;
+        let walk::Lines { mut lines, truncated, source } = progress.laid;
         if lines.is_empty() {
             return Ok(None);
         }
@@ -617,7 +648,60 @@ impl Label {
             line.row.y = index as f64 * stacking.advance + stacking.first;
         }
         let height = lines.len() as f64 * stacking.advance;
-        Ok(Some(Stacked { lines, width: widest, height, truncated }))
+        let has_source = ask.cuts_only_when_text_remains && source.is_some();
+        if has_source {
+            if let Some(source) = source {
+                lines.push(source);
+            }
+        }
+        Ok(Some(Stacked { lines, width: widest, height, truncated, has_source, ..Default::default() }))
+    }
+
+    pub fn flow<'a>(
+        &self,
+        ask: Ask,
+        options: &Options,
+        blocks: &[Block],
+        mark: impl FnMut(isize, bool) -> Result<Mark<'a>, Missing>,
+    ) -> Result<Stacked, Missing> {
+        self.flow_lines(ask, options, blocks, true, mark)
+    }
+
+    pub fn flow_lines<'a>(
+        &self,
+        ask: Ask,
+        options: &Options,
+        blocks: &[Block],
+        draws: bool,
+        mut mark: impl FnMut(isize, bool) -> Result<Mark<'a>, Missing>,
+    ) -> Result<Stacked, Missing> {
+        let held = || self.flowing.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = held().take().filter(|held| held.ask == ask && held.options == *options && held.blocks == blocks);
+        let mut laid = known.map_or_else(|| flow::Flowed::new(options, blocks), |held| held.laid);
+        let mut source = Clusters { label: self, mark: &mut mark, held: None, draws };
+        if let Err(missing) = flow::flow(&mut source, options, blocks, ask.reserve, ask.truncation, &mut laid) {
+            *held() = Some(Flowing { ask, options: *options, blocks: blocks.to_vec(), laid });
+            return Err(missing);
+        }
+        let flow::Flowed { rows, boxes, truncated, source, flow } = laid;
+        let mut lines: Vec<Line> = rows.into_iter().map(|row| {
+            let flow::Row { mut line, x, y, boxed, marked } = row;
+            (line.row.x, line.row.y, line.row.boxed, line.row.marked) = (x, y, boxed, marked);
+            if marked || !draws {
+                line.placed.clear();
+            }
+            line
+        }).collect();
+        let has_source = options.quote && source.is_some();
+        if has_source {
+            if let Some(mut source) = source {
+                if !draws {
+                    source.placed.clear();
+                }
+                lines.push(source);
+            }
+        }
+        Ok(Stacked { lines, width: flow.width, height: flow.height, turned_width: flow.turned_width, truncated, has_source, boxes, box_width: flow.box_width, ..Default::default() })
     }
 
     fn progress(&self) -> std::sync::MutexGuard<'_, Option<Progress>> {
@@ -628,17 +712,31 @@ impl Label {
         &self,
         progress: &mut Progress,
         stacking: stack::Stacking,
+        draws: bool,
         mark: &mut impl FnMut(isize, bool) -> Result<Mark<'a>, Missing>,
     ) -> Result<(), Missing> {
         if progress.filled {
             return Ok(());
         }
-        let Ask { width, truncation, .. } = progress.ask;
-        let room = walk::Room { width, truncation, hard_breaks: true };
-        let mut source = Clusters { label: self, mark, held: None, fitting: 0 };
-        if let Some(truncated) = walk::stack(&mut source, stacking, room, &mut progress.lines)? {
-            progress.truncated = truncated;
-        }
+        let Ask { width, truncation, start, above, indent, cuts_only_when_text_remains, .. } = progress.ask;
+        let balances = truncation == walk::BALANCE;
+        let mut source = Clusters { label: self, mark, held: None, draws };
+        let width = match progress.balanced {
+            Some(width) => width,
+            None if balances && stacking.ends_at <= 0 => walk::balanced(&mut source, width)?,
+            None => width,
+        };
+        progress.balanced = Some(width);
+        let room = walk::Room {
+            width,
+            truncation: if balances { 0 } else { truncation },
+            hard_breaks: true,
+            start,
+            done: above,
+            indent,
+            cuts_only_when_text_remains,
+        };
+        walk::stack(&mut source, stacking, room, &mut progress.laid)?;
         progress.filled = true;
         Ok(())
     }
@@ -649,7 +747,7 @@ impl Label {
             progress.size = natural;
         }
         let kept = progress.kept.get_or_insert_with(|| {
-            let lines = progress.lines.iter().filter(|line| !line.row.cut);
+            let lines = progress.laid.lines.iter().filter(|line| !line.row.cut);
             lines
                 .map(|line| {
                     let at = if width == 0. { f64::from_bits(1) } else { width };
@@ -678,7 +776,7 @@ struct Clusters<'s, 'a, F> {
     label: &'s Label,
     mark: &'s mut F,
     held: Option<Mark<'a>>,
-    fitting: isize,
+    draws: bool,
 }
 
 impl<'a, F> walk::LineSource for Clusters<'_, 'a, F>
@@ -715,7 +813,7 @@ where
     }
 
     fn line(&mut self, start: isize, count: isize) -> Result<Line, Missing> {
-        self.label.line(start, count, true)
+        self.label.line(start, count, self.draws)
     }
 
     fn mark(&mut self, at: isize, styled: bool) -> Result<f64, Missing> {
@@ -726,21 +824,27 @@ where
     }
 
     fn cut(&mut self, line: &Line, room: f64, truncation: u8) -> Result<Option<Line>, Missing> {
-        Ok(self.held.as_ref().map(|mark| self.label.cut(line, room, mark, truncation)))
+        Ok(self.held.as_ref().map(|mark| {
+            let mut cut = self.label.cut(line, room, mark, truncation);
+            if !self.draws {
+                cut.placed.clear();
+            }
+            cut
+        }))
     }
 
     fn marked(&mut self) -> Result<Line, Missing> {
-        Ok(self.held.as_ref().map_or_else(Line::default, |mark| mark.line.clone()))
+        Ok(self.held.as_ref().map_or_else(Line::default, |mark| {
+            let mut line = mark.line.clone();
+            if !self.draws {
+                line.placed.clear();
+            }
+            line
+        }))
     }
 
-    fn reaches_last(&mut self, start: isize, width: f64) -> Result<(), Missing> {
-        let suggested = self.label.count(start, width)?;
-        self.fitting = if suggested > 0 { suggested } else { self.label.composed(start) };
-        Ok(())
-    }
-
-    fn overfull(&mut self, start: isize, _width: f64) -> Result<Option<Line>, Missing> {
-        self.label.line(start, self.fitting, true).map(Some)
+    fn refuses(&self, mark: f64, room: f64) -> bool {
+        mark > room
     }
 
     fn measure(&self, line: &Line) -> walk::Measure {

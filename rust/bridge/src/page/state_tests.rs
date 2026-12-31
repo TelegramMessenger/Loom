@@ -1167,6 +1167,100 @@ fn raw_inputs_use_locale_fields_for_numbers_dates_and_amounts() {
 }
 
 #[test]
+fn a_clock_change_reaches_rules_and_pages() {
+    system_formats_after_change(true);
+}
+
+#[test]
+fn a_region_change_reaches_rules_and_pages() {
+    system_formats_after_change(false);
+}
+
+fn system_formats_after_change(changes_zone: bool) {
+    use std::cell::Cell;
+
+    thread_local! { static SETTINGS: Cell<(bool, bool)> = const { Cell::new((false, false)) }; }
+    extern "C" fn locale(_: u64, kind: u32, request: u64, _: usize) {
+        if kind != host::LOCALE_FIELDS { return }
+        let (tokyo, american) = SETTINGS.get();
+        let region = 800_000 + usize::from(american);
+        let zone = 810_000 + usize::from(tokyo);
+        let fields = super::formats::asked(request, |question, arguments| match (question, arguments) {
+            (16, []) => [region, region, region, region, zone, zone].map(int).to_vec(),
+            (9, [Input::Null | Input::Bool(true), Input::Int(from), _]) => {
+                vec![[&[3][..], &from.to_le_bytes()].concat(), int(if tokyo { 32_400 } else { 7_200 })]
+            }
+            (0, [Input::Int(1250), ..]) => vec![text(if american { "1,250" } else { "1.250" })],
+            (1, [_, _, Input::Int(0), Input::Int(1), ..]) => vec![text(match (tokyo, american) {
+                (false, false) => "12:34",
+                (false, true) => "12:34 PM",
+                (true, false) => "19:34",
+                (true, true) => "7:34 PM",
+            })],
+            (1, [_, _, Input::Int(1), Input::Int(0), ..]) => vec![text(if american { "12/31/26" } else { "31.12.26" })],
+            (3, [Input::Text("j"), Input::Null]) => vec![text(if american { "h a" } else { "HH" })],
+            _ => vec![],
+        });
+        if let Some(fields) = fields {
+            host::answer(request, Some(&[b"LPI1".to_vec(), list(&fields)].concat()));
+        }
+    }
+
+    let source = r#"
+        import format
+        import time
+        state decision = ""
+        func formats(ts) = "\(dateParts(ts).hour)|\(time.dateParts(ts).hour)|\(time.dayStart(2026, 12, 31))|\(format.time(ts))|\(formatNumber(1250))|\(formatDate(ts, "short"))|\(uses12HourClock())|\(dateParts(1798642800).day)"
+        on decide() { decision = formats(1798713240) }
+        Text(formats(1798713240))
+    "#;
+    let document = motion_tests::test_document(source);
+    let open = |rules| {
+        let mut fields = vec![list(&[]), vec![7, 0, 0, 0, 0], vec![0], vec![2], text("rawInputs")];
+        if rules { fields.push(text("rule")); }
+        let page = open_hosted(Some(&document), 2, Some(&commands(&fields)), host::Asker::new(0, locale));
+        assert_eq!(page.state, crate::DONE);
+        page.id
+    };
+    SETTINGS.set((false, false));
+    let rules = open(true);
+    let page = open(false);
+    let run = |expected: &str| {
+        let result = ask(rules, &[text("rule"), int(1), text("decide"), list(&[]), int(0)]).unwrap();
+        let actual = std::str::from_utf8(&result[13..]).unwrap();
+        assert_eq!(actual, expected, "rule output");
+    };
+    let shown = |page, expected| {
+        let actual = super::with_page_snapshot(page, |snapshot| {
+            let label = snapshot.session.properties().iter().find(|property| property.key == 0).unwrap();
+            snapshot.session.values().text(label.value).unwrap()
+        }).unwrap();
+        assert_eq!(actual, expected, "page text");
+    };
+    let before = "12|12|1798668000|12:34|1.250|31.12.26|false|30";
+    run(before);
+    shown(page, before);
+    let after = if changes_zone { "19|19|1798642800|19:34|1.250|31.12.26|false|31" }
+        else { "12|12|1798668000|12:34 PM|1,250|12/31/26|true|30" };
+    SETTINGS.set((changes_zone, !changes_zone));
+    let refresh = [text("send"), vec![0], list(&[int(10)])];
+    let handle = crate::find::<super::PageHandle>(rules).unwrap();
+    let notice = {
+        let _busy = handle.lock().unwrap();
+        step(0, Some(&[b"LPS1LPI1".to_vec(), list(&refresh)].concat()), Output::Advance)
+    };
+    ask(page, &refresh).unwrap();
+    shown(page, after);
+    assert!(crate::free(page));
+    let reopened = open(false);
+    shown(reopened, after);
+    run(after);
+    assert_eq!(notice.state, crate::DONE);
+    assert!(crate::free(reopened));
+    assert!(crate::free(rules));
+}
+
+#[test]
 fn raw_currency_percent_sizes_and_days_use_fields_on_open_and_update() {
     extern "C" fn locale(_: u64, kind: u32, request: u64, _: usize) {
         if kind != host::LOCALE_FIELDS { return }
@@ -2699,6 +2793,20 @@ fn page_pointer_scrub_hover() {
     page.send(2, page.center(), &[vec![0], vec![1]]);
     assert_ne!(ask(page.0, &[text("read"), int(0)]).unwrap(), int(0));
     page.exercise();
+}
+
+#[test]
+fn a_skin_without_a_hover_width_widens_the_knob_to_the_default() {
+    let page = motion_tests::test_page(r#"Scroll { Rect().frame(height: 1000) }"#);
+    for (width, hovered) in [(8., 8.), (3., 7.)] {
+        let style = [num(width), vec![0], num(2.), num(2.), vec![0], vec![0], num(1.), num(0.25), vec![0]];
+        let surface = list(&[&[200, 200, 1, 1, 1, 0, 0, 0].map(int)[..], &[vec![0], vec![0], list(&[]), vec![0], vec![0], vec![0], list(&style)]].concat());
+        ask(page, &[text("render"), surface, list(&[])]).unwrap();
+        let geometry = [200., 200., 1000., 0., 1., 0., 0., 0., 0.].map(Input::Double);
+        let knobs = super::queries::query(page, &[&[Input::Text("barKnobs")][..], &geometry].concat()).unwrap();
+        let knob_width = |at: usize| f64::from_le_bytes(knobs[8 * at..8 * at + 8].try_into().unwrap());
+        assert_eq!([knob_width(2), knob_width(7)], [width, hovered]);
+    }
 }
 
 #[test]
@@ -6894,4 +7002,49 @@ fn an_option_click_on_a_field_or_selectable_text_is_a_plain_click() {
     });
     assert!(plain.iter().flatten().all(Option::is_some), "{plain:?}");
     assert_eq!(plain, option);
+}
+
+#[test]
+fn a_part_that_lifts_out_of_its_block_leaves_from_where_the_path_put_it() {
+    use loom_render::geometry::Affine;
+    use loom_runtime::model::Frame;
+    let page = PointerPage::at_size(r#"
+        state y = 0
+        state turned = false
+        on turn() { withAnimation(1) { turned = !turned } }
+        ZStack(alignment: .topLeading) {
+            ScrollView(offset: $y) { Rect().frame(height: 2000).fillWidth().onTap { emit("page") } }.fillWidth().fillHeight().id("scroll")
+            if !turned {
+                ZStack(alignment: .topLeading) {
+                    Image("part").frame(width: 40, height: 40).scrollPath(offset: 0, at: [0, 200], x: [0, 30]).transition("|fade/1/linear+blur8+lift")
+                }.scrollPath(offset: 0, at: [0, 200], y: [0, 100]).transition("|fade/0.2/linear")
+            }
+        }.fillWidth().fillHeight()
+    "#, 0, [200, 300], 0., 4096 | 64 | 16);
+    let at = crate::with_page_snapshot(page.0, |s| s.session.instances().iter()
+        .position(|i| i.kind == loom_runtime::layout::tree::Kind::Scroll as u8).unwrap()).unwrap();
+    let draw = |now, delta| {
+        let surface = list(&[int(200), int(300), num(now), int(1), int(1), int(4096 | 64 | 16), int(0), int(0)]);
+        let scroll = if delta != 0. { vec![list(&[int(at), num(delta)])] } else { Vec::new() };
+        ask(page.0, &[text("render"), surface, list(&scroll)]).unwrap();
+    };
+    draw(0.001, 200.);
+    let offset = crate::with_page_snapshot(page.0, |shown| shown.layout.layout.offset(shown.layout.element(at).unwrap()).y).unwrap();
+    assert_eq!(offset, 200.);
+    let mut places = Vec::new();
+    let mut now = 0.001;
+    for (turned, time) in [(false, 1.), (true, 1.), (true, 1.5)] {
+        ask(page.0, &[text("send"), num(now), list(&[int(0), int(1), vec![if turned { 2 } else { 1 }]])]).unwrap();
+        draw(time, 0.);
+        now = time;
+        let art = super::queries::query(page.0, &[Input::Text("presentedArt")]).unwrap();
+        let mut reply = super::stage::Reply(&art);
+        while !reply.0.is_empty() {
+            reply.text();
+            let [a, b, c, d, tx, ty, width, height, _opacity] = reply.numbers();
+            reply.byte();
+            places.push(Affine { a, b, c, d, tx, ty }.bounds(Frame { x: 0., y: 0., width, height }));
+        }
+    }
+    assert_eq!(places, [Frame { x: 30., y: 100., width: 40., height: 40. }; 3]);
 }

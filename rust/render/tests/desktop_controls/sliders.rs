@@ -374,6 +374,26 @@ fn a_slider_returns_to_its_plain_appearance() {
 }
 
 #[test]
+fn turning_off_the_scrubber_knob_restores_plain_slider_clicks() {
+    let area = surface(200., 22.);
+    let open = |option: &str| Screen::open(&format!(r#"state k = 16.0
+            state v = 0.5
+            Slider(value: $v{option}).frame(width: 200, height: 22).onScrub {{ emit("scrub", phase) }}"#), area);
+    let mut plain = open("");
+    let picture = plain.picture();
+    plain.click(50., 11.);
+    let events = plain.take();
+    for diameter in [-20., 0.] {
+        let mut screen = open(", knob: k");
+        screen.set("k", Input::Double(diameter));
+        assert_eq!(screen.picture(), picture);
+        screen.click(50., 11.);
+        assert_eq!(screen.value("v"), Value::Double(0.25));
+        assert_eq!(screen.take(), events);
+    }
+}
+
+#[test]
 fn a_click_on_the_middle_of_the_knob_keeps_the_value() {
     for value in [0., 0.3, 0.5, 1.] {
         for (option, width) in [(", knob: 16", 216.), ("", 200.)] {
@@ -557,4 +577,18 @@ fn vertical_drags_use_the_padded_knob_limits_or_the_whole_short_track() {
         screen.click(15., height / 4.);
         assert_eq!(volumes(&mut screen), [3.]);
     }
+}
+
+#[test]
+fn a_right_click_during_a_drag_keeps_the_drag() {
+    let mut screen = Screen::open(
+        r#"state volume = 0
+        Slider(value: $volume, min: 0, max: 4, step: 1).frame(width: 200, height: 100).onChange { emit("changed", newValue) }"#,
+        surface(200., 100.),
+    );
+    screen.down(8., 50.);
+    screen.right_click(8., 50.);
+    screen.drag_to(150., 50.);
+    screen.up(150., 50.);
+    assert_eq!(screen.take(), ["changed 0.16", "changed 3"]);
 }

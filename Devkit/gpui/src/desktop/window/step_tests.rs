@@ -65,6 +65,8 @@ enum Part {
     BlurOpen,
     BlurClose(f32),
     Pattern([f32; 4], bool),
+    Paper([f32; 4]),
+    Cropped([f32; 4], f32),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -242,7 +244,36 @@ fn show(part: &Part, time: f64) {
         Part::Pattern([x, y, w, h], effects) => {
             glass::set_window_effects(effects);
             let (picture, blend) = (INK.with(Rc::clone), blend::Blend::new(8, false).unwrap());
-            assert!(pattern(blend::Pattern { blend, bounds: rect(x, y, w, h), radii: Default::default(), tile: rect(0., 0., 16., 16.), columns: 8, opacity: 1., id: 1, picture, is_covered: false }));
+            assert!(pattern(blend::Pattern { blend, bounds: rect(x, y, w, h), radii: Default::default(), tile: rect(0., 0., 16., 16.), columns: 8, opacity: 1., id: 1, picture, is_covered: false, ground: None }));
+        }
+        Part::Cropped([x, y, w, h], radius) => {
+            assert!(loom_group_begin(x, y, w, h, false));
+            show(&Part::Block([x, y, w, h], 4., 0x2080e0ff), time);
+            show(&Part::Block([x + 9., y + 5., w - 20., h - 9.], 3., 0xffd04080), time);
+            loom_group_next();
+            if radius > 0. {
+                loom_quad(x, y, w, h, radius, radius, radius, radius, 0xff, 0., 0);
+            } else {
+                loom_gradient(90.);
+                for (at, color) in [(0., 0x000000ff), (0.25, 0x000000ff), (0.75, 0x00000040), (1., 0x00000000)] {
+                    loom_gradient_stop(at, color);
+                }
+                loom_quad(x, y, w, h, 0., 0., 0., 0., 0, 0., 0);
+            }
+            assert!(loom_group_end(0, 1.));
+        }
+        Part::Paper([x, y, w, h]) => {
+            let corners = [[219., 221., 187.], [107., 165., 135.], [213., 216., 141.], [136., 184., 132.]];
+            let bgra: Vec<u8> = (0..52 * 44).flat_map(|at| {
+                let (across, down) = ((at % 44) as f32 / 43., (at / 44) as f32 / 51.);
+                let color = [0, 1, 2].map(|c| {
+                    let [top, bottom] = [0, 2].map(|row| corners[row][c] + (corners[row + 1][c] - corners[row][c]) * across);
+                    (top + (bottom - top) * down).round() as u8
+                });
+                [color[2], color[1], color[0], 255]
+            }).collect();
+            let (dx, dy) = (w / 42., h / 50.);
+            assert!(media::pixels::loom_pixels_paint(bgra.as_slice().into(), 44, x, y, w, h, x - dx, y - dy, w + 2. * dx, h + 2. * dy, 0., 0., 0., 0., 1.));
         }
         Part::BlurOpen => loom_blur_begin(),
         Part::BlurClose(sigma) => assert!(loom_blur_end(sigma)),
@@ -1440,6 +1471,49 @@ fn an_occluded_background_stays_skipped_during_partial_steps() {
             })
             .collect();
         assert!(counts[0] < 30 && counts[1..].iter().all(|&count| count <= 2), "scale {scale}: {counts:?}");
+    }
+}
+
+#[test]
+fn a_rounded_or_faded_group_on_an_opaque_page_reads_the_page_once() {
+    let _guard = exclusive();
+    let shot = |page: &[Part], group: &[Part], scale: f32| {
+        PARTS.set([page, group].concat());
+        let mut stand = Stand::new(Content::Parts, scale);
+        let pixels = stand.pixels();
+        let effects = stand.cx.update_window(stand.window, |_, window, _| {
+            window.rendered_scene().customs.iter().filter_map(|custom| custom.effect().map(|placed| placed.effect.clone())).collect::<Vec<_>>()
+        }).unwrap();
+        let reads = effects.iter().filter(|effect| effect.steps.iter().any(|step| step.reads_frame())).count();
+        (pixels, effects.len(), reads)
+    };
+    let page = [Part::Block([0., 0., 120., 90.], 0., 0xe0f0d0ff), Part::Block([20., 20., 60., 30.], 3., 0x803020ff)];
+    for scale in [1., 1.5, 2., 3.] {
+        for (name, group) in [("round", Part::Cropped([8., 8., 72., 48.], 12.)), ("faded", Part::Cropped([4., 4., 64., 40.], 0.))] {
+            let (direct, effects, reads) = shot(&page, &[group], scale);
+            let apart = [&[Part::GroupOpen([0., 0., 120., 90.])], &page[..]].concat();
+            let (mixed, all, more) = shot(&apart, &[group, Part::GroupClose(1.)], scale);
+            assert_eq!((effects, reads, all, more), (2, 1, 4, 4), "{name} at {scale}");
+            assert!(direct == mixed, "{name} at {scale}");
+        }
+    }
+}
+
+#[test]
+fn a_pattern_over_its_own_picture_shows_what_it_shows_over_the_frame() {
+    let _guard = exclusive();
+    let paper = [0., 0., 120., 90.];
+    let clear = Part::Mixed([0., 0., 1., 1.], 0xff000000);
+    for scale in [1., 1.25, 1.5, 2., 2.625, 3.] {
+        for under in [paper, [3.3, 4.6, 101.4, 71.2]] {
+            let alone = whole(&[Part::Paper(paper)], scale);
+            let read = whole(&[Part::Paper(paper), clear, Part::Pattern(under, true)], scale);
+            let drawn = whole(&[Part::Paper(paper), Part::Pattern(under, true)], scale);
+            assert!(read != alone, "no pattern at {scale}");
+            let rounded = read.iter().zip(&drawn).filter(|(a, b)| a != b).count();
+            assert!(read.iter().zip(&drawn).all(|(a, b)| a.abs_diff(*b) <= 1), "{under:?} at {scale}");
+            assert!(rounded * 500 <= read.len(), "{rounded} of {} at {scale}", read.len());
+        }
     }
 }
 
@@ -4745,6 +4819,43 @@ fn software_backdrops_do_not_reuse_pixels_from_before_a_scroll() {
             assert_eq!(stand.painted().0 - before, if retained { 0 } else { times.len() as u32 });
         }
     }
+}
+
+#[test]
+fn a_video_picture_paints_only_itself_beside_a_still_page() {
+    extern "C" fn draw(w: f32, h: f32, scale: f32, time: f64) {
+        draw_page(w, h, scale, time);
+        PARTS.with_borrow(|parts| parts.iter().for_each(|part| show(part, time)));
+    }
+    let _guard = exclusive();
+    PARTS.take();
+    SPINS.set(Some(((PAGE.open)(PAGE.document, 2., 0), Page { at: [300., 0., 1., 1.], ..PAGE })));
+    let mut stand = PageStand(Stand::of(draw, 2.));
+    let handle = media::loom_image_create();
+    assert!(media::show_snapshot(handle, 4, 4, vec![255; 64]));
+    let blocks: Vec<Part> = (0..60).map(|at| Part::Block([(at % 10) as f32 * 11., (at / 10) as f32 * 12., 9., 9.], 2., 0x3390ec80)).collect();
+    let page = [&blocks[..30], &[Part::Picture(handle, [30., 30., 20., 20.])], &blocks[30..]].concat();
+    stand.0.change(&page);
+    let staged = STAGED.get();
+    let mut painted = Vec::new();
+    let mut pictures = Vec::new();
+    for tick in 1..=8 {
+        let before = painted_items();
+        let pixels = [tick * 20, 30, 220 - tick, 255].repeat(16);
+        assert!(media::push_rows(handle, 4, 4, 16, Some(pixels.as_slice().into()), true, 0., 0., 0., 0.));
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        stand.0.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+        painted.push(painted_items() - before);
+        pictures.push(stand.0.pixels());
+    }
+    assert_eq!(STAGED.get(), staged);
+    assert!(painted[1..].iter().all(|items| *items == 1), "{painted:?}");
+    assert!(pictures.windows(2).all(|pair| pair[0] != pair[1]));
+    stand.0.repaint();
+    assert!(stand.0.pixels() == pictures[7]);
+    drop(stand);
+    PARTS.take();
+    media::loom_image_close(handle);
 }
 
 #[test]
