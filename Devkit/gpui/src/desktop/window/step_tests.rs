@@ -3502,12 +3502,20 @@ fn a_loop_in_a_row_prepared_below_the_view_starts_when_it_comes_in() {
 }
 
 #[test]
-fn stationary_strips_pause_offscreen_arcs_and_particles_until_they_return() {
+fn stationary_strips_pause_offscreen_arcs_particles_dust_and_bars_until_they_return() {
     use loom_render::presentation::Motion;
     let _guard = exclusive();
     crate::desktop::text::tests::install_bundled();
     let cut = r##"RadialProgress("fetching", progress: 0.3, cutout: true).background("#3390ec").frame(width: 40, height: 40)"##;
-    for page in [Page { document: ARC, ..PAGE }, Page { document: SMALL_DOTS, ..PAGE }, Page { open: open_words, document: cut, ..PAGE }] {
+    let photo = r##"Rect().frame(width: 100, height: 40).particles(style: "spoiler", revealed: false)"##;
+    for page in [
+        Page { document: ARC, ..PAGE },
+        Page { document: SMALL_DOTS, ..PAGE },
+        Page { open: open_words, document: cut, ..PAGE },
+        Page { open: open_words, document: HIDDEN_WORDS, ..PAGE },
+        Page { open: open_words, document: photo, ..PAGE },
+        SONG,
+    ] {
         let mut stand = PageStand::new(page, 1.);
         for tick in 1..=90 { emoji_tick(&mut stand, tick); }
         let last = SHOWN.with_borrow(|s| s.as_ref().unwrap().scene.len() as usize);
@@ -4877,6 +4885,7 @@ fn a_reason_stays_with_its_window_and_ends_with_the_log() {
     frame_log::system::open(false);
 }
 
+mod fill_tests;
 mod inline_tests;
 mod navigation_tests;
 
@@ -5128,6 +5137,33 @@ fn a_mark_moves_without_the_page_and_matches_full_frames() {
             let slack = u8::from(document.contains("radial"));
             assert!(shown.iter().flatten().zip(whole.iter().flatten()).all(|(a, b)| a.abs_diff(*b) <= slack), "scale {scale}, {at:?}, {document}");
             assert_eq!(is_staged, at[3] != 1., "scale {scale}, {document}");
+        }
+    }
+}
+
+#[test]
+fn a_playing_line_grows_without_the_page() {
+    let _guard = exclusive();
+    let document = r##"ZStack(alignment: .topLeading) {
+        Slider(0, lineWidth: 6).linear(["round": true]).playback(["duration": 3.5, "begin": 9.5])
+            .tint("#ff4040").background("#00000033").frame(width: 130, height: 12)
+    }.frame(width: 150, height: 30)"##;
+    for scale in [1., 2.] {
+        let page = Page { open: open_words, document, at: [7.5, 3., 1., 1.], ..PAGE };
+        let mut stand = PageStand::new(page, scale);
+        stand.0.pass(moment(1));
+        let before = (STAGED.get(), ADVANCED.get());
+        let steps = [2, 8, 14, 20, 26, 32, 38];
+        let shown = steps.map(|step| {
+            stand.0.pass(moment(step));
+            stand.0.pixels()
+        });
+        assert_eq!((STAGED.get(), ADVANCED.get()), before, "scale {scale}");
+        drop(stand);
+        let widths = shown.each_ref().map(|image| image.chunks_exact(4).filter(|p| p[1] < 100 && p[0].abs_diff(p[2]) > 100).count());
+        assert!(widths[0] > 0 && widths.windows(2).all(|pair| pair[0] < pair[1]), "scale {scale}: {widths:?}");
+        for (step, image) in steps.into_iter().zip(&shown) {
+            assert!(page_without_turns(page, scale, moment(step)) == *image, "step {step}, scale {scale}");
         }
     }
 }

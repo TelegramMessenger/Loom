@@ -220,7 +220,9 @@ fn mac_page_selection_uses_compiled_features_including_inactive_branches() {
     assert_eq!(exception("TextField(\"\").contentType(\"oneTimeCode\")"), Some(PrivateInput));
     assert_eq!(exception("TextField(\"\").rich([:])"), Some(RichEditor));
     assert_eq!(exception("TimePicker(time: 600)"), Some(SegmentedInput));
-    assert_eq!(exception("KeyEntry(text: \"1\")"), Some(SegmentedInput));
+    assert_eq!(exception("KeyEntry(text: \"1\")"), None);
+    assert_eq!(exception("VStack { KeyEntry(text: \"1\")\n CodeField(count: 4) }"), Some(PrivateInput));
+    assert_eq!(exception("VStack { KeyEntry(text: \"1\")\n TextField(\"\").secure() }"), Some(PrivateInput));
     assert_eq!(exception("meta nativesFollowPaintOrder = true\nText(\"tabs\")"), Some(NativePaintOrder));
     assert_eq!(exception("meta nativesFollowPaintOrder = false\nText(\"tabs\")"), None);
     assert_eq!(exception("Button(\"Close\") {}.glass(radius: 18, interactive: true)"), None);
@@ -229,6 +231,12 @@ fn mac_page_selection_uses_compiled_features_including_inactive_branches() {
     assert_eq!(exception("meta sections = \"tabs\"\nText(\"title\")"), None);
     assert_eq!(exception("Rect().rowPin(from: 1, to: 5, line: 8)"), None);
     assert_eq!(exception("state rows = [1]\nList { for r in rows key r { Text(\"row\") }.onMove { rows = [] } }"), None);
+    assert_eq!(exception(r#"Text("Ring").alongPath(rect: [0, 0, 120, 80], radius: 16, speed: 18)"#), None);
+    assert_eq!(exception(r#"Rect().sound("builtin:engine", loop: true).audio(range: 200)"#), None);
+    assert_eq!(exception("import audio\non hit() { audio.play(\"builtin:coin\") }\nRect()"), None);
+    assert_eq!(exception(r##"MetalView("aurora", "#3388ff", "#ff44aa", still: true)"##), None);
+    assert_eq!(exception(r##"Rect().fill("#ff0000").layerEffect("identity", passes: [["blur": 4]])"##), None);
+    assert_eq!(exception(r##"Rect().fill("#ff0000").shader("grayscale", 1)"##), None);
 }
 
 #[test]

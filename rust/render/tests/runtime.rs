@@ -1735,6 +1735,75 @@ ZStack { PieChart(items, text: "").frame(width: 300, height: 200).disabled(true)
 }
 
 #[test]
+fn a_handler_reads_the_ground_it_has_just_sculpted() {
+    use loom_compiler::{Options, libraries::Libraries};
+    use loom_render::scene_pictures::ScenePictures;
+    use loom_runtime::page::{Page, Surface};
+    use loom_runtime::session::{Event, Input};
+    let libraries = Libraries::standard();
+    let source = r#"
+import g3d
+state height = 0
+on key(code, down) {
+    if down { g3d.sculpt("field", 0, 0, 2, 1) }
+    height = g3d.height(0, 0, "field") ?? -1
+}
+Scene3D(shadows: false) {
+    Terrain(size: [8, 8]).id("field")
+}.frame(width: 64, height: 64)
+"#;
+    let bytes = loom_compiler::compile(
+        source,
+        &Options {
+            trust: loom_compiler::Trust::App,
+            prelude: None,
+            libraries: &libraries,
+            resolver: None,
+            source_id: None,
+            lints: false,
+            pixels: false,
+        },
+    )
+    .unwrap()
+    .document
+    .encoded()
+    .unwrap();
+    let surface = Surface {
+        viewport: Size {
+            width: 64.,
+            height: 64.,
+        },
+        ..Surface::default()
+    };
+    let bindings = [loom_runtime::host::NamedBinding {
+        name: "g3d.sculpt",
+        kind: loom_runtime::host::Kind::Action,
+        access: Trust::App,
+        min_arguments: 5,
+        max_arguments: 5,
+        replies: &[],
+    }];
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &bindings, surface, &mut Lines).unwrap();
+    let mut scenes = ScenePictures::default();
+    scenes
+        .prepare_frame(&page.snapshot().unwrap(), 1., true)
+        .unwrap();
+    for (down, now) in [(true, 1. / 30.), (false, 2. / 30.)] {
+        let frame = page
+            .step(
+                &[Event::Handler("key", &[Input::Text("up"), Input::Bool(down)])],
+                &[],
+                Surface { now, ..surface },
+                &mut Lines,
+            )
+            .unwrap();
+        let state = frame.session.state();
+        assert_eq!(frame.session.values().double(state[0]), Some(1.), "down {down}");
+        scenes.prepare_frame(&frame, 1., true).unwrap();
+    }
+}
+
+#[test]
 fn scene_body_query_reads_the_current_simulation() {
     use loom_compiler::{Options, libraries::Libraries};
     use loom_render::scene_pictures::ScenePictures;
@@ -3339,7 +3408,7 @@ ZStack(alignment: .topLeading) {
 }
 
 #[test]
-fn a_played_bar_follows_the_clock_and_asks_for_a_frame_per_pixel() {
+fn a_played_bar_grows_by_the_pixel_and_wakes_the_page_at_its_end() {
     use loom_runtime::{
         display::Step,
         model::SlotId,
@@ -3366,15 +3435,15 @@ Slider(0.7, lineWidth: 4).linear(["align": "center"]).background("#00ff00").tint
             Step::Fill { shell, color } if color == [1., 0., 0., 1.] => Some(shell.frame.width),
             _ => None,
         });
-        (red.last(), scene.wake)
+        (red.last(), scene.wake, scene.next_wake())
     };
-    assert_eq!(shown(&[], 900.), (None, Some(90.)));
-    assert_eq!(shown(&[], 1000.), (Some(40.), Some(0.25)));
-    assert_eq!(shown(&[], 1010.), (Some(80.), Some(0.25)));
-    assert_eq!(shown(&[], 1040.), (Some(200.), None));
+    assert_eq!(shown(&[], 900.), (None, Some(90.), Some(90.)));
+    assert_eq!(shown(&[], 1000.), (Some(40.), Some(40.), Some(0.25)));
+    assert_eq!(shown(&[], 1010.), (Some(80.), Some(30.), Some(0.25)));
+    assert_eq!(shown(&[], 1040.), (Some(200.), None, None));
     let paused = [("duration", Input::Int(100)), ("begin", Input::Int(0)), ("offset", Input::Int(25)), ("speed", Input::Int(0))];
-    assert_eq!(shown(&[Event::Set(SlotId(0), Input::Record(&paused))], 1041.), (Some(50.), None));
-    assert_eq!(shown(&[Event::Set(SlotId(0), Input::Null)], 1042.), (Some(140.), None));
+    assert_eq!(shown(&[Event::Set(SlotId(0), Input::Record(&paused))], 1041.), (Some(50.), None, None));
+    assert_eq!(shown(&[Event::Set(SlotId(0), Input::Null)], 1042.), (Some(140.), None, None));
 }
 
 #[test]

@@ -194,20 +194,12 @@ public enum LoomTextMeasure {
         return .record(result)
     }
 
-    @_spi(PixelProof) public static var measured: ((String, [Value], Value) -> Void)?
-
-    public static func hostMeasurement(_ name: String, _ args: [Value], layout: LoomSpanTextLayout) -> Value? {
-        let answer = laidOut(name, args, layout: layout)
-        if let measured, let answer { measured(name, args, answer) }
-        return answer
-    }
-
     private static let plans = ["text.measure", "text.size", "text.drawingSize"].map { name in
         func plan(_ list: Bool, _ rendered: Bool) -> LoomTextMeasurement { loom_text_measurement(name, name.utf8.count, list, rendered) }
         return (plain: plan(false, false), spans: plan(true, false), rendered: plan(true, true))
     }
 
-    private static func laidOut(_ name: String, _ args: [Value], layout: LoomSpanTextLayout) -> Value? {
+    public static func hostMeasurement(_ name: String, _ args: [Value], layout: LoomSpanTextLayout) -> Value? {
         guard var spans = args.first else { return nil }
         let empty: Bool
         switch spans {
@@ -591,8 +583,8 @@ public enum LoomTextMeasure {
 
     public static func shape(_ text: LoomTypesetter.Text, maxWidth: CGFloat, lineLimit: Int?, exact: Bool = false, truncation: LoomLineTruncation = .end, endsAtHardBreak: Bool = true) -> Shaped? {
         guard text.length > 0, maxWidth.isFinite, maxWidth > 0, let font = text.font else { return nil }
-        let ellipsis = LoomTypesetter.Text([LoomTypesetter.Run("…", font: font, kern: text.runs.first?.kern ?? 0, token: true)])
-        guard let lines = text.lines(maxWidth: maxWidth, lineLimit: lineLimit, truncation: truncation, exact: exact, endsAtHardBreak: endsAtHardBreak, token: { _ in ellipsis.line }) else { return nil }
+        guard let lines = LoomTypesetter.lines(text.bridged, maxWidth: maxWidth, lineLimit: lineLimit, truncation: truncation, exact: exact, endsAtHardBreak: endsAtHardBreak,
+                                               mark: LoomTypesetter.Text.mark, kern: text.runs.first?.kern ?? 0) else { return nil }
         return Shaped(lines: lines.lines, width: lines.width, lineHeight: lines.lineHeight, spacing: lines.spacing, font: font)
     }
 

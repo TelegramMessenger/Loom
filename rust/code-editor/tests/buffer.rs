@@ -151,6 +151,15 @@ fn every_edit_is_undone_and_redone_exactly() {
 }
 
 #[test]
+fn word_right_can_cross_an_accented_last_letter() {
+    let mut code = loom("cafe\u{301} x", 3);
+    code.move_caret(Move::WordRight, true);
+    assert_eq!(code.selected_text(), "e\u{301}");
+    code.move_caret(Move::WordRight, false);
+    assert_eq!(code.head(), code.length());
+}
+
+#[test]
 fn a_word_is_deleted_with_the_marks_of_its_last_letter() {
     let mut code = loom("cafe\u{301} x", 0);
     code.delete(Move::WordRight);
@@ -198,6 +207,16 @@ fn a_line_ends_before_its_carriage_return() {
     assert_eq!(code.head(), 4);
     code.newline();
     assert_eq!(code.text(), "ab\r\n\r\ncd");
+}
+
+#[test]
+fn an_emoji_between_words_is_its_own_double_click_target() {
+    let mut code = loom("pay📎now", 8);
+    assert_eq!(code.unit(2, 3), NsRange::new(3, 2));
+    assert_eq!(code.unit(2, 5), NsRange::new(5, 3));
+    code.delete(Move::WordLeft);
+    assert_eq!(code.text(), "pay📎");
+    assert_eq!(loom("a𐐀b", 0).unit(2, 1), NsRange::new(0, 4));
 }
 
 #[test]

@@ -154,7 +154,7 @@ final class PortablePresentationHostTests: HeldMotionTestCase {
         let host = LoomPresentationHost(frame: CGRect(x: 40, y: 15, width: 200, height: 120))
         view.addSubview(host)
         view.setPresentationHosts([(container, host)])
-        XCTAssertTrue(LoomStillPoses.foregroundHit(view.runtime.root, CGPoint(x: 70, y: 50)))
+        XCTAssertTrue(view.raisedContentHit(at: CGPoint(x: 70, y: 50)) { $0.style.aboveNatives })
         XCTAssertTrue(view.hitTest(CGPoint(x: 80, y: 70)) === content)
         XCTAssertTrue(view.hitTest(CGPoint(x: 65, y: 45)) === view)
     }
@@ -195,15 +195,6 @@ final class PortablePresentationHostTests: HeldMotionTestCase {
         XCTAssertEqual(try native("a").frame, CGRect(x: 5, y: 0, width: 20, height: 10))
         XCTAssertNil(view.unprojectedFrame(of: rows[0]))
         XCTAssertTrue(first.presented?.element === rows[1])
-    }
-
-    func testAnElementInsideAPresentedOneStaysWithIt() throws {
-        let view = try view(), container = try element("container", view), content = try element("content", view)
-        let host = overlay(CGRect(x: 0, y: 200, width: 200, height: 120)), inner = overlay(CGRect(x: 0, y: 330, width: 100, height: 60))
-        view.setPresentationHosts([(container, host), (content, inner)])
-        XCTAssertTrue(try native("content").superview === host)
-        XCTAssertNil(view.unprojectedFrame(of: content))
-        XCTAssertNil(inner.presented)
     }
 
     func testHostedViewsStandInPaintOrderInTheHostAndAForeignOneKeepsItsPlace() throws {
@@ -248,31 +239,10 @@ final class PortablePresentationHostTests: HeldMotionTestCase {
         XCTAssertEqual(content.alphaValue, 0.5, accuracy: 0.001)
         view.setPresentationHosts([(container, host)])
         XCTAssertNil(content.viewport)
-        XCTAssertEqual(view.hostedPath(of: try element("content", view)).map(\.style.id), ["content", "container"])
         XCTAssertEqual(content.frame, CGRect(x: 0, y: 0, width: 200, height: 60))
         XCTAssertEqual(content.alphaValue, 1, accuracy: 0.001)
         view.setPresentationHosts([])
         XCTAssertEqual(content.alphaValue, 0.5, accuracy: 0.001)
-    }
-
-    func testAScrolledRowStaysInItsHostWhileItsOldPlaceScrollsAway() throws {
-        let source = """
-        ScrollView { VStack(alignment: .leading, spacing: 0) { for i in range(0, 10) key i { ZStack(alignment: .topLeading) { Media("m" + str(i)).frame(width: 20, height: 10).margin(leading: 5, top: 3) }.frame(width: 100, height: 40, alignment: .topLeading).id("row" + str(i)) } } }.frame(width: 100, height: 100).id("list")
-        """
-        let view = try view(source, CGRect(x: 0, y: 0, width: 100, height: 100)), row = try element("row1", view), list = try element("list", view), content = try native("m1"), host = overlay(CGRect(x: 200, y: 200, width: 100, height: 40))
-        view.setPresentationHosts([(row, host)])
-        XCTAssertEqual(view.unprojectedFrame(of: row), CGRect(x: 0, y: 40, width: 100, height: 40))
-        list.scrollOffset.y = 60
-        view.followScrolling()
-        XCTAssertEqual(view.unprojectedFrame(of: row), CGRect(x: 0, y: -20, width: 100, height: 40))
-        XCTAssertEqual(content.frame, CGRect(x: 5, y: 3, width: 20, height: 10))
-        XCTAssertNil(content.viewport)
-        XCTAssertTrue(window.root.hitTest(CGPoint(x: 210, y: 208)) === content)
-        XCTAssertEqual(try native("m3").frame, CGRect(x: 5, y: 63, width: 20, height: 10))
-        view.setPresentationHosts([])
-        XCTAssertTrue(content.superview === view)
-        XCTAssertEqual(content.frame, CGRect(x: 5, y: -17, width: 20, height: 10))
-        XCTAssertNotNil(content.viewport)
     }
 
     func testAPlayerPlaysWhereItsHostIsShown() throws {

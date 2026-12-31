@@ -13,7 +13,7 @@ let portableOnly = true
 #endif
 let programRust = Context.packageDirectory + "/../../rust/app"
 let rustLibrary = Context.environment["LOOM_RUST_LIBRARY"] ?? (FileManager.default.fileExists(atPath: programRust + "/Cargo.toml") ? programRust + "/build" : Context.packageDirectory + "/rust/target/release")
-let rustLink: [LinkerSetting] = [.unsafeFlags(["-L", rustLibrary]), .linkedLibrary("loom_bridge")] + ["ntdll", "userenv", "ws2_32", "dbghelp"].map { .linkedLibrary($0, .when(platforms: [.windows])) }
+let rustLink: [LinkerSetting] = [.unsafeFlags(["-L", rustLibrary]), .linkedLibrary("loom_bridge")] + ["ntdll", "userenv", "ws2_32", "dbghelp"].map { .linkedLibrary($0, .when(platforms: [.windows])) } + ["CoreFoundation", "CoreText"].map { .linkedFramework($0, .when(platforms: [.macOS])) }
 let programLink: [LinkerSetting] = portableOnly ? [] : rustLink + [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", rustLibrary], .when(configuration: .debug))]
 let rendererDependencies: [Target.Dependency] = ["LoomApp", "CLoomBridge", "LoomBridge", "CLoomHost", "LoomCore", "LoomCompiler", "LoomGeometry", .target(name: "LoomCoreAnimation", condition: hosts), .target(name: "LoomNavigation", condition: hosts), .target(name: "LoomUI", condition: hosts), .target(name: "Loom3D", condition: hosts)]
 let macDisplaySettings: [CSetting] = [.define("DEBUG", .when(configuration: .debug))]
@@ -128,12 +128,6 @@ if Context.environment["LOOM_OPTIMIZED_DEBUG"] == "1" {
     for target in package.targets where target.type == .regular && target.name != "CLoomHost" {
         target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-O", "-whole-module-optimization", "-num-threads", "8"], .when(configuration: .debug))]
     }
-}
-if portableOnly && Context.environment["LOOM_RUNTIME_PROOF"] == "1" {
-    let pixelProof = Context.environment["LOOM_PIXEL_PROOF"] == "1"
-    let recorderTargets: [Target.Dependency] = ["LoomTools", "LoomUI", "LoomCore", "LoomNavigation", "LoomCompiler", "LoomGeometry", "Loom3D"]
-    package.targets.append(.executableTarget(name: "loom-runtime-record", dependencies: recorderTargets + (pixelProof ? ["LoomRenderer", "CLoomHost"] : []), path: "rust/runtime-proof/swift", swiftSettings: pixelProof ? [.define("LOOM_PIXEL_PROOF")] : []))
-    package.products.append(.executable(name: "loom-runtime-record", targets: ["loom-runtime-record"]))
 }
 if portableOnly {
     for target in package.targets where target.type == .test || target.type == .executable {

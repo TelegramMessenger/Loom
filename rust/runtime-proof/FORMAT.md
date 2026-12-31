@@ -1,9 +1,11 @@
 # Runtime proof v1
 
+The Swift recorder `loom-runtime-record` is no longer in the repository, so the commands below that call it can't be run.
+
 From the checkout on macOS or Linux, build one tool at a time.
 
 ```sh
-CARGO_TARGET_DIR=../out/rust cargo build --offline --release -j 6 --manifest-path rust/Cargo.toml -p loom-bridge
+CARGO_TARGET_DIR=../out/rust cargo build --offline --release -j 6 --manifest-path rust/Cargo.toml -p loom-bridge --features page-tests
 LOOM_RUST_LIBRARY="$PWD/../out/rust/release" LOOM_PORTABLE=1 LOOM_RUNTIME_PROOF=1 CLANG_MODULE_CACHE_PATH="$PWD/../out/clang" swift build -j 6 -c release --disable-sandbox --scratch-path ../out/swift --cache-path ../out/cache --config-path ../out/config --security-path ../out/security -Xswiftc -num-threads -Xswiftc 1 --product loom-runtime-record
 CARGO_TARGET_DIR=../out/rust cargo build --release -j 6 --manifest-path rust/Cargo.toml -p loom-runtime-proof
 python3 rust/runtime-proof/corpus.py smoke

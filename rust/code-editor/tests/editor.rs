@@ -188,6 +188,21 @@ fn a_read_only_editor_selects_but_keeps_its_text() {
 }
 
 #[test]
+fn command_backspace_only_removes_text_before_the_caret() {
+    let mut page = Page::new("    Text()", 0, "loom");
+    page.press("delete", &["cmd"]);
+    assert_eq!(page.text(), "    Text()");
+    assert_eq!(page.told("changed"), None);
+    page.select(1, 1);
+    page.press("delete", &["cmd"]);
+    assert_eq!(page.text(), "   Text()");
+    page.answer();
+    assert_eq!(page.selection(), [0, 0]);
+    page.press("home", &[]);
+    assert_eq!(page.selection(), [3, 3]);
+}
+
+#[test]
 fn up_and_down_keep_their_column() {
     let mut page = Page::new("abcdef\nab\nabcdef", 5, "loom");
     for (name, held, selection) in
@@ -207,6 +222,20 @@ fn a_click_places_the_caret_and_a_drag_extends_by_words() {
         page.pointer(kind, column, clicks);
         assert_eq!(page.selection(), selection, "{kind} {clicks}");
     }
+}
+
+#[test]
+fn shift_arrow_moves_the_dragged_end_of_a_word_selection() {
+    let mut page = Page::new("one two three", 0, "loom");
+    page.pointer("click", 5., 2);
+    page.pointer("drag", 1., 2);
+    assert_eq!(page.selection(), [0, 7]);
+    page.press("right", &["shift"]);
+    assert_eq!(page.selection(), [1, 7]);
+    page.pointer("click", 5., 2);
+    page.pointer("drag", 9., 2);
+    page.press("left", &["shift"]);
+    assert_eq!(page.selection(), [4, 12]);
 }
 
 #[test]

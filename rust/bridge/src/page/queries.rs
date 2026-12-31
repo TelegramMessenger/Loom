@@ -481,35 +481,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let at = if name.is_empty() { None } else { Some(unique(&s, name, None, reason)? as usize) };
             w.byte(u8::from(s.allows_picture(at, subtree)))?;
         }
-        [Input::Text(kind @ ("pictureClip" | "pictureClipInPage")), Input::Text(name)] => {
-            use loom_runtime::display::{Effect, Op, Step};
-            let s = page.snapshot().ok()?;
-            let scene = s.display.drawing()?;
-            for (index, command) in scene.commands.iter().enumerate() {
-                let Step::Content(Op::Picture { frame, .. }) = command.step else { continue };
-                let Some(item) = s.session.instances().get(command.instance as usize) else { continue };
-                if item.kind != Kind::Image as u8 || loom_runtime::controls::field_capture::protected_ancestor(s.session, command.instance as usize) {
-                    continue;
-                }
-                let props = item.properties.slice(s.session.properties())?;
-                let Some(source) = props.iter().rev().find(|p| p.key == 29) else { continue };
-                if s.session.values().text(source.value).ok()? != name { continue }
-                for group in scene.commands[..index].iter().rev() {
-                    if let Step::Group { effect: Effect::Clip(shell), end } = group.step
-                        && end as usize > index && shell.radii.iter().any(|&radius| radius > 0.)
-                    {
-                        let mut clip = shell.frame;
-                        if kind == "pictureClip" {
-                            clip.x -= frame.x;
-                            clip.y -= frame.y;
-                        }
-                        w.floats(&[clip.x, clip.y, clip.width, clip.height])?;
-                        break;
-                    }
-                }
-                break;
-            }
-        }
         [Input::Text("effectClockCount")] => w.count(page.snapshot().ok()?.display.drawing()?.effect_clock_count())?,
         [Input::Text("pathCommands"), Input::Text(name)] => {
             use loom_render::list::{Command, PathStyle};
@@ -704,14 +675,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 }
             }
         }
-        [Input::Text(kind @ ("shakeOffset" | "ringFraction" | "counterRolling")), Input::Text(name)] => {
+        [Input::Text(kind @ ("shakeOffset" | "counterRolling")), Input::Text(name)] => {
             let at = page.named_instance(name)? as usize;
             let s = page.snapshot().ok()?;
             if loom_runtime::controls::field_capture::protected_ancestor(s.session, at) { return None; }
             let element = s.layout.element(at)?;
             match kind {
                 "shakeOffset" => w.floats(&[s.layout.shake_offset(element)?])?,
-                "ringFraction" => w.floats(&[s.layout.ring_fraction(s.display.drawing()?, element)?])?,
                 _ => w.byte(s.layout.counter_rolling(element).into())?,
             }
         }
@@ -891,25 +861,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 s.layout.element(*at).is_some_and(|e| s.layout.draws_particles(e) && scene.has_particles(s.layout, e))
             })?.1;
             w.u64(item.identity.0)?;
-        }
-        [Input::Text("particles"), index] => {
-            let snapshot = page.snapshot().ok()?;
-            let (at, item) = snapshot.session.instances().iter().enumerate()
-                .filter(|(at, _)| snapshot.layout.element(*at).is_some_and(|e| snapshot.layout.draws_particles(e))).nth(integer(index)?)?;
-            let scene = snapshot.display.drawing()?;
-            let element = snapshot.layout.element(at)?;
-            let (runs, sources, sparks) = scene.particles(snapshot.layout, element)?;
-            let (additive, textures) = scene.particle_textures(snapshot.layout, element)?;
-            w.u64(item.identity.0)?;
-            w.count(runs)?;
-            w.count(sources)?;
-            w.byte(additive.into())?;
-            w.count(textures.len())?;
-            for (name, side) in textures {
-                w.string(name)?;
-                w.floats(&[side])?;
-            }
-            for spark in sparks { w.floats(&spark)?; }
         }
         [Input::Text("needsHostTexts")] => w.byte((!page.needed_host_texts().is_empty()).into())?,
         [Input::Text("neededHostTexts"), ref args @ ..] => {
@@ -1356,6 +1307,17 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("foreground"), x, y] => {
             lift(page)?;
             w.byte(page.foreground_hit(Point { x: number(x)?, y: number(y)? }).ok()?.into())?;
+        }
+        [Input::Text("foreground"), x, y, Input::List(ways), Input::List(missed)] => {
+            let point = Point { x: number(x)?, y: number(y)? };
+            lift(page)?;
+            let snapshot = page.snapshot().ok()?;
+            let raised = row_ways::rows(page, ways)?.into_iter().flatten()
+                .filter_map(|id| snapshot.layout.mounted_instance(id)).collect();
+            page.miss_layers(super::interaction::missed_layers(missed)?);
+            let hit = page.foreground_hit_among(point, &raised);
+            page.miss_layers(Vec::new());
+            w.byte(hit.ok()?.into())?;
         }
         [Input::Text("takesDrops")] => w.byte(page.takes_drops().ok()?.into())?,
         [Input::Text("hostsEmitters"), Input::Bool(hosts)] => page.set_hosts_emitters(hosts),
@@ -1995,16 +1957,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("bodyPose"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
             w.floats(&page.snapshot().ok()?.display.drawing()?.body_pose(id)?)?;
-        }
-        [Input::Text("gamePictures")] => {
-            let s = page.snapshot().ok()?;
-            let scene = s.display.drawing()?;
-            let (count, drawn, pending) = scene.game_picture_stats();
-            if scene.physics_stats()?.0 == 0 && count == 0 && drawn == 0 { return None; }
-            w.count(count)?;
-            w.u64(drawn)?;
-            w.byte(pending.into())?;
-            w.count(scene.next_wake().is_some() as usize)?;
         }
         [Input::Text("gameRunning")] => {
             let snapshot = page.snapshot().ok()?;
@@ -3731,7 +3683,7 @@ fn decode_host_text_batch(
                                 let origin = Point { x: number(step[6])?, y: number(step[7])? };
                                 let start = steps.len();
                                 let editor = crate::find::<crate::text_editor::Kept>(integer(step[1])?)?;
-                                let mut editor = editor.try_lock().ok()?;
+                                let mut editor = editor.0.try_lock().ok()?;
                                 let (marks, inks) = editor.shown_marks(showing);
                                 let metrics = editor.layout.draw(area, scale, origin, &marks, &inks, &mut steps)?;
                                 if matches!(step[8], Input::Null) {
@@ -5771,6 +5723,46 @@ fn keyboard_row_uses_the_key_and_preserves_the_previous_height() {
     assert_eq!(answer.len(), 12);
     assert_eq!(answer[..8], identity.to_le_bytes());
     assert_eq!(answer[8..], 0u32.to_le_bytes());
+    assert!(crate::free(id));
+}
+
+#[test]
+fn a_named_raised_view_is_hit_where_it_is_painted() {
+    let id = super::motion_tests::test_page(r##"
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Rect().fill("#ff0000").frame(width: 40, height: 40).margin(leading: 180)
+                Rect().fill("#00ff00").frame(width: 40, height: 40).hitThrough()
+            }.frame(width: 100, height: 100).clip()
+            Rect().fill("#0000ff").frame(width: 40, height: 40).offset(x: 30, y: 140)
+            ZStack { Spacer() }.frame(width: 40, height: 40).margin(leading: 200, top: 100).onLongPress { emit("long") }
+            ZStack { Spacer() }.frame(width: 40, height: 40).margin(leading: 250, top: 100)
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) { Rect().fill("#000000").frame(width: 250, height: 40) }
+            }.frame(width: 100, height: 40).margin(leading: 100, top: 40)
+        }.frame(width: 300, height: 200)
+    "##);
+    let (nodes, identities) = super::with_page_snapshot(id, |s| {
+        let all = s.session.instances();
+        (all.iter().map(|i| i64::from(i.node.0)).collect::<Vec<_>>(), all.iter().map(|i| i.identity.0 as i64).collect::<Vec<_>>())
+    }).unwrap();
+    let way = |chain: &[usize]| chain.iter().flat_map(|&at| [Input::Int(nodes[at]), Input::Int(0), Input::Null]).collect::<Vec<_>>();
+    let ask = |chain: &[usize], x, y, missed: &[Input<'_>]| {
+        let way = way(chain);
+        query(id, &[Input::Text("foreground"), Input::Double(x), Input::Double(y), Input::List(&[Input::List(&way)]), Input::List(missed)]).unwrap()[0]
+    };
+    assert_eq!(ask(&[0, 1, 2], 190., 10., &[]), 0, "clipped by its parent");
+    assert_eq!(ask(&[0, 1, 3], 10., 10., &[]), 0, "lets the pointer through");
+    assert_eq!(ask(&[0, 4], 50., 150., &[]), 1, "where the offset draws it");
+    assert_eq!(ask(&[0, 4], 10., 10., &[]), 0);
+    assert_eq!(ask(&[0], 50., 150., &[]), 1, "something in the named view");
+    assert_eq!(ask(&[0, 5], 220., 120., &[]), 1, "a container with a gesture is painted");
+    assert_eq!(ask(&[0, 7], 270., 120., &[]), 0, "a bare container is not");
+    assert_eq!(ask(&[0, 9], 150., 60., &[]), 1, "content inside a scroll view");
+    assert_eq!(ask(&[0, 9], 270., 60., &[]), 0, "a scroll view paints nothing outside its frame");
+    assert_eq!(ask(&[0, 4], 50., 150., &[Input::Int(identities[4])]), 0, "its host layer declines the point");
+    assert_eq!(ask(&[0, 4], 50., 150., &[]), 1, "declined layers last one question");
+    assert_eq!(query(id, &[Input::Text("foreground"), Input::Double(50.), Input::Double(150.), Input::List(&[]), Input::List(&[])]), Some(vec![0]));
     assert!(crate::free(id));
 }
 
