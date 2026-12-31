@@ -340,6 +340,72 @@ final class MacPageTests: XCTestCase, PageEvents {
     }
 
     @available(macOS 14.0, *)
+    func testDirectSceneAndPhysicsReceiveGameKeysOnce() throws {
+        for scene in [#"Scene3D(shadows: false) { Mesh(.box) }"#, #"""
+        Physics(gravity: [0, 0]) {
+            Sprite("hero", clip: "idle").frame(width: 20, height: 20).body(.platformer)
+        }
+        """#] {
+            let assets = scene.hasPrefix("Physics") ? #"""
+            import p2d
+            pixels art(palette: ["a": "#ff0000"], size: [2, 2], data: "aa\naa")
+            spritesheet hero(image: "art", frame: 2, clips: ["idle": ["frames": [0]]])
+            """# : ""
+            let document = try LoomCompiler.compile("""
+            \(assets)
+            state presses = []
+            on key(name, down) { presses = presses + [[name, down]] }
+            \(scene).frame(width: 120, height: 100)
+            """)
+            let app = LoomApplicationPage(id: "world", document: document, context: .init(theme: .light, localize: { $0 }),
+                initialState: [:], frame: CGRect(x: 0, y: 0, width: 120, height: 100), trust: .app)
+            defer { app.page?.close() }
+            app.onFailure = { XCTFail(String(describing: $0)) }
+            let host = try XCTUnwrap(app.platformView as? LoomMacPageView)
+            app.startSources()
+            host.updateNow()
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: 0, context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
+                if type == .keyDown { host.keyDown(with: event) } else { host.keyUp(with: event) }
+            }
+            XCTAssertEqual(host.session.value(of: "presses"), .list([.list(["w", true]), .list(["w", false])]))
+        }
+    }
+
+    @available(macOS 14.0, *)
+    func testDirectImageParticlesUseTheExistingEmitter() throws {
+        let document = try LoomCompiler.compile("""
+        state shown = true
+        if shown {
+            Particles(image: "star", birthRate: 20, lifetime: 1.5).frame(width: 82, height: 36)
+        }
+        """)
+        var theme = LoomTheme.light
+        let image = FakeImageSource.image("star")
+        theme.images = { $0 == "star" ? image : nil }
+        let app = LoomApplicationPage(id: "sparks", document: document, context: .init(theme: theme, localize: { $0 }),
+            initialState: [:], frame: CGRect(x: 0, y: 0, width: 180, height: 80), trust: .app)
+        defer { app.page?.close() }
+        let host = try XCTUnwrap(app.platformView as? LoomMacPageView)
+        app.onFailure = { XCTFail(String(describing: $0)) }
+        app.startSources()
+        host.updateNow()
+        func sparks(_ layer: CALayer) -> CAEmitterLayer? {
+            (layer as? CAEmitterLayer) ?? layer.sublayers?.lazy.compactMap(sparks).first
+        }
+        let root = try XCTUnwrap(host.layer)
+        let emitter = try XCTUnwrap(sparks(root))
+        XCTAssertEqual(emitter.bounds.size, CGSize(width: 82, height: 36))
+        let cell = try XCTUnwrap(emitter.emitterCells?.first)
+        XCTAssertTrue(cell.contents as AnyObject? === image)
+        XCTAssertEqual(cell.birthRate, 20)
+        app.set(["shown": false])
+        host.updateNow()
+        XCTAssertNil(sparks(root))
+    }
+
+    @available(macOS 14.0, *)
     func testDirectGlassMatchesTheOriginalSurfaceAndReleasesItsHost() throws {
         let document = try LoomCompiler.compile("""
         state shown = true
