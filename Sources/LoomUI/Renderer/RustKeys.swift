@@ -124,11 +124,6 @@ extension Screen {
     }
 
     func answerRustWishes() {
-        if let field = carried?.field, hasKeyboard(), findRustField(.string(field.id), 0) {
-            fieldSelection = field.selection
-            _ = runtime.pageSession?.adoptFrames(runtime)
-        }
-        carried = nil
         if leavesRust { leaveRust() }
         if let wanted = wantedFocus, asksRust, hasKeyboard() {
             wantedFocus = nil
