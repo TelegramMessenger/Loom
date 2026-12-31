@@ -7,6 +7,7 @@ struct Mark {
     size: usize,
     trust: Trust,
     only_rules: bool,
+    root_without: &'static [u16],
     hashes: [u64; 2],
 }
 
@@ -34,17 +35,18 @@ static KNOWN: LazyLock<Known> = LazyLock::new(|| Known {
     }),
 });
 
-fn mark_of(bytes: &[u8], trust: Trust, only_rules: bool) -> Mark {
+fn mark_of(bytes: &[u8], trust: Trust, only_rules: bool, root_without: &'static [u16]) -> Mark {
     Mark {
         size: bytes.len(),
         trust,
         only_rules,
+        root_without,
         hashes: KNOWN.keys.each_ref().map(|key| key.hash_one(bytes)),
     }
 }
 
-pub(crate) fn cached(bytes: &[u8], trust: Trust, only_rules: bool) -> Result<Arc<Document<'static>>> {
-    let mark = mark_of(bytes, trust, only_rules);
+pub(crate) fn cached(bytes: &[u8], trust: Trust, only_rules: bool, root_without: &'static [u16]) -> Result<Arc<Document<'static>>> {
+    let mark = mark_of(bytes, trust, only_rules, root_without);
     if trust != Trust::App || bytes.len() > RECENT_MAX_ITEM {
         return shared_marked(bytes, mark);
     }
@@ -87,6 +89,7 @@ fn shared_marked(bytes: &[u8], mark: Mark) -> Result<Arc<Document<'static>>> {
     if mark.only_rules {
         document.keep_only_rules();
     }
+    document.clear_root(mark.root_without);
     let document = Arc::new(document.into_owned());
     let mut documents = documents();
     documents.retain(|(known, document)| *known != mark && document.strong_count() > 0);
@@ -99,7 +102,7 @@ mod tests {
     use super::*;
 
     fn shared(bytes: &[u8], trust: Trust) -> Result<Arc<Document<'static>>> {
-        shared_marked(bytes, mark_of(bytes, trust, false))
+        shared_marked(bytes, mark_of(bytes, trust, false, &[]))
     }
 
     fn bytes(fixture: &str) -> Vec<u8> {
@@ -132,29 +135,29 @@ mod tests {
     #[test]
     fn cached_reuses_bundled_document_across_reopens_and_keeps_facts() {
         let one = bytes(include_str!("../../tests/fixtures/nested-lists.txt"));
-        let first = cached(&one, Trust::App, false).unwrap();
+        let first = cached(&one, Trust::App, false, &[]).unwrap();
         let ptr = Arc::as_ptr(&first);
         let facts_ptr = first.facts() as *const _;
         assert!(first.facts().blend_paths.is_empty() || first.facts().blend_paths.len() == first.tree.nodes.len());
         drop(first);
-        let again = cached(&one, Trust::App, false).unwrap();
+        let again = cached(&one, Trust::App, false, &[]).unwrap();
         assert_eq!(Arc::as_ptr(&again), ptr);
         assert_eq!(again.facts() as *const _, facts_ptr);
-        let limited = cached(&one, Trust::User, false).unwrap();
+        let limited = cached(&one, Trust::User, false, &[]).unwrap();
         assert_ne!(Arc::as_ptr(&limited), ptr);
     }
 
     #[test]
     fn rules_leave_the_view_and_the_sources_of_a_page_behind() {
         let one = bytes(include_str!("../../tests/fixtures/nested-lists.txt"));
-        let page = cached(&one, Trust::App, false).unwrap();
-        let rules = cached(&one, Trust::App, true).unwrap();
+        let page = cached(&one, Trust::App, false, &[]).unwrap();
+        let rules = cached(&one, Trust::App, true, &[]).unwrap();
         assert!(page.tree.nodes.len() > 1);
         assert_eq!((rules.tree.nodes.len(), rules.root), (1, crate::model::NodeId(0)));
         assert!(rules.tree.properties.is_empty() && rules.sources.is_empty() && rules.meta.is_none());
         assert_eq!(format!("{:?}", rules.program.instructions), format!("{:?}", page.program.instructions));
         assert_eq!(format!("{:?}", rules.program.operations), format!("{:?}", page.program.operations));
         assert_eq!((rules.slots.len(), rules.handlers.len()), (page.slots.len(), page.handlers.len()));
-        assert!(Arc::ptr_eq(&rules, &cached(&one, Trust::App, true).unwrap()));
+        assert!(Arc::ptr_eq(&rules, &cached(&one, Trust::App, true, &[]).unwrap()));
     }
 }

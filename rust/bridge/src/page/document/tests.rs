@@ -1,6 +1,6 @@
 use super::*;
 use loom_compiler::{
-    Document as Source, Node, NodeKind, Options, Prop, PropValue, Trust, Value, compile,
+    Action, ActionOp, BinaryOp, Builtin, Document as Source, Expr, Instr, Node, NodeKind, Options, Prop, PropValue, Trust, Value, compile,
     libraries::Libraries,
 };
 use std::collections::BTreeSet;
@@ -390,15 +390,42 @@ fn a_plan_is_the_list_of_the_only_binding_of_a_stack() {
 }
 
 #[test]
-fn nodes_tell_which_of_them_declare_a_background() {
-    use super::node_facts::DECLARES_BACKGROUND;
-    let nodes = compiled(r##"
-VStack {
-    Rect().background("#ff0000")
-    Rect().hoverColor("#ff0000")
-    Rect().pressColor("#ff0000")
-    Rect().tint("#ff0000")
-}
-"##).nodes;
-    assert_eq!(using(&nodes, DECLARES_BACKGROUND).len(), 3);
+fn a_document_names_its_calls_fields_and_the_actions_that_only_send_an_event() {
+    use super::host_lists::{calls, fields, sole_events, source_calls};
+    let mut source = compiled("Text(\"a\")");
+    let text = |value: &str| Instr::Push(Value::from(value));
+    source.functions = vec!["network.get".into(), "socket.connect".into()];
+    source.exprs = [
+        vec![text("https://a.example")],
+        vec![text("https://"), text("b.example"), Instr::Concat(2)],
+        vec![text("c"), text("d"), Instr::Binary(BinaryOp::Add)],
+        vec![text("e"), Instr::Call(Builtin::Upper, 1)],
+        vec![Instr::Push(Value::Int(7))],
+        vec![Instr::Push(Value::Null), Instr::Field("peerId".into()), Instr::Field("peerId".into())],
+    ]
+    .map(Expr::new)
+    .into();
+    let host = |argument| ActionOp::Host { function: 0, args: vec![argument] };
+    let emit = |name: &str| ActionOp::Emit { name: name.into(), args: vec![] };
+    let when = |then, otherwise| ActionOp::IfElse { cond: 4, then, otherwise };
+    let action = |ops| Action { ops, overlap: Default::default() };
+    source.actions = vec![
+        action(vec![host(0), when(vec![host(1), ActionOp::Animate { duration: 1, curve: None, ops: vec![host(2)] }], vec![host(3), host(4)])]),
+        action(vec![emit("menu")]),
+        action(vec![when(vec![emit("menu")], vec![])]),
+        action(vec![when(vec![emit("menu")], vec![emit("other")])]),
+        action(vec![emit("menu"), emit("menu")]),
+        action(vec![]),
+    ];
+    let bytes = source.encoded().unwrap();
+    let document = decode(&bytes, DecodeProfile::Bundled).unwrap();
+    let mut found = calls(&document);
+    found.sort();
+    let known = |value: &str| (0, Some(value.to_string()));
+    assert_eq!(found, [(0, None), (0, None), known("cd"), known("https://a.example"), known("https://b.example")]);
+    assert!(source_calls(&document).is_empty());
+    let name = |id: u32| document.constants.string(loom_runtime::model::StringId(id));
+    assert_eq!(fields(&document).into_iter().map(name).collect::<Vec<_>>(), [Some("peerId")]);
+    let menu = Some("menu");
+    assert_eq!(sole_events(&document).into_iter().map(name).collect::<Vec<_>>(), [None, menu, menu, None, None, None]);
 }

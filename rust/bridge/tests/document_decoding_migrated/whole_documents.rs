@@ -505,3 +505,52 @@ fn broken_short_circuits_are_refused() {
         assert_eq!(failure(&broken.encoded().unwrap()).0, message, "{op:?}");
     }
 }
+
+#[test]
+fn a_table_of_shapes_with_a_wrong_number_is_refused() {
+    let source = r#"
+state items = [["b": 1, "a": 2]]
+Text("\(items[0].a)")
+"#;
+    let valid = compiled(source, Trust::User).encoded().unwrap();
+    assert!(read_within(&valid, standard()).is_ok());
+    let table = BinaryPrefix::read(&valid, standard()).unwrap().end();
+    assert_eq!(valid[table..table + 2], [1, 2]);
+    let mut unsorted = valid.clone();
+    unsorted.swap(table + 2, table + 3);
+    let changed = |place: usize, byte| {
+        let mut bytes = valid.clone();
+        bytes[table + place] = byte;
+        bytes
+    };
+    for (name, bytes) in [
+        ("unsorted", unsorted),
+        ("empty", changed(1, 0)),
+        ("out of range", changed(2, 0x7f)),
+        ("huge", changed(0, 0x7f)),
+    ] {
+        assert!(read_within(&bytes, standard()).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn a_page_from_an_old_file_is_the_same_page_and_is_written_as_a_new_one() {
+    let source = r#"meta presentation = "modal"
+state items = [["id": 1, "name": "a"], ["id": 2, "name": "b"]]
+VStack { for it in items key it.id { Text(it.name) } }"#;
+    let page = compiled(source, Trust::User);
+    let new = page.encoded().unwrap();
+    assert_eq!(new[4], 6);
+    let files: [(u8, &[u8]); 2] = [
+        (4, include_bytes!("../fixtures/rows-4.loom")),
+        (5, include_bytes!("../fixtures/rows-5.loom")),
+    ];
+    for (version, old) in files {
+        assert_eq!(old[4], version);
+        let found = read(&decode(old, DecodeProfile::Standard).unwrap());
+        assert_same(&found, &page, &format!("version {version}"));
+        let presentation = found.meta.iter().find(|(key, _)| ***key == *"presentation");
+        assert_eq!(presentation.map(|(_, value)| value), Some(&Value::from("modal")));
+        assert_eq!(found.encoded().unwrap(), new);
+    }
+}

@@ -109,9 +109,8 @@ public final class LoomFunctionHost: LoomRules {
     public init(libraries: LoomLibraries, environment: LoomEnvironment? = nil, text: TextMeasurer? = nil) {
         registry = libraries
         measurer = text
-        let blank = Document(title: "", state: [], linked: [], actions: [], nodes: [Node(kind: .spacer)], root: 0,
-                             functions: [], handlers: [], sources: [], meta: [:], vectors: [])
-        super.init(blank, blank, environment, [:], nil, .app, nil)
+        let blank = Document()
+        super.init(blank, environment, [:], nil, .app, nil)
         pageSession?.text = text
     }
 

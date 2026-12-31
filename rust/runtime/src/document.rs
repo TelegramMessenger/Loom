@@ -335,6 +335,31 @@ impl Document<'_> {
         self.constants.vectors.clear();
     }
 
+    pub(crate) fn clear_root(&mut self, keys: &[u16]) {
+        use crate::layout::tree::Kind;
+        if keys.is_empty() {
+            return;
+        }
+        let tree = &mut self.tree;
+        let (mut pending, mut seen) = (vec![self.root], vec![false; tree.nodes.len()]);
+        while let Some(id) = pending.pop() {
+            let at = id.0 as usize;
+            if std::mem::replace(&mut seen[at], true) {
+                continue;
+            }
+            let node = &mut tree.nodes[at];
+            let kept: Vec<_> = node.properties.slice(&tree.properties).unwrap_or_default().iter()
+                .filter(|property| !keys.contains(&property.key)).copied().collect();
+            if kept.len() != node.properties.count as usize {
+                node.properties = TableRange { start: tree.properties.len() as u32, count: kept.len() as u32 };
+                tree.properties.extend(kept);
+            }
+            if matches!(Kind::from_code(node.kind), Some(Kind::Conditional | Kind::Bind)) {
+                pending.extend(node.children.slice(&tree.children).unwrap_or_default());
+            }
+        }
+    }
+
     pub fn into_owned(self) -> Document<'static> {
         Document {
             constants: self.constants.into_owned(),

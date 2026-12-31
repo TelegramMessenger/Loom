@@ -1692,6 +1692,11 @@ pub(crate) fn open_hosted(document: Option<&[u8]>, access: u32, config: Option<&
     open_with_facts(document, access, config, asker).answer
 }
 
+const OVER_A_WINDOW: &[u16] = &{
+    use loom_compiler::PropKey::*;
+    [Background as u16, Gradient as u16, Backdrop as u16, Shadow as u16, BorderColor as u16, BorderWidth as u16]
+};
+
 pub(crate) fn open_with_facts(
     document: Option<&[u8]>,
     access: u32,
@@ -1825,6 +1830,7 @@ pub(crate) fn open_with_facts(
                 };
                 let mut env = input::appearance(library.environment(), colors)?;
                 env.eager_rows = eager;
+                if rules == Some("overlay") { env.root_without = OVER_A_WINDOW; }
                 if let Some(limit) = limit { env = env.with_element_limit(limit)?; }
                 if let Some(scope) = scope { env = env.with_document_scope((*scope).clone()); }
                 if !snapshots.is_empty() {
