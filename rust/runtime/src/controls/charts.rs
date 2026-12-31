@@ -15,7 +15,8 @@ use crate::{
         legend::{self, Shown},
         page::{PageLayout, TextHost},
         shapes,
-        tree::{Kind as Element, Tree},
+        style::flag,
+        tree::{Kind as Element, Tree, NIL},
     },
     model::{Frame, Value},
     operations::character_count,
@@ -251,6 +252,20 @@ impl Charts {
             if !keeps.unwrap_or(false) {
                 self.chosen.remove(&element);
             }
+        }
+    }
+
+    pub(crate) fn cancel_hidden(&mut self, tree: &Tree) {
+        let Some(held) = &self.held else { return };
+        let mut element = match held.grip {
+            Grip::Strip { element, .. } | Grip::Chip { element, .. } | Grip::Gap(element) => element,
+        };
+        while element != NIL {
+            if !tree.is_live(element) || tree.style(element).has(flag::HIDDEN) {
+                self.held = None;
+                return;
+            }
+            element = tree.n(element).parent;
         }
     }
 
@@ -870,6 +885,7 @@ pub(super) fn route(
     if let Input::Hover { point, .. } = input.event {
         let hit = walk.first(&scene.tree, scene.root, point, |hit| {
             scene.targets.get(hit.instance as usize).is_some_and(|t| t.control.kind == Kind::Chart)
+                && !super::batch::is_hidden(scene.tree.nodes, hit.instance)
         });
         let next = hit.and_then(|hit| {
             (!scene.targets[hit.instance as usize].control.busy)

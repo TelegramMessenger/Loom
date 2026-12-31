@@ -53,8 +53,26 @@ pub fn cost(f: Builtin, args: &[Value]) -> i64 {
     }
 }
 
-fn clusters(text: &str) -> Vec<&str> {
-    text::clusters(text).into_iter().map(|(s, e)| &text[s as usize..e as usize]).collect()
+fn reversed(text: &Rc<str>) -> Value {
+    if text.len() > STRING_LIMIT {
+        return Value::Null;
+    }
+    if loom_strings::character_length(text) == text.len() {
+        return Value::String(text.clone());
+    }
+    if text::simple(text) {
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.reverse();
+        return std::str::from_utf8(&bytes).map_or(Value::Null, Value::string);
+    }
+    let ranges = text::clusters(text);
+    text::scratch(|out| {
+        out.reserve(text.len());
+        for (start, end) in ranges.into_iter().rev() {
+            out.push_str(&text[start as usize..end as usize]);
+        }
+        Value::string(out)
+    })
 }
 
 pub(crate) fn upper(text: &str) -> String {
@@ -169,7 +187,7 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
             Value::LongList(l) => l.len.min(i64::MAX as u64) as i64,
             _ => 0,
         }),
-        Utf16 => Value::Int(a0.text().encode_utf16().count() as i64),
+        Utf16 => Value::Int(loom_strings::utf16_count(&a0.as_text()) as i64),
         Str => match a0 {
             Value::String(s) if s.len() <= STRING_LIMIT => a0.clone(),
             Value::String(_) => Value::Null,
@@ -338,7 +356,7 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
         Sum => sum(args, a0, a1),
         Sort => sort(args, a0, a1),
         Reverse => match a0 {
-            Value::String(s) => string(clusters(s).into_iter().rev().collect()),
+            Value::String(s) => reversed(s),
             _ => Value::list(a0.as_list().unwrap_or(&[]).iter().rev().cloned().collect()),
         },
         Slice => {
@@ -732,6 +750,25 @@ mod tests {
     }
 
     #[test]
+    fn utf16_length_counts_across_block_edges_and_coerces_values() {
+        for prefix in [0, 61, 62, 63, 64] {
+            for suffix in ["", "ñ", "日", "🪺"] {
+                let text = "z".repeat(prefix) + suffix;
+                assert_eq!(call(Utf16, &[s(&text)]), Int(text.encode_utf16().count() as i64), "{text:?}");
+            }
+        }
+        for (value, text) in [
+            (Null, ""),
+            (Value::Bool(false), "false"),
+            (Int(-42), "-42"),
+            (Double(3.125), "3.125"),
+            (list(&[s("🪺")]), "[🪺]"),
+        ] {
+            assert_eq!(call(Utf16, &[value]), Int(text.encode_utf16().count() as i64), "{text:?}");
+        }
+    }
+
+    #[test]
     fn substring_cuts_titles_at_character_boundaries() {
         let title = s("👩‍💻e\u{301}\r\n東京");
         for (from, to, expected) in [(0, 1, "👩‍💻"), (1, 3, "e\u{301}\r\n"), (3, 99, "東京"), (2, 1, ""), (8, 9, "")] {
@@ -758,6 +795,24 @@ mod tests {
         let over_limit = [s("x"), Int((STRING_LIMIT / 2 + 1) as i64), s("é")];
         assert_eq!(call(PadStart, &over_limit), Null);
         assert_eq!(call(PadEnd, &over_limit), Null);
+    }
+
+    #[test]
+    fn reverse_keeps_the_original_graphemes_whole() {
+        for (text, expected) in [
+            ("", ""),
+            ("abc 123", "321 cba"),
+            ("a\r\nb", "b\r\na"),
+            ("👩‍💻", "👩‍💻"),
+            ("a\r\n👩‍💻e\u{301}", "e\u{301}👩‍💻\r\na"),
+            (concat!("🇨🇦", "🇺"), concat!("🇺", "🇨🇦")),
+        ] {
+            assert_eq!(call(Reverse, &[s(text)]), s(expected), "{text:?}");
+        }
+        let mut text = "é".repeat(STRING_LIMIT / 2);
+        assert_eq!(call(Reverse, &[s(&text)]).as_str(), Some(text.as_str()));
+        text.push('x');
+        assert_eq!(call(Reverse, &[s(&text)]), Null);
     }
 
     #[test]

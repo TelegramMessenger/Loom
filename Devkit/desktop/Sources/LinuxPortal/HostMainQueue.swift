@@ -12,10 +12,6 @@ enum HostMainQueue {
     }
 }
 
-extension PortalFilePanels {
-    convenience init(bus: PortalBus) { self.init(bus: bus, deliver: HostMainQueue.async) }
-}
-
 final class CapturePermissionsWithoutPortal: PlatformCapturePermissions {
     private let camera: PlatformCapturePermissions
 
@@ -31,8 +27,4 @@ final class CapturePermissionsWithoutPortal: PlatformCapturePermissions {
 
 extension PortalCapturePermissions {
     convenience init(bus: PortalCameraBus) { self.init(bus: bus, deliver: HostMainQueue.async) }
-}
-
-extension PortalAppearance {
-    convenience init(bus: PortalAppearanceBus) { self.init(bus: bus, deliver: HostMainQueue.async) }
 }

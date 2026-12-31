@@ -4,14 +4,13 @@ import HostInput
 import PlatformLinux
 import PlatformServices
 
-public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus, PortalProxyBus, PortalContrastBus, PortalScreenCastBus, @unchecked Sendable {
-    private static let shared = HostPortalBus()
+public final class HostPortalBus: PortalWorkspaceBus, PortalInhibitBus, PortalCameraBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus, PortalProxyBus, PortalScreenCastBus, @unchecked Sendable {
+    static let shared = HostPortalBus()
 
     private let lock = NSLock()
     private let post: ((UInt32) -> Void)?
     private var name = ""
     private var isConnected = false
-    private var hasHighContrast = false
     private let replies = HostReplies<LoomPortalEvent>()
     private let events = HostEventObservers<LoomPortalEvent>()
     private let settings = HostEventObservers<LoomPortalEvent>()
@@ -27,12 +26,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalInhibitBu
 
     public var uniqueName: String { lock.withLock { name } }
     public var observationCount: Int { events.count }
-    var highContrast: Bool { lock.withLock { hasHighContrast } }
     var pendingReplyCount: Int { replies.count }
-
-    public func onResponse(handle: String, _ handler: @escaping (PortalFileChooserResponse) -> Void) -> PlatformObservation {
-        events.add { if $0.kind == .chosen, $0.string == handle { handler(PortalFileChooserResponse(code: $0.code, uris: $0.texts)) } }
-    }
 
     public func onResponse(handle: String, _ handler: @escaping (UInt32) -> Void) -> PlatformObservation {
         events.add { if $0.kind == .answered, $0.string == handle { handler($0.code) } }
@@ -76,28 +70,6 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalInhibitBu
         return observation
     }
 
-    public func send(_ request: PortalFileChooserRequest, reply: @escaping (String?) -> Void) {
-        askHandle(reply) { id in
-            let rows = request.options.flatMap { name, option -> [(LoomPortalOptionKind, String, String, Bool)] in
-                switch option {
-                case let .string(text): [(.text, name, text, false)]
-                case let .flag(on): [(.flag, name, "", on)]
-                case let .path(bytes): [(.path, name, String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self), false)]
-                case let .filters(filters):
-                    filters.flatMap { [(.filter, $0.name, "", false)] + $0.rules.map {
-                        switch $0 { case let .glob(p): (.glob, "", p, false); case let .mimeType(t): (.mimeType, "", t, false) }
-                    } }
-                }
-            }
-            func sendOptions(_ options: [LoomPortalOption]) {
-                guard options.count < rows.count else { return loom_portal_post(id, request.method.rawValue, request.parent, request.title, options, options.count) }
-                let row = rows[options.count]
-                row.1.withCString { name in row.2.withCString { sendOptions(options + [LoomPortalOption(kind: row.0, name: name, text: $0, flag: row.3)]) } }
-            }
-            sendOptions([])
-        }
-    }
-
     public func inhibitIdle(token: String, reason: String, reply: @escaping (String?) -> Void) { askHandle(reply) { loom_portal_inhibit($0, token, reason) } }
     public func accessCamera(token: String, reply: @escaping (String?) -> Void) { askHandle(reply) { loom_portal_access_camera($0, token) } }
     public func makeGlobalShortcuts(sessionEvents: DesktopSessionEvents) -> PortalGlobalShortcuts { PortalGlobalShortcuts(bus: self, sessionEvents: sessionEvents, deliver: HostMainQueue.async) }
@@ -122,18 +94,10 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalInhibitBu
         ask({ reply($0.code == 0 ? .proxies($0.texts) : $0.code == 1 ? .missing : .failed) }) { loom_portal_proxies($0, uri) }
     }
 
-    public func read(_ reply: @escaping (PortalAppearanceSnapshot?) -> Void) {
-        ask({
-            let a = $0.appearance
-            reply($0.code == 0 ? PortalAppearanceSnapshot(colorScheme: Int(a.color_scheme), accentColor: a.has_accent ? PortalRGB(red: a.red, green: a.green, blue: a.blue) : nil, enableAnimations: !a.reduced_motion) : nil)
-        }) { loom_portal_appearance($0) }
+    func observeAppearance(_ handler: @escaping () -> Void) -> PlatformObservation {
+        settings.add { if $0.kind == .appearanceChanged { handler() } }
     }
 
-    public func observe(_ handler: @escaping (PortalAppearanceSignal) -> Void) -> PlatformObservation {
-        settings.add { if $0.kind == .appearanceChanged { handler(.changed) } else if $0.kind == .appearanceLost { handler(.invalidated) } }
-    }
-
-    func observeContrast(_ handler: @escaping () -> Void) -> PlatformObservation { settings.add { if $0.kind == .contrastChanged { handler() } } }
     public func close(handle: String) { loom_portal_close(handle) }
     public func close(request: String) { loom_portal_close(request) }
     public func close(session: String) { loom_portal_close(session) }
@@ -172,7 +136,6 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalInhibitBu
         switch event.kind {
         case .connected: lock.withLock { (name, isConnected) = (event.string, true) }
         case .replied: replies.answer(event.id, event)
-        case .contrastChanged: lock.withLock { hasHighContrast = event.code == 1 }; settings.notify(event)
         case .lost:
             let pending = lock.withLock {
                 isConnected = false
@@ -182,7 +145,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalInhibitBu
             let failed = Self.failedEvent()
             pending.forEach { $0(failed) }
             if !pending.isEmpty { HostMainQueue.wake() }
-        case .lowMemory, .appearanceChanged, .networkChanged, .appearanceLost: settings.notify(event)
+        case .lowMemory, .appearanceChanged, .networkChanged: settings.notify(event)
         default: events.notify(event)
         }
     }
@@ -223,6 +186,83 @@ public final class HostLocation: PlatformLocation {
         case 1: return .failure(.denied)
         case 2: return .failure(.disabled)
         default: return .failure(.unavailable)
+        }
+    }
+}
+
+enum HostFilePanels {
+    static func make(
+        bus: HostPortalBus,
+        deliver: @escaping (@escaping () -> Void) -> Void = HostMainQueue.async,
+        cancel: @escaping (UInt32) -> Void = loom_portal_cancel
+    ) -> DesktopFilePanels {
+        func safe(_ text: String?) -> String {
+            text.flatMap { $0.utf8.contains(0) ? nil : $0 } ?? ""
+        }
+        func start<Value>(
+            save: Bool, multiple: Bool, directory: Bool, host: PlatformPanelHost,
+            title: String?, prompt: String?, folder: URL?, name: String, filters: String,
+            panel: DesktopFilePanel<Value>,
+            map: @escaping (LoomPortalEvent) -> PlatformPanelResult<Value>
+        ) {
+            let modal: Bool = switch host { case .floating, .above: false; case .sheet, .modal: true }
+            let parent: String = if case let .sheet(window) = host, let window = window as? PortalParentWindow { safe(window.portalIdentifier) } else { "" }
+            let id = bus.ask({ event in panel.complete(map(event)) }) { id in
+                loom_portal_dialog(id, save, modal, multiple, directory, parent, safe(title), safe(prompt), safe(folder?.absoluteString), name.replacingOccurrences(of: "\0", with: "_"), filters)
+            }
+            if let id {
+                panel.setCancelHandler { [weak bus] in
+                    if bus?.cancelReply(id) == true { cancel(id) }
+                }
+            }
+        }
+        return DesktopFilePanels(
+            deliver: deliver,
+            observeParentClose: { ($0 as? PortalParentWindow)?.observeClose($1) },
+            startOpen: { request, host, panel in
+                let directory = request.canChooseDirectories && !request.canChooseFiles
+                let filters = encodeFilters(directory: directory, extensions: request.allowedFileExtensions, contentTypes: request.allowedContentTypeIdentifiers)
+                start(save: false, multiple: request.allowsMultipleSelection, directory: directory, host: host,
+                      title: request.message, prompt: request.prompt, folder: request.directoryURL, name: "", filters: filters, panel: panel) {
+                    filesResult(from: $0, isDirectory: directory)
+                }
+            },
+            startSave: { request, host, panel in
+                let filters = encodeFilters(directory: false, extensions: request.allowedFileExtensions, contentTypes: nil)
+                start(save: true, multiple: false, directory: false, host: host,
+                      title: request.message, prompt: request.prompt, folder: request.directoryURL, name: request.nameFieldStringValue, filters: filters, panel: panel) {
+                    fileResult(from: $0)
+                }
+            }
+        )
+    }
+
+    static func encodeFilters(directory: Bool, extensions: [String]?, contentTypes: [String]?) -> String {
+        guard !directory else { return "" }
+        if let extensions {
+            return extensions.filter { !$0.contains("\n") && !$0.utf8.contains(0) }.map { "e:" + $0 }.joined(separator: "\n")
+        }
+        if let contentTypes {
+            return contentTypes.map { $0.contains("\n") || $0.utf8.contains(0) ? "t:invalid" : "t:" + $0 }.joined(separator: "\n")
+        }
+        return ""
+    }
+
+    static func filesResult(from event: LoomPortalEvent, isDirectory: Bool) -> PlatformPanelResult<[URL]> {
+        switch event.code {
+        case 0:
+            let urls = event.texts.map { URL(fileURLWithPath: $0, isDirectory: isDirectory) }
+            return urls.isEmpty ? .failed : .chosen(urls)
+        case 1: return .cancelled
+        default: return .failed
+        }
+    }
+
+    static func fileResult(from event: LoomPortalEvent) -> PlatformPanelResult<URL> {
+        switch filesResult(from: event, isDirectory: false) {
+        case let .chosen(urls): return urls.count == 1 ? .chosen(urls[0]) : .failed
+        case .cancelled: return .cancelled
+        case .failed: return .failed
         }
     }
 }

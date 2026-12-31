@@ -40,7 +40,6 @@
     "Affine.swift": "transforms",
     "Announcements.swift": "words that the app says to a screen reader",
     "Backdrop.swift": "backdrop blur",
-    "Blend.swift": "blend modes",
     "Canvas.swift": "GPUI display list",
     "Clock.swift": "time of a drawn document",
     "CursorName.swift": "cursors of the host",
@@ -77,7 +76,6 @@
     "RoundedClip.swift": "rounded clips",
     "RustHostedPage.swift": "a page with state and handlers, laid out and drawn by the Rust engine",
     "RowReplay.swift": "replays drawn rows",
-    "SampledImages.swift": "nearest and scaled sampling",
     "ScreenAudio.swift": "what the sounds of a document ask their view",
     "ScreenControls.swift": "what tests and tools do in a view of Linux and Windows",
     "ScreenParts.swift": "what a document is opened with",
@@ -87,8 +85,6 @@
     "ShaderFill.swift": "shader fills",
     "ShaderInputs.swift": "shader textures",
     "Shot.swift": "the clock of --shot",
-    "Specks.swift": "dust dots",
-    "Stroke.swift": "stroke outlines",
     "SystemColors.swift": "colours of the system",
     "SystemDisplay.swift": "display settings of the system",
     "TextShaper.swift": "text shaping of the host",
@@ -98,14 +94,12 @@
     "ValueFields.swift": "fields of a record",
     "Vector.swift": "vector paths",
     "VectorClip.swift": "clips of SVG pictures",
-    "VectorOverlap.swift": "overlaps in SVG pictures",
     "VectorPicture.swift": "SVG pictures",
     "WindowInput.swift": "mouse buttons and modifiers of the host"
   },
   "controls": [
     "Access.swift",
     "Animations.swift",
-    "BoxLook.swift",
     "BusySpeech.swift",
     "ChildScreens.swift",
     "CodeDigits.swift",
@@ -173,7 +167,6 @@
     "Tokens.swift",
     "Tooltips.swift",
     "Wallpaper.swift",
-    "TextCut.swift",
     "EditorAccess.swift"
   ]
 }

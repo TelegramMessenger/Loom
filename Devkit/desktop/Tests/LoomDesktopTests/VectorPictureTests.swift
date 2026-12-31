@@ -21,10 +21,6 @@ final class VectorPictureTests: XCTestCase {
     private let sides = "<rect width='50' height='100' fill='red'/><rect x='50' width='50' height='100' fill='red'/>"
     private let rows = "<rect width='100' height='50' fill='red'/><rect y='50' width='100' height='50' fill='red'/>"
 
-    private func needsPicture(_ body: String, at t: Affine = .scale(2, 2), tinted: Bool = false) throws -> Bool {
-        try LoomSVG.compile("<svg viewBox='0 0 100 100'>\(shades)\(body)</svg>").vector.content.needsPicture(at: t, tinted: tinted)
-    }
-
     private func shot(_ body: String, size: (Int, Int) = (100, 100), _ modifiers: String = "") throws -> Data {
         let svg = "<svg viewBox='0 0 100 100' preserveAspectRatio='none'>\(shades)\(body)</svg>"
         let source = "ZStack { Svg(\"\"\"\(svg)\"\"\").frame(width: \(size.0), height: \(size.1))\(modifiers) }.frame(width: 200, height: 100)"
@@ -33,7 +29,6 @@ final class VectorPictureTests: XCTestCase {
 
     func testBlurAndShadowsArePainted() throws {
         func painted(_ body: String) throws -> (Int, Int) -> [UInt8] {
-            XCTAssertTrue(try needsPicture(body), body)
             let vector = try LoomSVG.compile("<svg viewBox='0 0 40 40'>\(body)</svg>").vector
             let bgra = try XCTUnwrap(vector.pixels(width: 80, height: 80, current: Ink(0, 0, 0, 1)), body)
             return { x, y in Array(bgra[(y * 80 + x) * 4..<(y * 80 + x) * 4 + 4]) }
@@ -88,20 +83,6 @@ final class VectorPictureTests: XCTestCase {
         XCTAssertEqual(pixel(both, 99, 700), pixel(first, 99, 700))
     }
 
-    func testTheMarginLeavesRoomForTheEffect() {
-        XCTAssertEqual(PictureFrame.margin(1024, around: CGSize(width: 40, height: 40)), 64)
-        XCTAssertEqual(PictureFrame.margin(130.2, around: CGSize(width: 192, height: 177)), 131)
-        XCTAssertEqual(PictureFrame.margin(0, around: CGSize(width: 40, height: 40)), 0)
-        XCTAssertEqual(PictureFrame.margin(9, around: CGSize(width: 2900, height: 2900)), 0)
-        for (width, height) in [(1500, 1500), (1700, 1700), (2000, 2000), (4000, 900), (4096, 10), (2048, 2047)] {
-            let margin = PictureFrame.margin(1024, around: CGSize(width: width, height: height))
-            XCTAssertGreaterThanOrEqual(margin, 0)
-            XCTAssertLessThanOrEqual((width + 2 * margin) * (height + 2 * margin), max(VectorEffectBudget.largestGroup, width * height))
-            if width * height > VectorEffectBudget.largestGroup { XCTAssertEqual(margin, 0) }
-            XCTAssertLessThanOrEqual(max(width, height) + 2 * margin, 4096)
-        }
-    }
-
     func testABlurInsideOfABlurReachesTheFrame() throws {
         let wide = "<rect x='-80' y='-80' width='260' height='260' fill='red'"
         XCTAssertEqual(try shot("<g filter='blur(6px)'>\(wide) filter='blur(8px)'/></g>"), try shot("\(wide)/>"))
@@ -148,43 +129,9 @@ final class VectorPictureTests: XCTestCase {
         XCTAssertEqual(Array(bgra[(15 * 20 + 15) * 4..<(15 * 20 + 15) * 4 + 4]), [0, 0, 0, 0])
     }
 
-    func testPlainDrawingsArePaintedDirectly() throws {
-        for body in ["<circle cx='50' cy='50' r='40' fill='red' stroke='blue' stroke-width='4'/>",
-                     "<rect width='100' height='50' fill='url(#across)'/>",
-                     "<g clip-path='url(#box)'><rect width='100' height='100' fill='red'/><rect width='50' height='50'/></g>",
-                     "<rect width='100' height='100' fill='red' clip-path='url(#circle)'/>",
-                     "<g opacity='.5'><rect width='40' height='40'/><rect x='50' width='40' height='40'/></g>",
-                     "<rect width='40' height='40' opacity='.5'/>"] {
-            XCTAssertFalse(try needsPicture(body), body)
-        }
-    }
-
-    func testDrawingsTheHostCannotPaintDirectlyBecomePictures() throws {
-        for body in ["<rect width='100' height='100' fill='url(#round)'/>",
-                     "<rect width='100' height='100' fill='url(#mirrored)'/>",
-                     "<rect width='100' height='20' fill='url(#leaning)'/>",
-                     "<path d='M0 50 H100 V60' stroke='url(#round)' stroke-width='4' fill='none'/>",
-                     "<g clip-path='url(#circle)'><rect width='100' height='100' fill='red'/><rect width='50' height='50'/></g>",
-                     "<g opacity='.5'><rect width='60' height='40'/><rect x='50' width='40' height='40'/></g>",
-                     "<rect x='10' y='10' width='60' height='40' stroke='red' stroke-width='4' opacity='.5'/>"] {
-            XCTAssertTrue(try needsPicture(body), body)
-        }
-        XCTAssertFalse(try needsPicture("<rect width='100' height='100' fill='url(#leaning)'/>"))
-        XCTAssertTrue(try needsPicture("<rect width='100' height='100' fill='url(#leaning)'/>", at: .scale(2, 1)))
-        let stroke = "<path d='M10 10 H90' stroke='red' stroke-width='4'/>"
-        XCTAssertFalse(try needsPicture(stroke, at: Affine.scale(2, 2).then(.rotation(1))))
-        XCTAssertTrue(try needsPicture(stroke, at: .scale(2, 1)))
-    }
-
-    func testATintNeedsAPictureOnlyForATranslucentGradient() throws {
-        XCTAssertFalse(try needsPicture("<rect width='100' height='100' fill='url(#round)'/>", tinted: true))
-        XCTAssertTrue(try needsPicture("<rect width='100' height='100' fill='url(#clear)'/>", tinted: true))
-    }
-
     func testATintedTranslucentGradientKeepsItsAlphaThroughAClip() throws {
         let body = "<rect width='100' height='100' fill='url(#clear)' clip-path='url(#circle)'/>"
         let opaque = body.replacingOccurrences(of: "#clear", with: "#across")
-        XCTAssertTrue(try needsPicture(body, tinted: true))
         XCTAssertNotEqual(try shot(body, ".tint(\"red\")"), try shot(opaque, ".tint(\"red\")"))
     }
 
@@ -196,7 +143,6 @@ final class VectorPictureTests: XCTestCase {
 
     func testAClipCannotFillAHoleInItsSourcePath() throws {
         let hole = "<path d='M0 0 H100 V100 H0 Z M5 5 H95 V95 H5 Z' fill-rule='evenodd' fill='red' clip-path='url(#circle)'/>"
-        XCTAssertTrue(try needsPicture(hole))
         XCTAssertEqual(try shot(hole), try shot(""))
     }
 
@@ -208,9 +154,6 @@ final class VectorPictureTests: XCTestCase {
             let cutout = "<rect x='10.25' y='10.25' width='79.5' height='79.5' fill='red' clip-path='url(#ring)'/>"
             let silhouette = "<path d='\(ring)' fill-rule='\(rule)' fill='red'/>"
             let partial = "<rect x='50' y='10.25' width='39.75' height='79.5' fill='red' clip-path='url(#ring)'/>"
-            XCTAssertFalse(try needsPicture(clip + cutout), rule)
-            XCTAssertTrue(try needsPicture(clip + cutout + swatch), rule)
-            XCTAssertTrue(try needsPicture(clip + partial), rule)
             let expected = try shot(silhouette + swatch)
             XCTAssertEqual(try shot(clip + cutout + swatch), expected, rule)
             XCTAssertNotEqual(try shot(clip + partial + swatch), expected, rule)
@@ -232,13 +175,6 @@ final class VectorPictureTests: XCTestCase {
         XCTAssertNotEqual(try shot("<g opacity='.5'>\(two)</g>"), try shot(two))
     }
 
-    func testStrokeReachUsesSharedSqrtTwoLimit() throws {
-        let separated = "<g opacity='.5'><path d='M10 10 H90' fill='none' stroke='red' stroke-width='10' stroke-linejoin='round'/><path d='M10 24.5 H90' fill='none' stroke='blue' stroke-width='10' stroke-linejoin='round'/></g>"
-        let touching = "<g opacity='.5'><path d='M10 10 H90' fill='none' stroke='red' stroke-width='10' stroke-linejoin='round'/><path d='M10 24 H90' fill='none' stroke='blue' stroke-width='10' stroke-linejoin='round'/></g>"
-        XCTAssertFalse(try needsPicture(separated, at: Affine()))
-        XCTAssertTrue(try needsPicture(touching, at: Affine()))
-    }
-
     func testAStretchedStrokeMatchesTheStretchedOutline() throws {
         let line = "<path d='M50 0 V100' stroke='red' stroke-width='10'/>", outline = "<path d='M45 0 H55 V100 H45 Z' fill='red'/>"
         XCTAssertEqual(try shot(line, size: (200, 50)), try shot(outline, size: (200, 50)))
@@ -254,16 +190,7 @@ final class VectorPictureTests: XCTestCase {
     func testADirectDrawingStaysInsideItsFrame() throws {
         let wide = "<rect x='-20' width='140' height='100' fill='red'/>"
         let exact = "<rect width='100' height='100' fill='red'/>"
-        XCTAssertFalse(try needsPicture(wide))
         XCTAssertEqual(try shot(wide), try shot(exact))
-    }
-
-    func testAContainedStrokeCanKeepDrawingDirectlyWhenTurned() throws {
-        let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
-        let svg = "<svg viewBox='0 0 100 100'><path fill='none' stroke='red' stroke-width='8' d='M25 25 H75'/></svg>"
-        let content = try LoomSVG.compile(svg).vector.content
-        XCTAssertTrue(content.fitsViewport(frame, at: Affine()))
-        XCTAssertFalse(content.fitsViewport(frame, at: .translation(0, -25)))
     }
 
     func testSvgStrokeTrimAndCapOverrideTheSourceStroke() throws {

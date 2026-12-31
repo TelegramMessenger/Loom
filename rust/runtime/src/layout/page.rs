@@ -106,10 +106,6 @@ impl PreviousHints {
         }
     }
 
-    fn is_unchanged(&self) -> bool {
-        matches!(self, Self::Changes(changes) if changes.is_empty())
-    }
-
     fn take(&mut self) -> Vec<f64> {
         match std::mem::replace(self, Self::new()) {
             Self::Full(old) => old,
@@ -129,9 +125,21 @@ pub(crate) struct Learned {
 
 impl Learned {
     fn take_previous_heights(&mut self, before: usize, count: usize) -> Vec<f64> {
-        let wide = self.edit.is_some_and(|edit| !self.in_place && !edit.is_local(before, count));
-        if wide && !self.previous_heights.is_unchanged() {
-            self.previous_heights.refresh(&mut self.facts.heights.clone());
+        if let PreviousHints::Changes(changes) = &self.previous_heights
+            && !changes.is_empty()
+            && let Some(edit) = self.edit
+        {
+            let wide = !self.in_place && !edit.is_local(before, count);
+            let heights = &self.facts.heights;
+            let cleared = changes.iter().any(|change| match change {
+                HintChange::Row(i, _) => heights[*i] < 0.,
+                HintChange::Range(range, old) => {
+                    !old.is_empty() && heights[range.start..range.new_end].iter().any(|&h| h < 0.)
+                }
+            });
+            if wide || cleared {
+                self.previous_heights.refresh(&mut heights.clone());
+            }
         }
         self.previous_heights.take()
     }
@@ -2296,6 +2304,7 @@ impl PageLayout {
             self.release();
             self.find_targets(session, kept)?;
         }
+        self.charts.cancel_hidden(&self.layout.tree);
         self.layout.tree.end_marks();
         self.dirty.some.clear();
         self.dirty.elements.clear();
