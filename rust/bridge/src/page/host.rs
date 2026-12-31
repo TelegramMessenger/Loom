@@ -68,7 +68,7 @@ const POSITION_KEY: u16 = 193;
 const ANIMATION_KEY: u16 = 43;
 const TRANSITION_KEY: u16 = 51;
 const HOSTED_MOTION_KEY: u16 = 0x3fff;
-const OWN_TEXT: [u16; 5] = [TEXT_KEY, 37, 67, 125, 244];
+const OWN_TEXT: [u16; 6] = [TEXT_KEY, 37, 67, 125, 244, 272];
 
 pub(super) fn is_inherited(key: u16) -> bool {
     matches!(key, 18 | 24 | 25 | 26 | 53 | 107 | 108 | 172 | 256)
@@ -441,7 +441,7 @@ impl Asker {
             && self.ask_with(SYMBOL_LOOKUP, &mut request.0, |reply| Some(reply == [1])) == Some(true)
     }
 
-    pub(super) fn image_dimensions(&self, name: &str) -> Option<[f64; 2]> {
+    pub(crate) fn image_dimensions(&self, name: &str) -> Option<[f64; 2]> {
         if name.is_empty() {
             return None;
         }

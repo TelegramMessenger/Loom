@@ -277,8 +277,18 @@ fn flat_await_sequence_honors_generated_action_budget() {
         build(&source(limit + 1), Trust::User)
             .unwrap_err()
             .to_string(),
-        "0:0: more than 4096 generated actions"
+        "4099:1: more than 4096 generated actions"
     );
+    for (body, line) in [
+        ("    for x in [1] { n += x }\n", 1370),
+        ("    if n > 0 { await api.fetch(1) }\n", 4100),
+        ("    withAnimation(1) { await api.fetch(1) }\n", 2051),
+    ] {
+        let source = format!("import api\nstate n = 0\non go() {{\n{}}}\nText(str(n))", body.repeat(limit + 1));
+        let error = build(&source, Trust::App).unwrap_err().to_string();
+        assert_eq!(error.split(':').next(), Some(line.to_string().as_str()), "{body}: {error}");
+        assert!(error.ends_with(": more than 4096 generated actions"), "{body}: {error}");
+    }
 }
 
 #[test]
@@ -336,6 +346,37 @@ fn a_declared_local_checks_the_value_it_waits_for() {
     ] {
         let source = page(local);
         assert_eq!(build(&source, Trust::App).err().map(|e| e.to_string()), None, "{source}");
+    }
+}
+
+#[test]
+fn a_loop_in_an_action_needs_a_list() {
+    let source = |items: &str| {
+        format!(
+            "state count: int = 2\nstate later = 0\nstate name: string = \"xy\"\nstate marks: [int]? = nil\nstate out: string = \"-\"\nfunc items(x: int) -> [int] = [x]\non go() {{\n    later = [7]\n    var rows = 0\n    rows = [8]\n    for x in {items} {{ out = out + str(x) }}\n}}\nText(out)"
+        )
+    };
+    for (items, expected) in [
+        ("count", "11:14: for needs a list, got int"),
+        ("count(name)", "11:14: for needs a list, got int"),
+        ("count + 1", "11:14: for needs a list, got int"),
+        ("5", "11:5: for needs a list, got int"),
+        ("1.5", "11:5: for needs a list, got double"),
+        ("true", "11:5: for needs a list, got bool"),
+    ] {
+        rejects(&source(items), expected);
+    }
+    for (items, expected) in [
+        ("[1, 2]", "-12"),
+        ("name", "-xy"),
+        ("marks", "-"),
+        ("later", "-7"),
+        ("rows", "-8"),
+        ("[rows][0]", "-8"),
+        ("items(count)", "-2"),
+        ("[\"a\": 1]", "-{key: a, value: 1}"),
+    ] {
+        shows(&source(items), expected);
     }
 }
 
@@ -716,5 +757,51 @@ async func take(x: int) { n = x }
     ] {
         let source = format!("{header}Button(\"Go\") {{\n    {body}\n}}\nText(str(n))");
         assert_eq!(build(&source, Trust::App).err().map(|e| e.to_string()), None, "{source}");
+    }
+}
+
+#[test]
+fn statements_after_a_return_are_checked() {
+    for (body, expected) in [
+        ("return\n    n = \"bad\"", "5:5: expected int, got string"),
+        ("return\n    missing = 1", "5:5: unknown state missing"),
+        ("return\n    api.ping(1)", "5:5: api.ping() takes 0 arguments"),
+        ("if n > 0 {\n        return\n        n = \"bad\"\n    }", "6:9: expected int, got string"),
+        ("return\n    return\n    n = \"bad\"", "6:5: expected int, got string"),
+    ] {
+        rejects(&format!("import api\nstate n: int = 0\non go() {{\n    {body}\n}}\nText(str(n))"), expected);
+    }
+    rejects(
+        "state n: int = 0\nasync func load() -> int { return 1 }\nasync func twice() -> int {\n    return await load()\n    n = \"bad\"\n}\nButton(\"Go\") { n = await twice() }\nText(str(n))",
+        "5:5: expected int, got string",
+    );
+    run("state n: int = 0\non go() {\n    n = 1\n    return\n    n = 2\n}\nText(str(n))", "go", |page| {
+        assert_eq!(language::state(page, "n"), loom_compiler::Value::Int(1));
+    });
+    let source = |tail: &str| format!("state n: int = 0\non go() {{\n    n = 1\n    return\n{tail}}}\nText(str(n))");
+    let compiled = |tail: &str| build(&source(tail), Trust::App).unwrap().encoded().unwrap();
+    assert_eq!(compiled("    n = 2\n    if n > 1 { n = 3 }\n"), compiled(""));
+}
+
+#[test]
+fn timer_inside_a_function_cannot_return_a_value() {
+    for source in [
+        "state n: int = 0\nasync func load() -> int {\n    after(0.1) {\n        return 42\n    }\n    return 1\n}\nButton(\"Go\") { n = await load() }\nText(str(n))",
+        "state n: int = 0\nasync func load() -> int {\n    after(0.1) {\n        return \"wrong\"\n    }\n    return 1\n}\nButton(\"Go\") { n = await load() }\nText(str(n))",
+        "state n: int = 0\nasync func load() -> int {\n    every(0.1) {\n        if n == 0 {\n            return 42\n        }\n    }\n    return 1\n}\nButton(\"Go\") { n = await load() }\nText(str(n))",
+        "state n: int = 0\nfunc run() {\n    after(0.1) {\n        return 1\n    }\n}\nButton(\"Go\") { run() }\nText(str(n))",
+    ] {
+        let err = build(source, Trust::App).err().map(|e| e.to_string());
+        assert!(
+            err.as_deref().is_some_and(|m| m.ends_with("only functions can return a value")),
+            "expected 'only functions can return a value' for:\n{source}\ngot: {err:?}"
+        );
+    }
+    for source in [
+        "state n: int = 0\nasync func load() -> int {\n    after(0.1) {\n        n = 1\n        return\n    }\n    return 2\n}\nButton(\"Go\") { n = await load() }\nText(str(n))",
+        "state n: int = 0\nfunc helper() -> int {\n    n = 2\n    return 42\n}\nasync func load() -> int {\n    after(0.1) {\n        helper()\n    }\n    return 1\n}\nButton(\"Go\") { n = await load() }\nText(str(n))",
+        "state n: int = 0\nfunc helper() -> int {\n    n = 2\n    return 42\n}\nButton(\"Go\") {\n    after(0.1) {\n        helper()\n    }\n}\nText(str(n))",
+    ] {
+        assert_eq!(build(source, Trust::App).err().map(|e| e.to_string()), None, "{source}");
     }
 }

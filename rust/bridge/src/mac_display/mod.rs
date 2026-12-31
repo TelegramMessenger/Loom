@@ -853,6 +853,7 @@ const THUMB_SHOWN: u32 = 1;
 const THUMB_SURFACE: u32 = 2;
 const THUMB_CLOSES: u32 = 4;
 const LIST_CONTENT: u32 = 1 << 22;
+const SCROLL_THUMB: u32 = 1 << 21;
 const PROGRESS_FILL: u32 = 1 << 30;
 const PROTECTED: u32 = 1 << 31;
 const ROW_PIN: u16 = 292;
@@ -2861,7 +2862,7 @@ impl Presenter {
                             let (mut shaped, mut simple) = (false, true);
                             for p in props.iter().filter(|p| p.action.is_none()) {
                                 if (24..=27).contains(&p.key) { font[usize::from(p.key - 24)] = p.value; }
-                                shaped |= matches!(p.key, 11 | 14 | 15 | 26..=28 | 54..=56 | 107 | 108 | 139 | 172 | 271)
+                                shaped |= matches!(p.key, 11 | 14 | 15 | 26..=28 | 54..=56 | 107 | 108 | 139 | 172 | 271 | 272)
                                     || p.key == 145 && p.value == Value::Bool(true);
                                 simple &= matches!(p.key, 0..=28 | 38..=48 | 57 | 111)
                                     || p.key == 145 && matches!(p.value, Value::Null | Value::Bool(false));
@@ -3536,6 +3537,23 @@ impl Presenter {
                 tree.add(fill_id, fill, fill_place);
             }
             if let Some(end) = end {
+                if item.kind == Kind::Scroll as u8 && let Step::Group { effect: Effect::Clip(shell), .. } = cmd.step
+                    && let Some((knob, color, clock)) = s.layout.native_scroller(cmd.element, shell.frame)
+                {
+                    let (site, id) = reserve(node.identity, SCROLL_THUMB)?;
+                    let mut style = Style { kind: 4, flags: 2, color, ..Style::default() };
+                    style.shell(knob);
+                    let mut operands = tree.take_operands();
+                    if let Some([start, duration]) = clock {
+                        style.flags |= 512 | 64;
+                        style.args[1..3].copy_from_slice(&[1., start]);
+                        operands.extend([7., 0., 2., start, duration, 0., 1.,
+                                         8., 0., 1., 0., 0., 1., 1.,
+                                         8., 1., 0., 0., 0., 1., 1.]);
+                    }
+                    tree.push_child(parent, id)?;
+                    tree.add(id, Node { identity: node.identity, instance: node.instance, style, operands, ..Node::default() }, site);
+                }
                 if node.style.kind == 4 && item.kind == Kind::Scroll as u8 && s.layout.groups_scrolled_rows(cmd.element) {
                     let (site, content) = reserve(node.identity, LIST_CONTENT)?;
                     let mut style = Style { kind: 5, flags: LIST_CONTENT, ..Style::default() };
@@ -4149,13 +4167,14 @@ fn direct_labels_request_the_measured_layout_only_for_styled_text() {
         Text("Wrapped").lineLimit(2)
         Text("Marked").markdown().selectable()
         Text("Centered").frame(height: 32)
+        Text("Part").glyphRange(0, 2)
     }"#), 1);
     let tree = crate::page::with_display(page, |s, labels| {
         labels.direct = true;
         Presenter::default().collect_frame(s, 2., &mut None, Some(labels))
     }).flatten().unwrap();
     let flags = tree.nodes.iter().filter(|(_, n)| n.style.kind == 9).map(|(_, n)| n.style.flags & SHAPED_TEXT != 0);
-    assert!(flags.eq([false, true, true, true, true, true]));
+    assert!(flags.eq([false, true, true, true, true, true, true]));
     assert!(crate::free(page));
 }
 

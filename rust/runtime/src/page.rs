@@ -2399,7 +2399,7 @@ impl<'doc> Page<'doc> {
         surface.renders_frames && surface.now > self.surface.now
             && matches!(last.event, Input::Wheel { phase: Phase::Changed, .. } | Input::Wheel { momentum: Phase::Changed, .. })
             && rules.iter().all(|input| matches!(input.event, Input::WheelRules { .. }
-                | Input::SwipeRules { .. } | Input::HostRests(_) | Input::HostBounces(_)))
+                | Input::SwipeRules { .. } | Input::HostRests(_) | Input::HostBounces(_) | Input::HostTrackpad(_)))
             && self.display.drawing().is_some_and(|scene| {
                 scene.only_repaints() && scene.repaint_due(self.surface.now, surface.now, true)
             })
@@ -5693,7 +5693,7 @@ impl<'doc> Page<'doc> {
                     redraws |= scene.let_titles_go(held, time);
                 }
                 redraws |= self.display.show_thumbs(interaction.controls.thumbs(surface.now));
-                let bar_changed = !self.layout.native_loops && bars != interaction.controls.bars;
+                let bar_changed = (!self.layout.native_loops || surface.host_row_tracks) && bars != interaction.controls.bars;
                 redraws |= bar_changed && (bars.shown != interaction.controls.bars.shown
                     || bars.scrolled.map(|b| b.0) != interaction.controls.bars.scrolled.map(|b| b.0));
                 for input in inputs {
@@ -6157,7 +6157,7 @@ impl<'doc> Page<'doc> {
         self.layout.follow_press(&self.session, surface.now)?;
         self.layout.follow_signs(&self.session, surface.now)?;
         let bars = self.interaction.as_mut().map(|state| &mut state.controls.bars);
-        self.layout.follow_scrollers(&self.session, bars.unwrap_or(&mut Default::default()), surface.now)?;
+        self.layout.follow_scrollers(&self.session, bars.unwrap_or(&mut Default::default()), surface.now, surface.host_row_tracks)?;
         if let Some(state) = &mut self.interaction
             && let Some(scene) = self.display.drawing_mut()
         {

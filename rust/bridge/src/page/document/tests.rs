@@ -225,8 +225,9 @@ fn mac_page_selection_uses_compiled_features_including_inactive_branches() {
     assert_eq!(exception("meta nativesFollowPaintOrder = false\nText(\"tabs\")"), None);
     assert_eq!(exception("Button(\"Close\") {}.glass(radius: 18, interactive: true)"), None);
     assert_eq!(exception(r#"HStack { Text("Rank") }.glass(radius: 10, look: "baked")"#), None);
-    assert_eq!(exception("meta host = \"Test.Host\"\nmeta containerBackground = \"card\"\nText(\"title\")"), Some(HostedContainer));
-    assert_eq!(exception("meta sections = \"tabs\"\nText(\"title\")"), Some(SectionControllers));
+    assert_eq!(exception("meta host = \"Test.Host\"\nmeta containerBackground = \"card\"\nText(\"title\")"), None);
+    assert_eq!(exception("meta sections = \"tabs\"\nText(\"title\")"), None);
+    assert_eq!(exception("Rect().rowPin(from: 1, to: 5, line: 8)"), None);
     assert_eq!(exception("state rows = [1]\nList { for r in rows key r { Text(\"row\") }.onMove { rows = [] } }"), None);
 }
 
@@ -431,4 +432,27 @@ fn a_document_names_its_calls_fields_and_the_actions_that_only_send_an_event() {
     assert_eq!(fields(&document).into_iter().map(name).collect::<Vec<_>>(), [Some("peerId")]);
     let menu = Some("menu");
     assert_eq!(sole_events(&document).into_iter().map(name).collect::<Vec<_>>(), [None, menu, menu, None, None, None]);
+}
+
+#[test]
+fn a_page_that_names_a_function_twice_still_shows_the_addresses_it_calls() {
+    use super::host_lists::{calls, source_calls};
+    let mut source = compiled("Text(\"a\")");
+    let text = |value: &str| Instr::Push(Value::from(value));
+    source.functions = ["network.get", "network.get", "socket.connect", "text.size", "text.size"].map(Into::into).into();
+    source.exprs = [
+        vec![text("https://"), text("a.example"), Instr::Binary(BinaryOp::Add)],
+        vec![text("wss://"), text("b.example"), Instr::Concat(2)],
+    ]
+    .map(Expr::new)
+    .into();
+    let host = |function| ActionOp::Host { function, args: vec![0] };
+    source.actions = vec![Action { ops: vec![host(0), host(1)], overlap: Default::default() }];
+    source.state = vec![loom_compiler::StateSlot { name: "room".into(), initial: Value::Null }];
+    source.sources = [loom_compiler::Source { slot: 0, function: 2, args: vec![0, 1] }].into();
+    let bytes = source.encoded().unwrap();
+    let document = decode(&bytes, DecodeProfile::Standard).unwrap();
+    let known = |function, value: &str| (function, Some(value.to_string()));
+    assert_eq!(calls(&document), [known(0, "https://a.example"), known(1, "https://a.example")]);
+    assert_eq!(source_calls(&document), [known(2, "wss://b.example")]);
 }

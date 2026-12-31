@@ -267,6 +267,20 @@ fn a_loop_offers_its_own_modifiers() {
 }
 
 #[test]
+fn hover_describes_a_parameter_of_a_one_line_function_where_it_is_declared() {
+    let mut client = Client::new(Host::default());
+    let functions = "func angle(a) = a\nfunc turn(";
+    for (list, expected) in [
+        ("len‸gth, y) = length + y", "let length *state · This Document*"),
+        ("an‸gle, y) = angle + y", "let angle *state · This Document*"),
+        ("x, y‸) = x + y", "let y *state · This Document*"),
+        ("len‸gth, y) { return length + y }", "let length *state · This Document*"),
+    ] {
+        assert_eq!(client.hover(&format!("{functions}{list}\nText(\"a\")")), expected, "{list}");
+    }
+}
+
+#[test]
 fn hover_describes_the_name_under_the_pointer() {
     let mut client = Client::new(Host::default());
     for (source, expected) in [
@@ -2137,6 +2151,24 @@ fn hover_resolves_theme_color_and_font_tokens_without_hijacking_modifiers() {
             got.starts_with(prefix) && got.contains("*modifier ·"),
             "{source}: got {got:?}"
         );
+    }
+}
+
+#[test]
+fn a_nested_field_an_item_and_a_result_offer_functions_of_values() {
+    let mut client = Client::new(Host::default());
+    for receiver in ["item.author.name", "items[0]", "items[0].name", "item?.author.name", "title(item)"] {
+        let page = format!(
+            "state items = []\nstate item = nil\nfunc title(item) = item.name\nText({receiver}.‸).font(size: 14)"
+        );
+        let labels = client.labels(&page);
+        assert!(labels.iter().any(|label| label == "upper"), "{receiver}: {labels:?}");
+        assert!(!labels.iter().any(|label| label == "padding"), "{receiver}");
+    }
+    for view in ["Text(item.author.name)", "VStack { Text(title(item)) }", "Text(\"a\").bold()"] {
+        let labels = client.labels(&format!("state item = nil\nfunc title(item) = item.name\n{view}.‸"));
+        assert!(labels.iter().any(|label| label == "padding"), "{view}");
+        assert!(!labels.iter().any(|label| label == "upper"), "{view}");
     }
 }
 

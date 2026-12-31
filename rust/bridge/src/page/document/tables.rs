@@ -489,10 +489,7 @@ pub(super) enum MacPageException {
     RichEditor,
     PathText,
     SnapshotFlight,
-    SectionControllers,
     NativePaintOrder,
-    PinnedHeader,
-    HostedContainer,
     ShaderSource,
     AudioPlayback,
 }
@@ -500,7 +497,7 @@ pub(super) enum MacPageException {
 pub(super) fn mac_page_exception(doc: &Document<'_>, usage: &[u32; 2 + PROPERTY_WORDS]) -> Option<MacPageException> {
     use MacPageException::*;
     use loom_compiler::PropKey::{AlongPath, Audio, ContentType, OnFlight,
-        Rich, RowPin, SecretField, SecretFormat, SecretText, Secure, Shader, SnapshotSource, Sound};
+        Rich, SecretField, SecretFormat, SecretText, Secure, Shader, SnapshotSource, Sound};
     use loom_runtime::layout::tree::Kind;
     let has = |kind: Kind| usage[kind as usize / 32] & (1 << (kind as usize % 32)) != 0;
     let uses = |key: loom_compiler::PropKey| usage[2 + key as usize / 32] & (1 << (key as usize % 32)) != 0;
@@ -529,11 +526,8 @@ pub(super) fn mac_page_exception(doc: &Document<'_>, usage: &[u32; 2 + PROPERTY_
         && let Some((keys, values)) = doc.constants.record(id)
     {
         let value = |name: &str| keys.iter().zip(values).find(|&(&key, _)| doc.constants.string(key) == Some(name)).map(|(_, &value)| value);
-        if value("sections").is_some() { return Some(SectionControllers); }
         if value("nativesFollowPaintOrder").is_some_and(|value| doc.truth(value)) { return Some(NativePaintOrder); }
-        if value("containerBackground").is_some() && value("host").is_some() { return Some(HostedContainer); }
     }
-    if uses(RowPin) { return Some(PinnedHeader); }
     if uses(Shader) { return Some(ShaderSource); }
     if uses(Sound) || uses(Audio) { return Some(AudioPlayback); }
     None
