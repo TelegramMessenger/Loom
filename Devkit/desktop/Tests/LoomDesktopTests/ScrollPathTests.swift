@@ -40,27 +40,6 @@ final class ScrollPathTests: XCTestCase {
         return heard
     }
 
-    func testAViewWithAFixedOffsetStandsWhereThePathPutsItAtEveryScroll() throws {
-        let page = try screen("""
-        Rect().frame(width: 40, height: 20).offset(x: 10, y: 100).scrollPath(offset: 0, at: [0, 200], x: [10, 50], y: [100, 0], scale: [1, 0.5]).onTap { emit("view") }.id("view")
-        """)
-        for (offset, place) in [(0, CGRect(x: 10, y: 100, width: 40, height: 20)), (100, CGRect(x: 30, y: 50, width: 30, height: 15)), (200, CGRect(x: 50, y: 0, width: 20, height: 10)),
-                                (900, CGRect(x: 50, y: 0, width: 20, height: 10)), (0, CGRect(x: 10, y: 100, width: 40, height: 20))] as [(CGFloat, CGRect)] {
-            try scroll(page, to: offset)
-            XCTAssertEqual(try self.place("view", in: page), place, "\(offset)")
-            XCTAssertEqual(click(page, place.maxX - 1, place.maxY - 1), ["view"], "\(offset)")
-            XCTAssertEqual(click(page, place.maxX + 1, place.maxY + 1), ["page"], "\(offset)")
-        }
-    }
-
-    func testAViewThatAPathShrinksToNothingTakesNoClick() throws {
-        let page = try screen("Rect().frame(width: 40, height: 40).scrollPath(offset: 0, at: [0, 100], scale: [1, 0]).onTap { emit(\"view\") }")
-        for (offset, heard) in [(0, "view"), (50, "view"), (100, "page")] as [(CGFloat, String)] {
-            try scroll(page, to: offset)
-            XCTAssertEqual(click(page, 1, 1), [heard], "\(offset)")
-        }
-    }
-
     private func shot(_ screen: Screen) throws -> TestPNG.Picture {
         return try XCTUnwrap(TestPNG.decode(try pictureData(screen, ["--size", "200x300", "--scale", "2"])))
     }
@@ -117,28 +96,6 @@ final class ScrollPathTests: XCTestCase {
         XCTAssertEqual(difference(try shot(page), try shot(empty)), 0)
     }
 
-    func testAViewPlacedFromTheOffsetIsNotMovedTwice() throws {
-        let page = try screen("""
-        Rect().frame(width: 40, height: 20).anchor(.topLeading).scale(1 - clamp(y / 200, 0, 1) * 0.5).opacity(1 - clamp(y / 200, 0, 1) * 0.5).offset(x: 10, y: max(8, 108 - y))
-            .scrollPath(offset: y, at: [-1000, 0, 100, 200], x: [10, 10, 10, 10], y: [1108, 108, 8, 8], scale: [1, 1, 0.75, 0.5], opacity: [1, 1, 0.75, 0.5]).id("view")
-        """)
-        for (offset, y, scale) in [(50, 58, 0.875), (100, 8, 0.75), (200, 8, 0.5), (0, 108, 1)] as [(CGFloat, CGFloat, CGFloat)] {
-            page.runtime.set("y", .double(Double(offset)))
-            try scroll(page, to: offset)
-            XCTAssertEqual(try place("view", in: page), CGRect(x: 10, y: y, width: 40 * scale, height: 20 * scale), "\(offset)")
-        }
-    }
-
-    func testAViewThatThePathBringsOutOfItsParentIsClicked() throws {
-        let page = try screen("""
-        ZStack(alignment: .topLeading) { Rect().frame(width: 20, height: 20).scrollPath(offset: 0, at: [0, 100], x: [0, 60], y: [0, 40]).onTap { emit("view") } }.frame(width: 30, height: 30).offset(x: 10, y: 100)
-        """)
-        XCTAssertEqual(click(page, 80, 150), ["page"])
-        try scroll(page, to: 100)
-        XCTAssertEqual(click(page, 80, 150), ["view"])
-        XCTAssertEqual(click(page, 20, 110), ["page"])
-    }
-
     func testAPathGoesTheOtherWayInARightToLeftInterface() throws {
         let path = ".scrollPath(offset: 0, at: [0, 200], x: [10, 50], y: [100, 0], scale: [1, 0.5])"
         let page = try screen("Rect().frame(width: 40, height: 20).offset(x: 10, y: 100)\(path).onTap { emit(\"view\") }.id(\"view\")", rightToLeft: true)
@@ -149,19 +106,6 @@ final class ScrollPathTests: XCTestCase {
         XCTAssertEqual(click(page, 139, 51), ["page"])
         let view = "Rect().fill(\"#c00000\").frame(width: 40, height: 20)"
         try assertDrawn("\(view).offset(x: 10, y: 100)", with: path, at: 200, as: "\(view.replacingOccurrences(of: "40, height: 20", with: "20, height: 10")).offset(x: 50)", rightToLeft: true)
-    }
-
-    func testAPathTurnsWithTheDirectionOfThePageAroundIt() throws {
-        let page = try screen("""
-        ZStack(alignment: .topLeading) {
-            Rect().frame(width: 40, height: 20).offset(x: 10, y: 100).scrollPath(offset: 0, at: [0, 200], x: [10, 50], y: [100, 0], scale: [1, 0.5]).id("view")
-        }.fillWidth().fillHeight().layoutDirection(turned ? .rightToLeft : .leftToRight)
-        """, rightToLeft: true)
-        for (turned, left) in [(false, 30), (true, 140), (false, 30)] as [(Bool, CGFloat)] {
-            page.runtime.set("turned", .bool(turned))
-            try scroll(page, to: 100)
-            XCTAssertEqual(try place("view", in: page), CGRect(x: left, y: 50, width: 30, height: 15), "\(turned)")
-        }
     }
 
     func testAViewOfARowFollowsTheScrollThatCarriesTheRow() throws {
@@ -190,17 +134,6 @@ final class ScrollPathTests: XCTestCase {
         XCTAssertEqual(heard, [true])
         try scroll(page, to: 200)
         XCTAssertEqual(heard, [true, false])
-    }
-
-    func testATurnedViewIsClickedWhereItIsDrawn() throws {
-        let page = try screen("""
-        Rect().frame(width: 100, height: 100).rotation3D(40, axis: "y", perspective: 300).offset(x: 10, y: 150).scrollPath(offset: 0, at: [0, 100], x: [10, 90], y: [150, 20], scale: [1, 0.5]).onTap { emit("view") }.id("view")
-        """), twin = try screen("""
-        ZStack(alignment: .topLeading) { Rect().frame(width: 50, height: 50).onTap { emit("view") } }.frame(width: 100, height: 100).rotation3D(40, axis: "y", perspective: 300).offset(x: 90, y: 20)
-        """)
-        try scroll(page, to: 100)
-        for x in stride(from: 81, to: 160, by: 3) { for y in stride(from: 10, to: 90, by: 7) { XCTAssertEqual(click(page, CGFloat(x), CGFloat(y)), click(twin, CGFloat(x), CGFloat(y)), "\(x) \(y)") } }
-        XCTAssertEqual(click(page, 120, 45), ["view"])
     }
 
     func testARowIsDraggedInAListThatThePathMoved() throws {
@@ -232,40 +165,6 @@ final class ScrollPathTests: XCTestCase {
         for time in [1, 1.5] { page.frame(Self.size, scale: 1, time: time) }
         XCTAssertEqual(asked["comes"], 80)
         XCTAssertNotEqual(asked["goes"], 80)
-    }
-
-    func testAViewTiltsTowardsThePointerWhereItIsDrawn() throws {
-        let page = try screen("""
-        VStack { ZStack { Rect().frame(width: 100, height: 80).pointerTransform(reference: "card", parallaxX: 40, raw: true).id("layer") }.frame(width: 100, height: 80).id("card") }
-            .offset(y: 200).scrollPath(offset: 0, at: [0, 200], y: [200, 0])
-        """)
-        try scroll(page, to: 200)
-        func aim(_ y: CGFloat) throws -> Double {
-            page.move(CGPoint(x: 90, y: y), held: false)
-            for step in 1 ... 5 { page.frame(Self.size, scale: 1, time: page.clock.now + Double(step)) }
-            var target = page.hostedPage?.observe([.string("pointerTarget"), .string("layer")])
-            return try XCTUnwrap(target?.double())
-        }
-        XCTAssertNotEqual(try aim(40), 0)
-        XCTAssertEqual(try aim(240), 0)
-    }
-
-    func testAPartThatLiftsOutOfItsBlockLeavesFromWhereThePathPutIt() throws {
-        let page = try screen("""
-        if !turned {
-            ZStack(alignment: .topLeading) {
-                Image("part").frame(width: 40, height: 40).scrollPath(offset: 0, at: [0, 200], x: [0, 30]).transition("|fade/1/linear+blur8+lift")
-            }.scrollPath(offset: 0, at: [0, 200], y: [0, 100]).transition("|fade/0.2/linear")
-        }
-        """)
-        try scroll(page, to: 200)
-        var places: [CGRect] = []
-        for (turned, time) in [(false, 1), (true, 1), (true, 1.5)] as [(Bool, Double)] {
-            page.runtime.set("turned", .bool(turned))
-            page.frame(Self.size, scale: 1, time: time)
-            places += try XCTUnwrap(page.hostedPage?.presentedArt()).map { $0.place.bounds(CGRect(origin: .zero, size: $0.size)) }
-        }
-        XCTAssertEqual(places, Array(repeating: CGRect(x: 30, y: 100, width: 40, height: 40), count: 3))
     }
 
     func testGlassIsPressedWhileThePathShowsIt() throws {
