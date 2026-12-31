@@ -1333,8 +1333,9 @@ impl ControlPage {
         }
     }
 
-    pub(crate) fn place_panels(&mut self, panels: Vec<crate::host::ScenePanel>) {
-        for panel in panels {
+    pub fn place_panels(&mut self, session: &Session<'_>) {
+        let scenes = session.mounted_scenes();
+        for panel in scenes.iter().flat_map(|(_, scene)| scene.panels()) {
             let Some(at) = self.find(crate::identity::InstanceId(panel.identity)) else {
                 continue;
             };

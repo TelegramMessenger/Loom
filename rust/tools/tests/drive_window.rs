@@ -164,3 +164,31 @@ VStack(spacing: 0) {
     let log = row(reports.last().unwrap(), "log").field("text").text();
     assert_eq!(log, "2 [0.3, false, 0, true, 0.25, false, 0.4, false, 1, true, 2, false, 2, true]");
 }
+
+#[test]
+fn views_on_a_panel_of_a_scene_are_where_the_scene_shows_them_and_take_taps_there() {
+    let page = r#"state turned = false
+Scene3D(camera: .perspective(fov: 60, position: [0, 0, 4], target: [0, 0, 0])) {
+    Panel3D(.texture, width: 1) {
+        ZStack(alignment: .topLeading) {
+            Rect().background("red").frame(width: 100, height: 100)
+            Button("Go").onTap { turned = !turned; emit("go") }.id("go")
+        }.frame(width: 100, height: 100)
+    }.position([turned ? 0.5 : -0.5, 0.5, 0]).id("left")
+    Panel3D(width: 1) {
+        Rect().background("blue").frame(width: 100, height: 100).id("card").onTap { emit("card") }
+    }.position([0.5, -0.8, 0]).rotation([0, 60, 0])
+}.id("scene")"#;
+    let steps = r#"{}
+{"action":"tap","target":"@0.1.0"}
+{"action":"tap","target":"@0.0.0.1"}
+{"action":"advance","value":500}
+{"action":"tap","target":"@0.0.0.1"}
+"#;
+    let reports = drive(page, steps);
+    let told = reports.iter().map(|report| (frame(report, "left"), names(report, "events"))).collect::<Vec<_>>();
+    let [left, right] = [vec![48, 198, 151, 151], vec![199, 198, 151, 151]];
+    let [none, card, go] = [vec![], vec!["card".to_owned()], vec!["go".to_owned()]];
+    assert_eq!(told, [(left.clone(), none.clone()), (left.clone(), card), (right.clone(), go.clone()), (right, none), (left, go)]);
+    assert!(reports.iter().all(|report| frame(report, "card") == [246, 382, 59, 177]));
+}

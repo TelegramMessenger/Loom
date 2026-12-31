@@ -1498,7 +1498,9 @@ impl Screen<'_> {
         let page = &mut self.keyboard.get_or_insert_with(Default::default).page;
         let scene = self.games.as_ref().and_then(|games| games.scene());
         page.sync_drawn(&self.runtime, &mut self.viewport.page, scene)
-            .map_err(reason)
+            .map_err(reason)?;
+        page.place_panels(&self.runtime);
+        Ok(())
     }
     pub(super) fn drawn(&mut self) -> Result<Vec<Drawn>, String> {
         self.sync_control_page()?;
@@ -1979,7 +1981,7 @@ impl Screen<'_> {
         if !self.ancestors(index).any(|i| {
             page.element(i)
                 .is_some_and(|e| page.pose(e) != Default::default())
-                || [PropKey::Transform, PropKey::OffsetX, PropKey::OffsetY]
+                || [PropKey::Transform, PropKey::OffsetX, PropKey::OffsetY, PropKey::Panel3d]
                     .iter()
                     .any(|&key| self.prop(i, key).is_some())
         }) {
