@@ -1663,7 +1663,7 @@ pub(crate) fn accessibility_action(
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     mod field_affix {
         include!("field_affix_tests.rs");
     }
@@ -7068,7 +7068,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         }
         set_typing_host(TypingHost {
             clusters: character_ends,
-            words: |_| vec![],
+            words: |text| if text == "我们明天去北京" { vec![0, 2, 4, 5, 7] } else { vec![] },
             rows: single_line_rows,
             speech: |_, _, _| None,
             spot: |_, point, _| {
