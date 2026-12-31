@@ -87,6 +87,14 @@ impl Page {
         self.send("edit", &[record(&[&[("kind", word(kind))], fields].concat())]);
     }
 
+    fn compose(&mut self, text: &str, replacing: Option<std::ops::Range<usize>>, selected: Option<std::ops::Range<usize>>) {
+        let mut answer = EditorAnswer::default();
+        self.editor.compose(text, replacing, selected, &mut answer);
+        self.states.extend(answer.states);
+        self.told = answer.events;
+        self.host = self.text().encode_utf16().collect();
+    }
+
     fn select(&mut self, start: usize, end: usize) {
         self.edit("select", &[("start", Value::Int(start as i64)), ("end", Value::Int(end as i64))]);
     }
@@ -107,7 +115,8 @@ impl Page {
 
     fn shortcut(&mut self, code: i64, held: &[&str], has_owner: bool) {
         let held = held.iter().map(|name| word(name)).collect();
-        self.send("pressed", &[Value::Int(code), Value::list(held), Value::Bool(has_owner)]);
+        self.send("owned", &[Value::Bool(has_owner)]);
+        self.send("pressed", &[Value::Int(code), Value::list(held)]);
     }
 
     fn complete(&mut self, start: i64, length: i64, labels: &[&str]) {
@@ -744,4 +753,62 @@ fn the_title_of_a_row_marks_what_was_typed() {
     let rows = shown("panelList", &[Value::list(vec![row]), word("LO")], "completions");
     let title: Vec<_> = field(&rows[0], "title").as_list().unwrap().iter().map(|span| ["text", "weight"].map(|name| field(span, name).as_str().unwrap())).collect();
     assert_eq!(title, [["lo", "semibold"], ["ad", "regular"], ["() -> Row", "regular"]]);
+}
+
+#[test]
+fn a_draft_is_replaced_until_its_word_is_final_and_undone_at_once() {
+    let mut page = Page::new("let a = 1", 4, "plain");
+    page.compose("に", None, Some(1..1));
+    page.compose("にほ", None, Some(2..2));
+    assert_eq!((page.text(), page.editor.typing()), ("let にほa = 1".into(), (6..6, Some(4..6))));
+    page.compose("日本", None, Some(0..2));
+    assert_eq!((page.text(), page.editor.typing()), ("let 日本a = 1".into(), (4..6, Some(4..6))));
+    page.compose("日本", None, None);
+    assert_eq!((page.text(), page.editor.typing()), ("let 日本a = 1".into(), (6..6, None)));
+    page.shortcut(6, &["cmd"], false);
+    assert_eq!(page.text(), "let a = 1");
+    page.shortcut(6, &["cmd", "shift"], false);
+    assert_eq!(page.text(), "let 日本a = 1");
+}
+
+#[test]
+fn a_draft_takes_the_place_of_a_selection_or_a_range_and_an_empty_one_removes_it() {
+    let mut page = Page::new("name = e", 0, "plain");
+    page.select(0, 4);
+    page.compose("´", None, Some(1..1));
+    assert_eq!(page.text(), "´ = e");
+    page.compose("", None, Some(0..0));
+    assert_eq!((page.text(), page.editor.typing()), (" = e".into(), (0..0, None)));
+    page.compose("é", Some(3..4), None);
+    assert_eq!((page.text(), page.editor.typing()), (" = é".into(), (4..4, None)));
+    page.compose("x", None, Some(1..1));
+    page.press("left", &[]);
+    assert_eq!((page.text(), page.editor.typing()), (" = éx".into(), (4..4, None)));
+}
+
+#[test]
+fn a_mac_finds_the_letters_and_the_place_of_a_draft() {
+    let mut page = Page::new("a\n🎈b", 3, "plain");
+    page.compose("漢", None, Some(1..1));
+    assert_eq!(page.editor.part(0..90), Some((0..6, "a\n🎈漢b".into())));
+    assert_eq!(page.editor.part(3..4), Some((2..4, "🎈".into())));
+    assert_eq!(page.editor.part(7..8), None);
+    let (units, place) = page.editor.frame(0..6);
+    assert_eq!((units, place.min_x(), place.min_y()), (0..1, 6., 8.));
+    assert_eq!(page.editor.frame(4..5).1.min_y(), 27.);
+    assert_eq!(page.editor.unit_at(6., 9.), 0);
+}
+
+#[test]
+fn the_undo_of_a_menu_works_while_there_is_something_to_undo() {
+    let mut page = Page::new("a", 1, "plain");
+    assert!(!page.editor.turns_back(true));
+    page.insert("b");
+    assert!(page.editor.turns_back(true) && !page.editor.turns_back(false));
+    let mut answer = EditorAnswer::default();
+    page.editor.turn_back(true, &mut answer);
+    assert!(!page.editor.turns_back(true) && page.editor.turns_back(false));
+    page.send("owned", &[Value::Bool(true)]);
+    page.editor.turn_back(true, &mut answer);
+    assert_eq!(answer.events.last().map(|(name, _)| *name), Some("undo"));
 }

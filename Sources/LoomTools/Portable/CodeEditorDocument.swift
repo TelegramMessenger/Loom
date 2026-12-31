@@ -11,6 +11,7 @@ enum CodeEditorDocument {
     }
 
     static let source = #"""
+    import scroll
     meta codeEditor = true
 
     state width = 0
@@ -46,8 +47,10 @@ enum CodeEditorDocument {
     on bring(library) { emit("imported", library) }
     on insert(part, isLast) { emit("inserted", part, isLast) }
     on rest() { emit("rest") }
+    on move(id, y) { scroll.toOffset(id, y, false) }
     on leave() { emit("left") }
-    on press(code, modifiers, hasOwner) { emit("pressed", code, modifiers, hasOwner) }
+    on press(code, modifiers) { emit("pressed", code, modifiers) }
+    on own(hasOwner) { emit("owned", hasOwner) }
     on complete(head, isForced, start, length, items) { emit("completed", head, isForced, start, length, items) }
     on choose(start, length, snippet, isForced) { emit("chosen", start, length, snippet, isForced) }
     on document(start, length, entry) { emit("documented", start, length, entry) }

@@ -114,6 +114,7 @@ struct ScrollPlaces {
 
 struct LivePage {
     code: Option<Box<loom_code_editor::CodeEditor>>,
+    code_told: (usize, Vec<u8>),
     calls: Option<Vec<program::PageCall>>,
     art: queries::Art,
     presented: Option<u64>,
@@ -250,6 +251,7 @@ impl LivePage {
     fn boxed(page: Box<Page<'static>>, surface: Surface, metrics: Measurements, library: std::sync::Arc<library::Library>) -> Box<Self> {
         Box::new(Self {
             code: code::editor(page.session()),
+            code_told: Default::default(),
             calls: None,
             art: queries::Art::default(),
             presented: None,

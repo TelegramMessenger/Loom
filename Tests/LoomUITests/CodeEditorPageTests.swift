@@ -1,0 +1,98 @@
+import AppKit
+@testable import LoomTools
+@testable import LoomUI
+import XCTest
+
+final class CodeEditorPageTests: XCTestCase {
+    private var window: NSWindow!
+    private var editor: LoomCodeEditorView!
+    private var host: LoomMacPageView!
+
+    override func setUpWithError() throws {
+        _ = NSApplication.shared
+        window = makeWindow(frame: NSRect(x: 0, y: 0, width: 720, height: 480))
+        editor = LoomCodeEditorView(frame: NSRect(x: 0, y: 0, width: 720, height: 480))
+        window.contentView = editor
+        host = try XCTUnwrap(editor.page.platformView as? LoomMacPageView)
+    }
+
+    override func tearDown() { window.close() }
+
+    private func open(_ text: String, at offset: Int) {
+        editor.setText(text, language: .plain)
+        editor.focus()
+        (0..<offset).forEach { _ in host.doCommand(by: #selector(NSResponder.moveRight(_:))) }
+    }
+
+    private func press(_ letter: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags) -> Bool {
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: letter, charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code)
+        return event.map(window.contentView!.performKeyEquivalent) ?? false
+    }
+
+    func testDraftsOfAnInputMethodStandInTheLineAndAreUndoneAtOnce() {
+        open("let a = 1", at: 4)
+        XCTAssertTrue(window.firstResponder === host)
+        let none = NSRange(location: NSNotFound, length: 0)
+        host.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
+        XCTAssertEqual(host.markedRange(), NSRange(location: 4, length: 2))
+        XCTAssertEqual(host.selectedRange(), NSRange(location: 6, length: 0))
+        host.setMarkedText("日本", selectedRange: NSRange(location: 0, length: 2), replacementRange: none)
+        XCTAssertEqual(host.attributedSubstring(forProposedRange: NSRange(location: 4, length: 2), actualRange: nil)?.string, "日本")
+        host.insertText("日本", replacementRange: none)
+        XCTAssertFalse(host.hasMarkedText())
+        XCTAssertEqual(editor.text, "let 日本a = 1")
+        XCTAssertTrue(press("z", 6, .command))
+        XCTAssertEqual(editor.text, "let a = 1")
+        host.insertText("é", replacementRange: NSRange(location: 4, length: 1))
+        XCTAssertEqual(editor.text, "let é = 1")
+    }
+
+    func testTheCandidateWindowStandsAtTheCaret() {
+        open("a\nbc", at: 3)
+        let caret = host.firstRect(forCharacterRange: NSRange(location: 3, length: 0), actualRange: nil)
+        let corner = window.convertToScreen(editor.convert(editor.bounds, to: nil))
+        XCTAssertEqual(caret.minX - corner.minX, 46 + LoomCodeEditorView.advance, accuracy: 0.5)
+        XCTAssertEqual(corner.maxY - caret.maxY, 27, accuracy: 0.5)
+    }
+
+    func testTheEditMenuUndoesAndRedoes() {
+        open("a", at: 1)
+        let undo = NSMenuItem(title: "", action: Selector(("undo:")), keyEquivalent: "")
+        XCTAssertFalse(host.validateUserInterfaceItem(undo))
+        host.insertText("b", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(host.validateUserInterfaceItem(undo))
+        NSApp.sendAction(Selector(("undo:")), to: host, from: nil)
+        XCTAssertEqual(editor.text, "a")
+        NSApp.sendAction(Selector(("redo:")), to: host, from: nil)
+        XCTAssertEqual(editor.text, "ab")
+    }
+
+    func testShortcutsAndKeysReachThePage() {
+        open("ab\nc", at: 0)
+        var saves = 0
+        editor.onSave = { saves += 1 }
+        XCTAssertTrue(press("s", 1, .command))
+        XCTAssertEqual(saves, 1)
+        XCTAssertFalse(press("k", 40, .command))
+        host.doCommand(by: #selector(NSResponder.moveToEndOfLine(_:)))
+        host.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(editor.text, "ab\n\nc")
+        let tab = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\t", charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)
+        tab.map(host.keyDown)
+        XCTAssertEqual(editor.text, "ab\n    \nc")
+    }
+
+    func testALetterInALongFileIsQuick() {
+        editor.setText((0..<10_000).map { "    \"key\($0)\": [\($0), true]," }.joined(separator: "\n"), language: .json)
+        editor.focus()
+        let start = Date()
+        for letter in "abcdefghij" {
+            host.insertText(String(letter), replacementRange: NSRange(location: NSNotFound, length: 0))
+            host.updateNow()
+        }
+        let time = Date().timeIntervalSince(start) / 10
+        print("LETTER \(time * 1000) ms")
+        XCTAssertTrue(editor.text.hasPrefix("abcdefghij"))
+        XCTAssertLessThan(time, 0.1)
+    }
+}

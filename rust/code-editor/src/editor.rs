@@ -88,6 +88,7 @@ pub struct CodeEditor {
     is_editable: bool,
     is_focused: bool,
     panel: panel::CodePanel,
+    has_owner: bool,
 }
 
 impl Default for CodeEditor {
@@ -129,6 +130,7 @@ impl Default for CodeEditor {
             is_editable: true,
             is_focused: false,
             panel: panel::CodePanel::default(),
+            has_owner: false,
         }
     }
 }
@@ -197,7 +199,8 @@ impl CodeEditor {
             "imported" => self.edit(Then::Nothing, page, |buffer| buffer.import_library(text(value(0)))),
             "rest" => self.tell_change(self.leaving.clone(), 0, page),
             "left" => self.hide_popups(page),
-            "pressed" => self.shortcut(whole(value(0)), items(value(1)), flag(value(2)), page),
+            "pressed" => self.shortcut(whole(value(0)), items(value(1)), page),
+            "owned" => self.has_owner = flag(value(0)),
             "completed" => {
                 self.completed(place(value(0)), flag(value(1)), self.range(value(2), value(3)), items(value(4)), page)
             }
@@ -363,6 +366,63 @@ impl CodeEditor {
         }
     }
 
+    /// Takes text of an input method: a draft while a part of it is selected, the final text otherwise.
+    pub fn compose(
+        &mut self,
+        text: &str,
+        replacing: Option<Range<usize>>,
+        selected: Option<Range<usize>>,
+        page: &mut EditorAnswer,
+    ) {
+        let range = |units: Range<usize>| NsRange::new(units.start, units.end.max(units.start) - units.start);
+        let then = if selected.is_some() { Then::Nothing } else { Then::Complete };
+        self.hide_popups(page);
+        self.edit(then, page, |buffer| buffer.compose(text, replacing.map(range), selected.map(range)));
+    }
+
+    pub fn keep_draft(&mut self, page: &mut EditorAnswer) {
+        self.buffer.keep_draft();
+        self.publish(page);
+    }
+
+    /// The selection and the draft, from the start of the text.
+    pub fn typing(&self) -> (Range<usize>, Option<Range<usize>>) {
+        let units = |range: NsRange| range.location..range.max();
+        (units(self.buffer.selection()), self.buffer.draft().map(units))
+    }
+
+    pub fn turn_back(&mut self, is_undo: bool, page: &mut EditorAnswer) {
+        if is_undo { self.undo(page) } else { self.redo(page) }
+    }
+
+    pub fn turns_back(&self, is_undo: bool) -> bool {
+        self.is_editable && (self.has_owner || if is_undo { self.buffer.can_undo() } else { self.buffer.can_redo() })
+    }
+
+    /// The text of a range and the part of the range that is there, without halves of characters.
+    pub fn part(&self, range: Range<usize>) -> Option<(Range<usize>, String)> {
+        let whole = |offset: usize| offset - usize::from(self.buffer.splits_pair(offset));
+        let (start, end) = (range.start, range.end.min(self.buffer.length()));
+        let units = (start <= end).then(|| whole(start)..whole(end))?;
+        Some((units.clone(), string(&self.buffer.units()[units])))
+    }
+
+    /// The first line of a range, in points from the corner of the text field.
+    pub fn frame(&self, range: Range<usize>) -> (Range<usize>, Rect) {
+        let start = range.start.min(self.buffer.length());
+        let line = self.buffer.lines().line(start);
+        let caret = self.layout.caret(start, line);
+        let end = range.end.clamp(start, self.buffer.content_of_line(start).end.max(start));
+        let last = self.layout.caret(end, line);
+        let width = if last.min_y() == caret.min_y() { last.min_x() - caret.min_x() } else { 0. };
+        let place = Rect::new(caret.min_x() + INSET.width, caret.min_y() + INSET.height, width, CodeLayout::ROW_HEIGHT);
+        (start..end, place)
+    }
+
+    pub fn unit_at(&self, x: f64, y: f64) -> usize {
+        self.layout.offset_at(Point { x: x - INSET.width, y: y - INSET.height })
+    }
+
     fn arrived(&mut self, part: Option<&Value>, is_last: Option<&Value>) -> Option<String> {
         self.arriving.push_str(text(part));
         flag(is_last).then(|| std::mem::take(&mut self.arriving))
@@ -381,16 +441,16 @@ impl CodeEditor {
         self.leaving = end..inserted.end;
     }
 
-    fn undo(&mut self, has_owner: bool, page: &mut EditorAnswer) {
-        if !self.buffer.can_undo() && has_owner {
+    fn undo(&mut self, page: &mut EditorAnswer) {
+        if !self.buffer.can_undo() && self.has_owner {
             return page.tell("undo", Vec::new());
         }
         self.hide_popups(page);
         self.edit(Then::Nothing, page, CodeBuffer::undo);
     }
 
-    fn redo(&mut self, has_owner: bool, page: &mut EditorAnswer) {
-        if !self.buffer.can_redo() && has_owner {
+    fn redo(&mut self, page: &mut EditorAnswer) {
+        if !self.buffer.can_redo() && self.has_owner {
             return page.tell("redo", Vec::new());
         }
         self.hide_popups(page);
@@ -399,6 +459,7 @@ impl CodeEditor {
 
     fn entry(&mut self, record: Option<&Value>, page: &mut EditorAnswer) {
         let value = |name: &str| field(record, name);
+        self.buffer.keep_draft();
         match text(value("kind")) {
             "insert" => self.edit(Then::Complete, page, |buffer| buffer.type_text(text(value("text")))),
             "paste" => {
@@ -485,6 +546,7 @@ impl CodeEditor {
     }
 
     fn key(&mut self, name: &str, keys: &Keys, page: &mut EditorAnswer) {
+        self.buffer.keep_draft();
         if let Some(popup) = &mut self.popup {
             match name {
                 "up" | "down" => {
@@ -562,7 +624,7 @@ impl CodeEditor {
         self.moved(Some(x), page);
     }
 
-    fn shortcut(&mut self, code: i64, held: &[Value], has_owner: bool, page: &mut EditorAnswer) {
+    fn shortcut(&mut self, code: i64, held: &[Value], page: &mut EditorAnswer) {
         let keys = Keys::new(held);
         if keys.command == keys.control || keys.option || keys.shift && code != 6 {
             return page.tell("pass", Vec::new());
@@ -575,8 +637,8 @@ impl CodeEditor {
                 self.edit(Then::Nothing, page, CodeBuffer::toggle_comment);
             }
             49 => self.complete(true, page),
-            6 if !keys.shift => self.undo(has_owner, page),
-            6 | 16 => self.redo(has_owner, page),
+            6 if !keys.shift => self.undo(page),
+            6 | 16 => self.redo(page),
             _ => page.tell("pass", Vec::new()),
         }
     }

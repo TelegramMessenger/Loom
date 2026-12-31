@@ -193,6 +193,9 @@ impl CodeEditor {
         for frame in self.frames(self.buffer.selection(), true) {
             add(frame, &hex_color(palette::accent(dark), if dark { 0.30 } else { 0.18 }), 0.);
         }
+        for frame in self.buffer.draft().into_iter().flat_map(|range| self.frames(range, false)) {
+            add(Rect::new(frame.min_x(), frame.max_y() - 2., frame.width, 1.), &text_color(None, dark), 0.);
+        }
         fills
     }
 
