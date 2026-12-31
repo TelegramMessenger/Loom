@@ -3,10 +3,13 @@ use super::{
     windows::{Board, System, Turn},
 };
 use clipboard_win::raw;
-use loom_win32_shell::clipboard::{Owner, register, updated_formats};
+use loom_win32_shell::clipboard::{Owner, register, updated_formats, wide};
 use std::ptr;
+use windows_registry::LOCAL_MACHINE;
 
 const REGISTERED: u32 = 0xc000;
+const PAGES: &str = r"SYSTEM\CurrentControlSet\Control\Nls\CodePage";
+const UTF8_PAGE: u32 = 65001;
 
 thread_local! {
     static LOCAL: Board<Native> = const { Board::new(Native) };
@@ -96,19 +99,33 @@ impl System for Native {
         raw::set_without_clear(format, bytes).is_ok()
     }
 
-    fn wide(&self, _: &[u8]) -> Option<String> {
-        None
+    fn wide(&self, narrow: &[u8]) -> Option<String> {
+        let named = LOCAL_MACHINE.open(PAGES).and_then(|pages| pages.get_string("ACP")).ok();
+        let page = named.and_then(|page| page.parse().ok()).unwrap_or(0);
+        (page != UTF8_PAGE).then(|| wide(page, narrow)).flatten()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::windows::{Turn, UTF8};
-    use super::{BOARD, Clipboard, clipboard, raw};
+    use super::super::windows::System;
+    use super::{BOARD, Clipboard, Native, clipboard, raw, wide};
     use std::{
         sync::atomic::{AtomicUsize, Ordering},
         thread,
     };
+
+    #[test]
+    fn narrow_bytes_are_read_in_a_code_page() {
+        assert_eq!(wide(1252, b"caf\xe9").as_deref(), Some("caf\u{e9}"));
+        assert_eq!(wide(1251, b"\xcf\xf3\xf2\xfc").as_deref(), Some("\u{41f}\u{443}\u{442}\u{44c}"));
+        assert_eq!(wide(932, b"\x93\x8c\x8b\x9e").as_deref(), Some("\u{6771}\u{4eac}"));
+        assert_eq!(wide(65001, b"caf\xe9"), None);
+        assert_eq!(wide(932, b"\x93"), None);
+        assert_eq!(wide(1252, b""), None);
+        assert!(Native.wide(b"plain").is_none_or(|text| text == "plain"));
+    }
 
     fn encoded(text: &str) -> Vec<u8> {
         text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
