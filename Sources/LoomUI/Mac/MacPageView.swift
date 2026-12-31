@@ -155,6 +155,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
             return layer
         }
         display.glassPress = LoomPageLayers.pressPane
+        display.bindGradients(to: renderer.gradientSpaces)
         thumbLenses.show(on: display)
         display.maskImage = { [weak self] name, use in
             if let image = self?.text.theme.images?(name) { use(image) }
@@ -323,6 +324,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         }
         session.onPageRetired = { [weak self, weak page] in
             self?.setFrames(false)
+            self?.awaitScroll(nil)
             self?.pinRows(to: nil)
             self?.dropReveal()
             self?.releaseFlights()
@@ -505,7 +507,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         needsLayout = true
         if let window { onWindowChange?(.backingProperties(window)) }
     }
-    package var onHostLayout: (() -> Void)?, onWindowWillChange: ((NSWindow?) -> Void)?, onHostScrollWheel: ((LoomPlatformEvent) -> Bool)?
+    package var onHostLayout: (() -> Void)?, onWindowWillChange: ((NSWindow?) -> Void)?, onHostScrollWheel: ((LoomPlatformEvent) -> Bool)?, onUnconsumedScrollWheel: ((LoomPlatformEvent) -> Bool)?
     package override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         if content.bounds.size != newSize { needsLayout = true }
@@ -538,7 +540,9 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         else if stopFrames != nil { frameClock.refresh() }
         else {
             stopFrames = frameClock.add(maxFps: 0) { [weak self] _ in
-                if let self, display.advance(to: Date().timeIntervalSince1970 + frameClock.frameTarget - CACurrentMediaTime()) { needsLayout = true }
+                guard let self else { return }
+                if display.advance(to: Date().timeIntervalSince1970 + frameClock.frameTarget - CACurrentMediaTime()) { needsLayout = true }
+                if landing != nil { reportScroll() }
             }
         }
     }
@@ -629,9 +633,37 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         let scale = scale ?? text.scale
         guard let layer, let frame = pageRect(id: id, skipHidden: true), LoomElementPicturePlan.fits(frame.size, scale: scale),
               let layers = namedLayers(id: id) else { return nil }
-        let shaderFrames = LoomShaders.snapshotFrames(under: layers)
+        let shaderFrames = LoomShaders.snapshotFrames(under: layers), held = concealed[id] ?? []
         defer { LoomLayerTransaction.still { shaderFrames.forEach { $0.removeFromSuperlayer() } } }
-        return LoomLayerSnapshot.image(of: layers, in: frame, relativeTo: layer, scale: scale)
+        return LoomInteractionRules.whileShown(!held.isEmpty, { hidden in LoomLayerTransaction.still { held.forEach { $0.isHidden = hidden } } }) {
+            LoomLayerSnapshot.image(of: layers, in: frame, relativeTo: layer, scale: scale)
+        }
+    }
+
+    private var proxies: [String: LoomInteractionView] = [:], concealed: [String: Set<CALayer>] = [:]
+    package func interactionView(id: String) -> LoomPlatformView? {
+        updateNow()
+        guard let frame = pageRect(id: id), LoomInteractionRules.hasProxy(frame, in: bounds) else {
+            if proxies[id]?.isHeld == false { proxies.removeValue(forKey: id)?.detach() }
+            return nil
+        }
+        let proxy = proxies[id] ?? LoomInteractionView(host: self, elementId: id)
+        proxies[id] = proxy
+        proxy.place(frame, cornerRadius: attachmentLayers(id: id).roundness(of: frame.size) ?? 0)
+        if proxy.superview !== self { addSubview(proxy) }
+        return proxy
+    }
+    package func setInteractionHidden(_ hidden: Bool, id: String) {
+        conceal(hidden, id: id)
+        if !hidden { proxies.removeValue(forKey: id)?.detach() }
+    }
+    func conceal(_ hidden: Bool, id: String) {
+        let previous = concealed[id] ?? [], layers = hidden ? Set(namedLayers(id: id, captures: false) ?? []) : []
+        concealed[id] = hidden ? layers : nil
+        LoomLayerTransaction.still {
+            for layer in previous.subtracting(layers) { layer.isHidden = false }
+            for layer in layers where !layer.isHidden { layer.isHidden = true }
+        }
     }
 
     package func artworkImage(source: String, scale: CGFloat) -> LoomPixelImage? {
@@ -667,11 +699,26 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
     private func sendElasticity() { session.pointer([.int(23), .bool(scrollElasticity != .none)], window: .zero, flags: 0, time: Date().timeIntervalSince1970) }
     private var onPageScroll: ((any LoomScrollMetrics) -> Void)?, shownScroll: CGPoint?
     package func followPageScroll(_ report: @escaping (any LoomScrollMetrics) -> Void) { (onPageScroll, shownScroll) = (report, pageScroll?.scrollOffset) }
+    private var landing: (goal: CGFloat?, reply: (Bool) -> Void)?
+    func awaitScroll(_ reply: ((Bool) -> Void)?) {
+        let replaced = landing
+        landing = reply.map { (nil, $0) }
+        replaced?.reply(false)
+    }
     private func reportScroll() {
-        guard let onPageScroll, page?.closed == false, let scroll = LoomPageScroll(session.handle), scroll.scrollOffset != shownScroll else { return }
+        guard onPageScroll != nil || landing != nil, page?.closed == false, let scroll = LoomPageScroll(session.handle) else { return }
+        defer { land(scroll) }
+        guard let onPageScroll, scroll.scrollOffset != shownScroll else { return }
         let moved = shownScroll != nil
         shownScroll = scroll.scrollOffset
         if moved { onPageScroll(scroll) }
+    }
+
+    private func land(_ scroll: LoomPageScroll) {
+        guard let landing else { return }
+        if let goal = scroll.goal { self.landing?.goal = goal; return }
+        self.landing = nil
+        landing.reply(landing.goal.map { abs($0 - scroll.scrollOffset.y) < 0.5 } ?? true)
     }
 
     private var surface: [LoomApp.Value] {
@@ -821,7 +868,17 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         }
     }
 
+    package func setGradientSpace(_ name: String, offset: CGFloat, color: @escaping (CGFloat) -> LoomColor) {
+        renderer.gradientSpaces.set(name, offset: offset, color: color)
+        renderer.sampleGradients(only: name)
+    }
+    package func removeGradientSpace(_ name: String) {
+        if renderer.gradientSpaces.remove(name) { renderer.sampleGradients(only: name) }
+    }
+
     private func finishPresentedShaders() {
+        renderer.sampleGradients()
+        for id in concealed.keys { conceal(true, id: id) }
         finishShaders()
         for (id, layer) in shaders where layer.superlayer == nil {
             layer.endShading()
@@ -923,9 +980,13 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         present()
     }
 
+    private func native(id: String) -> (element: Element, control: LoomNativeControl)? {
+        guard !id.isEmpty, let element = slots.mounts.values.first(where: { $0.element.style.id == id })?.element else { return nil }
+        return (element.renderObject as? LoomNativeControl).map { (element, $0) }
+    }
+    package func nativeView(id: String) -> LoomPlatformView? { native(id: id)?.control.view }
     package func releaseNative(id: String) -> LoomPlatformView? {
-        guard !id.isEmpty, let element = slots.mounts.values.first(where: { $0.element.style.id == id })?.element,
-              let control = element.renderObject as? LoomNativeControl else { return nil }
+        guard let (element, control) = native(id: id) else { return nil }
         element.renderObject = nil
         undress(control.view)
         releasedNatives.add(element)
@@ -1187,7 +1248,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
                                .int(Int(event.eventPhase.rawValue)), .int(Int(event.eventMomentum.rawValue)),
                                .bool(event.hasPreciseScrollingDeltas), .int(Int(event.eventModifiers.rawValue)),
                                .bool(event.isDirectionInvertedFromDevice), .double(raw.x), .double(raw.y),
-                               .int(raw.count), .double(event.timestamp)]) { super.scrollWheel(with: event) }
+                               .int(raw.count), .double(event.timestamp)]), onUnconsumedScrollWheel?(event) != true { super.scrollWheel(with: event) }
     }
     package func pagerWheel(_ event: LoomInputEvent) -> Bool {
         guard session.document.uses(.pager), page?.closed == false else { return false }
