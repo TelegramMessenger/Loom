@@ -138,8 +138,8 @@ public enum ColorRef: Hashable {
     public var string: String {
         if case let .token(token) = self { return token }
         if case let .rgba(value) = self {
-            let d = loom_color_hex(value).digits
-            return String(decoding: [d.0, d.1, d.2, d.3, d.4, d.5, d.6, d.7, d.8], as: UTF8.self)
+            let hex = String(value, radix: 16)
+            return "#" + String(repeating: "0", count: 8 - hex.count) + hex
         }
         return String(decoding: Self.answer([packet]) ?? [], as: UTF8.self)
     }
@@ -166,7 +166,8 @@ public enum ColorRef: Hashable {
     }
 
     @inlinable public static func packed(_ c: SIMD4<Double>) -> UInt32 {
-        loom_color_pack(.init(r: c.x, g: c.y, b: c.z, a: c.w))
+        let b = (pointwiseMax(.zero, pointwiseMin(.one, c)) * 255.0).rounded(.toNearestOrAwayFromZero)
+        return UInt32(b.x) << 24 | UInt32(b.y) << 16 | UInt32(b.z) << 8 | UInt32(b.w)
     }
 }
 
@@ -1136,7 +1137,8 @@ public enum DropKinds {
     public static let image: UInt8 = 2
     public static let text: UInt8 = 4
     public static let all: UInt8 = 7
-    public static let names: [(String, UInt8)] = [("files", files), ("image", image), ("text", text)]
+    public static let app: UInt8 = 8
+    public static let names: [(String, UInt8)] = [("files", files), ("image", image), ("text", text), ("app", app)]
 
     public static func parse(_ v: Value) -> UInt8 {
         let bytes = LoomRustPacket(v).bytes
