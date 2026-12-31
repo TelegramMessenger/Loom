@@ -44,7 +44,7 @@ package enum LoomFormatters {
     private static func facts(_ environment: LoomEnvironment?) -> [Value] {
         let standard = LoomEnvironmentDefaults.locale
         let locales = [environment?.loomLocale ?? standard, standard, LoomEnvironmentDefaults.numberLocale, currentClockLocale]
-        return locales.map { identity($0) } + [environment?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone, .current].map { identity($0) }
+        return locales.map { identity($0) } + [environment?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone, LoomEnvironmentDefaults.systemTimeZone].map { identity($0) }
     }
 
     private static func kept<T>(_ key: Key, _ make: () -> T) -> T {
@@ -85,7 +85,7 @@ package enum LoomFormatters {
         func zone(_ index: Int) -> TimeZone? {
             switch argument(index) {
             case .null: return environment?.loomTimeZone ?? LoomEnvironmentDefaults.timeZone
-            case .bool: return .current
+            case .bool: return LoomEnvironmentDefaults.systemTimeZone
             case let name: return LoomDate.zone(name)
             }
         }
@@ -387,7 +387,7 @@ package enum LoomFormatters {
     private static func clock(_ date: Date, includeDate: Bool) -> String {
         let locale = currentClockLocale
         func shown(_ formatter: DateFormatter) -> String {
-            let zone = formatterZone(.current, at: date)
+            let zone = formatterZone(LoomEnvironmentDefaults.systemTimeZone, at: date)
             if formatter.locale != locale { formatter.locale = locale }
             if formatter.timeZone != zone { formatter.timeZone = zone }
             return spaced(formatter.string(from: date))
@@ -396,7 +396,7 @@ package enum LoomFormatters {
         #if canImport(Darwin)
         return text
         #else
-        return includeDate ? namingNearDay(date, writtenAs: shown(dayFormatter), in: text, locale: dayFormatter.locale, timeZone: .current) : text
+        return includeDate ? namingNearDay(date, writtenAs: shown(dayFormatter), in: text, locale: dayFormatter.locale, timeZone: LoomEnvironmentDefaults.systemTimeZone) : text
         #endif
     }
 
