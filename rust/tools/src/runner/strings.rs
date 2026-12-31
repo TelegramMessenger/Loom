@@ -31,14 +31,10 @@ pub(super) fn nearby(screen: &Path, env: &Environment) -> Option<PathBuf> {
 
 pub(super) fn translated<'a>(
     host: Host<'a>,
-    own: &[(&str, &str)],
+    own: &Arc<HashMap<String, String>>,
     shared: &Arc<Translations>,
 ) -> Host<'a> {
-    let own = own
-        .iter()
-        .map(|&(key, text)| (key.to_owned(), text.to_owned()))
-        .collect::<HashMap<_, _>>();
-    let table = shared.clone();
+    let (own, table) = (own.clone(), shared.clone());
     host.with_translations(shared.clone())
         .with_translation_lookup(|_| None)
         .with_translation_formatting(move |values, key, args| {
