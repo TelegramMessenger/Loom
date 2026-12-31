@@ -31,9 +31,9 @@ struct Hooks {
 }
 
 #[derive(Clone, Copy)]
-struct Input {
-    mouse: extern "C" fn(u32, f32, f32, u32, u32, u32),
-    scroll: extern "C" fn(f32, f32, f32, f32, bool),
+pub(super) struct Input {
+    pub(super) mouse: extern "C" fn(u32, f32, f32, u32, u32, u32),
+    scroll: extern "C" fn(f32, f32, f32, f32, bool, u32),
     key: extern "C" fn(u32, u32, u32),
 }
 
@@ -106,10 +106,8 @@ thread_local! {
     static ASKED: RefCell<Asked> = RefCell::default();
     static PRESENCE: RefCell<Vec<extern "C" fn(bool, bool)>> = const { RefCell::new(Vec::new()) };
     static LOW_MEMORY: RefCell<Vec<extern "C" fn()>> = const { RefCell::new(Vec::new()) };
-    static SCROLL_START: Cell<Option<extern "C" fn(bool)>> = const { Cell::new(None) };
-    static SCROLL_CANCEL: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
-    static SCROLL_MODIFIERS: Cell<u32> = const { Cell::new(0) };
-    static LIFT: Cell<Option<extern "C" fn(f64, f64) -> bool>> = const { Cell::new(None) };
+    static SCROLL_RESET: Cell<Option<extern "C" fn(bool, bool, LoomScrollState)>> = const { Cell::new(None) };
+    static LIFT: Cell<Option<extern "C" fn(f64, f64, LoomScrollState) -> bool>> = const { Cell::new(None) };
     static STEP: Cell<Option<extern "C" fn(f32, f32, f32, f32) -> bool>> = const { Cell::new(None) };
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static PENDING: RefCell<Pending> = RefCell::default();
@@ -190,7 +188,6 @@ struct Shown {
 pub struct Kept {
     #[cfg(feature = "desktop")]
     rust_page: stage::runtime_render::DesktopPages,
-    modifiers: u32,
     log: frame_log::Frame,
     pending: Pending,
     glide_generation: u64,
@@ -205,6 +202,7 @@ pub struct Kept {
     requested_rows: bool,
     held_wheel: Option<wheel::Step>,
     press: Option<wheel_press::Press>,
+    finger: loom_render::runtime::FingerDrag,
     active: bool,
     shown: Option<Shown>,
     next: Option<Shown>,
@@ -284,7 +282,6 @@ pub fn swap(kept: &mut Kept) {
     NEXT.with_borrow_mut(|v| swap(v, &mut kept.next));
     kept.system_layers = SYSTEM_LAYERS.replace(kept.system_layers);
     frame_log::swap(&mut kept.log);
-    kept.modifiers = SCROLL_MODIFIERS.replace(kept.modifiers);
     kept.glide_generation = GLIDE_GENERATION.replace(kept.glide_generation);
     kept.momentum = MOMENTUM.replace(kept.momentum);
     TRACKPAD_FLING.with_borrow_mut(|v| swap(v, &mut kept.trackpad_fling));
@@ -297,6 +294,7 @@ pub fn swap(kept: &mut Kept) {
     kept.requested_rows = contact::REQUESTED.replace(kept.requested_rows);
     kept.held_wheel = wheel::HELD.replace(kept.held_wheel);
     kept.press = wheel_press::PRESS.replace(kept.press);
+    kept.finger = super::touch::DRAG.replace(kept.finger);
     kept.active = ACTIVE.replace(kept.active);
     kept.staging = STAGING.replace(kept.staging);
     kept.batched = BATCHED.replace(kept.batched);
@@ -456,7 +454,7 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
                 let refill = RUST_PAGE.with_borrow_mut(|page| page.refill(surface, time));
                 if let Some((handle, placing)) = refill {
                     frame_log::count(frame_log::Work::Placed);
-                    if show_rust_page(handle, |page| page.place(handle, surface, placing)) { return; }
+                    if show_rust_page(handle, |page| page.place(handle, surface, placing)).success { return; }
                     stage::begin(viewport, window.scale_factor());
                 }
             }
@@ -483,6 +481,8 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
     #[cfg(not(feature = "desktop"))]
     let frame = (scene, None);
     let (mut scene, source) = frame;
+    #[cfg(feature = "desktop")]
+    SHOWN.with_borrow(|shown| scene.catch_up(shown.as_ref().filter(|shown| shown.window == window.window_handle()).map(|shown| &shown.scene)));
     if drawn && !retry && !SHOWN.with_borrow(|s| scene.hand_over(s.as_ref().filter(|s| s.window == window.window_handle()).map(|s| &s.scene), window.scale_factor())) {
         return stage_attempt(bounds, window, cx, Some(staged_at()), true);
     }
@@ -494,13 +494,21 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
     drawn.then_some((scene, source))
 }
 
-#[cfg(feature = "desktop")]
-#[ffi_export]
+#[cfg(all(feature = "desktop", test))]
 pub fn loom_host_page_begin() { RUST_PAGE.with_borrow_mut(|page| page.begin()); }
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
-pub fn loom_host_page_begin_at(time: f64) { RUST_PAGE.with_borrow_mut(|page| page.begin_at(time)); }
+pub fn loom_host_page_begin_at(time: f64, content: bool, view: bool, raised_scrolls: u32, scenes: bool, plays: bool) {
+    #[cfg(feature = "capture")]
+    if scenes { SCENE_PARTS.set(plays); }
+    let raised = (1u32 << raised_scrolls.min(28)) - 1;
+    let holds = (u32::from(content) << 1) | (u32::from(view) << 2) | (raised << 3);
+    RUST_PAGE.with_borrow_mut(|page| {
+        page.begin_at(time);
+        if holds != 0 { page.split(stage::runtime_render::Split { part: 0, holds }); }
+    });
+}
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
@@ -582,12 +590,6 @@ pub(super) fn image_pace(wait: f64) {
 pub fn loom_host_page_clip(left: f64, top: f64, right: f64, bottom: f64, a: f64, b: f64, c: f64, d: f64, smooth: bool) -> bool {
     let rect = loom_render::geometry::Edges { left, top, right, bottom };
     RUST_PAGE.with_borrow_mut(|page| page.clip(loom_render::clip::RoundedRect { rect, radii: [a, b, c, d], smooth }))
-}
-
-#[cfg(feature = "desktop")]
-#[ffi_export]
-pub fn loom_host_page_part(part: u32, holds: u32) {
-    RUST_PAGE.with_borrow_mut(|page| page.split(stage::runtime_render::Split { part: part.min(31) as usize, holds }));
 }
 
 #[cfg(feature = "desktop")]
@@ -684,9 +686,12 @@ pub struct LoomKeptPicture {
 }
 
 #[cfg(feature = "desktop")]
-#[ffi_export]
-pub fn loom_host_page_guarded() -> bool {
-    RUST_PAGE.with_borrow(|pages| pages.is_guarded())
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LoomHostPagePlacement {
+    pub success: bool,
+    pub guarded: bool,
 }
 
 #[cfg(feature = "desktop")]
@@ -726,7 +731,7 @@ pub(super) fn can_play_image(id: u32) -> bool {
 fn show_rust_page(
     handle: u64,
     draw: impl FnOnce(&mut stage::runtime_render::DesktopPages) -> Result<bool, stage::runtime_render::Error>,
-) -> bool {
+) -> LoomHostPagePlacement {
     text::ensure_system();
     #[cfg(feature = "capture")]
     IMAGE_WATCH.with_borrow_mut(|watch| {
@@ -741,25 +746,29 @@ fn show_rust_page(
     RUST_PAGE.set(page);
     let Some((guarded, plays, wait)) = shown else {
         note_rust_page_shield(true);
-        return false;
+        return LoomHostPagePlacement { success: false, guarded: true };
     };
+    let placement = LoomHostPagePlacement { success: true, guarded };
     note_rust_page_shield(guarded);
     if plays { frame_log::source(84); }
     if wait.is_finite() { frame_log::source(85); }
-    if !plays && wait <= SOON && contact::defer_until_refill() { return true; }
+    if !plays && wait <= SOON && contact::defer_until_refill() { return placement; }
     let mut pace = if plays { 1. / 60. } else { f64::INFINITY };
     if wait > 0. && wait <= SOON { pace = pace.min(wait + EARLY) } else { loom_host_wake(wait) }
     if pace.is_finite() { loom_host_pace(pace) }
     #[cfg(feature = "capture")]
     PAGE_PACE.set(pace);
-    true
+    placement
 }
 
 #[cfg(feature = "desktop")]
 #[ffi_export]
 pub fn loom_host_page_draw(handle:u64, width:f32, height:f32, scale:f32) -> bool {
     let surface = stage::runtime_render::Surface { width, height, scale, effects:glass::loom_glass_supported() };
-    show_rust_page(handle, |page| page.draw(handle, surface).map(|()| true))
+    show_rust_page(handle, |page| {
+        page.begin();
+        page.draw(handle, surface).map(|()| true)
+    }).success
 }
 
 #[cfg(feature = "capture")]
@@ -779,13 +788,6 @@ pub(super) fn plays_scenes() -> bool {
     { SCENE_PARTS.get() }
     #[cfg(not(feature = "capture"))]
     { true }
-}
-
-#[cfg(feature = "desktop")]
-#[ffi_export]
-pub fn loom_host_scene_parts(plays: bool) {
-    #[cfg(feature = "capture")]
-    SCENE_PARTS.set(plays);
 }
 
 #[cfg(feature = "desktop")]
@@ -970,15 +972,15 @@ pub fn loom_host_page_place<'a>(
     handle: u64, width: f32, height: f32, scale: f32, x: f32, y: f32, zoom: f32, opacity: f64,
     is_flat: bool, background: u32, tooltip: char_p::Ref<'_>, tip_x: f64, tip_y: f64,
     tip_text: u32, tip_fill: u32, tip_border: u32, edits: Option<&'a LoomHostEditMenus<'a>>,
-) -> bool {
+) -> LoomHostPagePlacement {
     let surface = stage::runtime_render::Surface { width, height, scale, effects: glass::loom_glass_supported() };
     frame_log::count(frame_log::Work::Placed);
-    let shown = show_rust_page(handle, |page| page.place(handle, surface, stage::runtime_render::Placing { x, y, zoom, opacity, is_flat, background }));
+    let placement = show_rust_page(handle, |page| page.place(handle, surface, stage::runtime_render::Placing { x, y, zoom, opacity, is_flat, background }));
     if edits.is_some() || !tooltip.to_str().is_empty() { RUST_PAGE.with_borrow_mut(|page| page.cancel_refill()); }
-    stage::runtime_render::queue_edit_menus(handle, edits.filter(|_| shown), [x, y, zoom], opacity);
-    stage::runtime_render::queue_tooltip(handle, shown.then(|| tooltip.to_str()).unwrap_or(""),
+    stage::runtime_render::queue_edit_menus(handle, edits.filter(|_| placement.success), [x, y, zoom], opacity);
+    stage::runtime_render::queue_tooltip(handle, placement.success.then(|| tooltip.to_str()).unwrap_or(""),
         [tip_x, tip_y], [width, height], [tip_text, tip_fill, tip_border]);
-    shown
+    placement
 }
 
 #[cfg(feature = "desktop")]
@@ -1453,6 +1455,7 @@ pub(super) fn retire_pages() {
 }
 
 pub fn forget() {
+    super::touch::DRAG.take();
     contact::ACTING.take();
     contact::HELD.take();
     contact::ROUTE.take();
@@ -1536,7 +1539,7 @@ fn hooks(f: impl FnOnce(Hooks)) {
     }
 }
 
-fn input(f: impl FnOnce(Input)) {
+pub(super) fn input(f: impl FnOnce(Input)) {
     wheel::flush();
     if let Some(input) = HOOKS.get().and_then(|h| h.input) {
         f(input);
@@ -1812,6 +1815,13 @@ fn typed(event: &KeyDownEvent) -> Option<&str> {
 fn canonical(stroke: &Keystroke, shift_held: bool, shifted: impl Fn(&str) -> String) -> (&str, Modifiers) {
     let (control, shift) = (Modifiers::control(), Modifiers::shift());
     match stroke.key.as_str() {
+        "+" if cfg!(target_os = "macos")
+            && stroke.modifiers.platform
+            && !stroke.modifiers.alt
+            && !stroke.modifiers.control =>
+        {
+            ("=", stroke.modifiers)
+        }
         _ if cfg!(target_os = "macos") => (&stroke.key, stroke.modifiers),
         "y" if stroke.modifiers == control && field::active() => ("z", Modifiers::control_shift()),
         "copy" if stroke.modifiers == Modifiers::none() => ("c", control),
@@ -2055,7 +2065,7 @@ impl Render for Screen {
                         return cx.stop_propagation();
                     }
                     held_keys::press(event, text);
-                    held_keys::with_letter_key(&event.keystroke.key, || field::type_without_field(text, event.is_held));
+                    field::type_without_field(text, event.is_held, held_keys::letter_key(&event.keystroke.key));
                 } else {
                     if stopped {
                         settle(window, cx);
@@ -2179,7 +2189,7 @@ fn step(x: f32, y: f32, dx: f32, dy: f32) -> bool {
     frame_log::count(frame_log::Work::Glide);
     STEP.get().map_or_else(
         || {
-            input(|h| (h.scroll)(x, y, dx, dy, true));
+            input(|h| (h.scroll)(x, y, dx, dy, true, 0));
             true
         },
         |step| step(x, y, dx, dy),
@@ -2385,8 +2395,8 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
     if e.touch_phase == gpui::TouchPhase::Cancelled {
         let stopped = stop_fling(false);
         MOMENTUM.take();
-        if let Some(cancel) = SCROLL_CANCEL.get() {
-            cancel();
+        if let Some(reset) = SCROLL_RESET.get() {
+            reset(false, false, swipe_sample());
             settle(window, cx);
         } else if stopped {
             settle(window, cx);
@@ -2456,8 +2466,8 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
         }
         contact::begin(e.position, normalized.dx == 0.);
     }
-    if started && let Some(start) = SCROLL_START.get() {
-        start(is_finger);
+    if started && let Some(reset) = SCROLL_RESET.get() {
+        reset(true, is_finger, swipe_sample());
     }
     if !normalized.is_zero() {
         if normalized.precise
@@ -2467,19 +2477,14 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
             step(at.x.into(), at.y.into(), 0., 0.);
         }
         let source = if is_finger { contact::Source::Drag } else { contact::Source::Wheel };
-        if normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && e.modifiers == Modifiers::default()
-            && contact::shift(e.position, normalized.dx, normalized.dy, source, window, cx)
-        {
-            SCROLL_MODIFIERS.set(0);
-        } else {
+        let shifted = normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && e.modifiers == Modifiers::default()
+            && contact::shift(e.position, normalized.dx, normalized.dy, source, window, cx);
+        if !shifted {
             contact::flush();
             contact::forwarded();
             if !is_finger && e.touch_phase == gpui::TouchPhase::Moved { super::idle::received(); }
             if normalized.precise {
-                input(|h| {
-                    SCROLL_MODIFIERS.set(mask(e.modifiers));
-                    (h.scroll)(x, y, normalized.dx, normalized.dy, true);
-                });
+                input(|h| (h.scroll)(x, y, normalized.dx, normalized.dy, true, mask(e.modifiers)));
             } else {
                 wheel::Step { at: e.position, dx: normalized.dx, dy: normalized.dy, modifiers: mask(e.modifiers) }.give_by_frame();
             }
@@ -2493,7 +2498,7 @@ fn scroll_event(e: &ScrollEvent, window: &mut Window, cx: &mut App) {
     if lifted {
         let time = now();
         let velocity = TRACKPAD_FLING.with_borrow(|fling| fling.velocity(time));
-        let taken = LIFT.get().is_some_and(|lift| lift(velocity.x, velocity.y));
+        let taken = LIFT.get().is_some_and(|lift| lift(velocity.x, velocity.y, swipe_sample()));
         if momentum_arrives {
             MOMENTUM.set(Momentum::lifted(taken, time));
         }
@@ -2886,7 +2891,7 @@ pub fn loom_host_run(
     height: f32,
     frame: extern "C" fn(f32, f32, f32, f64),
     mouse: extern "C" fn(u32, f32, f32, u32, u32, u32),
-    scroll: extern "C" fn(f32, f32, f32, f32, bool),
+    scroll: extern "C" fn(f32, f32, f32, f32, bool, u32),
     key: extern "C" fn(u32, u32, u32),
 ) -> bool {
     HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
@@ -3066,7 +3071,7 @@ pub fn loom_host_capture(
     scale: f32,
     frame: extern "C" fn(f32, f32, f32, f64),
     mouse: extern "C" fn(u32, f32, f32, u32, u32, u32),
-    scroll: extern "C" fn(f32, f32, f32, f32, bool),
+    scroll: extern "C" fn(f32, f32, f32, f32, bool, u32),
     key: extern "C" fn(u32, u32, u32),
     step: extern "C" fn(u32) -> bool,
 ) -> bool {
@@ -3249,7 +3254,7 @@ pub fn loom_host_send_key_up(text: char_p::Ref<'_>) -> bool {
 pub fn install_hooks(
     frame: extern "C" fn(f32, f32, f32, f64),
     mouse: extern "C" fn(u32, f32, f32, u32, u32, u32),
-    scroll: extern "C" fn(f32, f32, f32, f32, bool),
+    scroll: extern "C" fn(f32, f32, f32, f32, bool, u32),
     key: extern "C" fn(u32, u32, u32),
 ) {
     HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
@@ -3440,8 +3445,7 @@ pub fn loom_host_wake(seconds: f64) {
     }
 }
 
-#[ffi_export]
-pub fn loom_host_pace(seconds: f64) {
+fn loom_host_pace(seconds: f64) {
     if seconds.is_finite() {
         frame_log::count(frame_log::Work::Pace);
         PENDING.with_borrow_mut(|p| p.pace = Some(p.pace.map_or(seconds, |pace| pace.min(seconds)).max(0.)));
@@ -3470,7 +3474,7 @@ pub fn loom_host_on_glide(step: extern "C" fn(f32, f32, f32, f32) -> bool) {
 }
 
 #[ffi_export]
-pub fn loom_host_on_lift(lift: extern "C" fn(f64, f64) -> bool) {
+pub fn loom_host_on_lift(lift: extern "C" fn(f64, f64, LoomScrollState) -> bool) {
     LIFT.set(Some(lift));
 }
 
@@ -3481,37 +3485,24 @@ pub struct LoomScrollState {
     pub distance: f64,
     pub velocity: f64,
     pub age: f64,
-    pub modifiers: u32,
     pub tracked: bool,
 }
 
-#[ffi_export]
-pub fn loom_host_scroll_modifiers() -> LoomScrollState {
-    let modifiers = SCROLL_MODIFIERS.get();
+fn swipe_sample() -> LoomScrollState {
     let sample = |s: &Option<Shown>| s.as_ref()?.scene.finger_sample();
     if let Some((distance, velocity, time)) = NEXT.with_borrow(sample).or_else(|| SHOWN.with_borrow(sample)) {
-        LoomScrollState { distance, velocity, age: (now() - time).max(0.), modifiers, tracked: true }
-    } else { LoomScrollState { modifiers, ..Default::default() } }
+        LoomScrollState { distance, velocity, age: (now() - time).max(0.), tracked: true }
+    } else { LoomScrollState::default() }
 }
 
 #[ffi_export]
-pub fn loom_host_on_scroll_start(start: extern "C" fn(bool)) {
-    SCROLL_START.set(Some(start));
+pub fn loom_host_on_scroll_reset(reset: extern "C" fn(bool, bool, LoomScrollState)) {
+    SCROLL_RESET.set(Some(reset));
 }
 
 #[ffi_export]
-pub fn loom_host_on_scroll_cancel(cancel: extern "C" fn()) {
-    SCROLL_CANCEL.set(Some(cancel));
-}
-
-#[ffi_export]
-pub fn loom_host_paste() {
-    PENDING.with_borrow_mut(|p| p.paste = true);
-}
-
-#[ffi_export]
-pub fn loom_host_paste_selection() {
-    PENDING.with_borrow_mut(|p| p.paste_selection = true);
+pub fn loom_host_paste(primary: bool) {
+    PENDING.with_borrow_mut(|p| if primary { p.paste_selection = true } else { p.paste = true });
 }
 
 #[ffi_export]
@@ -3640,8 +3631,8 @@ pub(crate) mod tests {
     fn a_bare_window_made_key_before_it_opens_takes_the_keyboard() {
         let frame = Bounds::new(gpui::point(px(40.), px(20.)), size(px(160.), px(90.)));
         let takes = |id| floating_options(id, WindowBounds::Windowed(frame), WindowKind::Normal).focus;
-        wm::loom_host_bare_window(97);
-        wm::loom_host_bare_window(98);
+        wm::make_borderless(97);
+        wm::make_borderless(98);
         loom_host_activate_window(97);
         assert!(takes(97));
         assert!(!takes(98));
@@ -3690,7 +3681,7 @@ pub(crate) mod tests {
 
     extern "C" fn frame(_: f32, _: f32, _: f32, _: f64) {}
     extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
     extern "C" fn key(_: u32, key: u32, modifiers: u32) {
         RECEIVED.with_borrow_mut(|r| r.push(Received::Key(NAMED[key as usize], modifiers)));
     }
@@ -3813,7 +3804,7 @@ pub(crate) mod tests {
         thread_local! {
             static KINDS: RefCell<Vec<u32>> = RefCell::default();
         }
-        extern "C" fn edited(kind: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+        extern "C" fn edited(kind: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32, _: u32) {
             KINDS.with_borrow_mut(|kinds| kinds.push(kind));
         }
         extern "C" fn rect(_: u32, _: u32, _: u32) -> field::LoomHostRect {
@@ -4398,7 +4389,7 @@ pub(crate) mod tests {
                 let slot = std::ffi::CString::new(slot).unwrap();
                 assert!(loom_host_page_child(slot.as_c_str().into(), page, 0, false));
             }
-            assert!(loom_host_page_place(pages[0], 200., 100., scale, shown.x, 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None));
+            assert!(loom_host_page_place(pages[0], 200., 100., scale, shown.x, 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None).success);
         }
         extern "C" fn touched(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
             IS_TOUCHED.set(true);
@@ -4616,6 +4607,7 @@ pub(crate) mod tests {
     fn control_alt_letters_do_not_edit_the_focused_field() {
         field::loom_host_field(
             1,
+            false,
             c"abc".into(),
             false,
             0,
@@ -4649,7 +4641,7 @@ pub(crate) mod tests {
             received(&keys),
             [[Received::Key("y", 18)], [Received::Key("c", 18)], [Received::Paste(false)], [Received::Key("delete", 1)]]
         );
-        field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        field::loom_host_field(1, false, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         assert_eq!(received(&keys), usual);
         field::reset();
     }
@@ -4663,7 +4655,7 @@ pub(crate) mod tests {
             received(&["ctrl-c", "ctrl-x", "ctrl-v"])
         };
         assert_eq!(received(&keys), usual);
-        field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        field::loom_host_field(1, false, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         assert_eq!(received(&keys), usual);
         assert!(received(&["alt-copy", "ctrl-cut", "shift-paste"]).iter().all(Vec::is_empty));
         field::reset();
@@ -4685,7 +4677,7 @@ pub(crate) mod tests {
     #[test]
     fn f11_reaches_the_screen_without_modifiers() {
         assert_eq!(received(&["f11"]), [[Received::Key("f11", 0)]]);
-        field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        field::loom_host_field(1, false, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         assert_eq!(received(&["f11"]), [[Received::Key("f11", 0)]]);
         field::reset();
         assert!(received(&["shift-f11", "ctrl-f11", "alt-f11", "alt-f4", "f5"]).iter().all(Vec::is_empty));
@@ -4697,6 +4689,24 @@ pub(crate) mod tests {
         assert_eq!(
             received(&["ctrl-y", "ctrl-insert", "shift-insert", "shift-delete"]),
             [vec![], vec![], vec![], vec![Received::Key("delete", 1)]]
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn command_plus_reaches_the_interface_scale_shortcut() {
+        assert_eq!(
+            received(&["cmd-+", "cmd-=", "cmd-shift-="]),
+            [
+                [Received::Key("=", 24)],
+                [Received::Key("=", 24)],
+                [Received::Key("=", 25)],
+            ]
+        );
+        assert!(
+            received(&["+", "alt-+", "ctrl-+"])
+                .iter()
+                .all(Vec::is_empty)
         );
     }
 
@@ -4767,7 +4777,7 @@ pub(crate) mod tests {
         assert_eq!(received(&signs), sent(0));
         assert_eq!(pressed(&signs, true), sent(32));
         assert!(received(&["/", "shift-?", "alt-/", "ctrl-alt-["]).iter().all(Vec::is_empty));
-        field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        field::loom_host_field(1, false, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         assert_eq!(received(&signs), sent(0));
         assert!(received(&["/", "shift-?", "ctrl-alt-["]).iter().all(Vec::is_empty));
         field::reset();
@@ -4833,7 +4843,7 @@ pub(crate) mod tests {
     #[test]
     fn space_reaches_the_screen_unless_a_field_or_the_window_menu_needs_it() {
         assert_eq!(received(&["space", "shift-space", "alt-space"]), [vec![Received::Key("space", 0)], vec![Received::Key("space", 1)], vec![]]);
-        field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        field::loom_host_field(1, false, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         assert_eq!(received(&["space", "left"]), [vec![], vec![Received::Key("left", 0)]]);
         field::reset();
     }
@@ -4844,11 +4854,11 @@ pub(crate) mod tests {
         thread_local! {
             static LIFTS: Cell<u32> = const { Cell::new(0) };
         }
-        extern "C" fn taken(_: f64, _: f64) -> bool {
+        extern "C" fn taken(_: f64, _: f64, _: LoomScrollState) -> bool {
             LIFTS.set(LIFTS.get() + 1);
             true
         }
-        extern "C" fn left(_: f64, _: f64) -> bool {
+        extern "C" fn left(_: f64, _: f64, _: LoomScrollState) -> bool {
             LIFTS.set(LIFTS.get() + 1);
             loom_host_redraw();
             false
@@ -4859,7 +4869,7 @@ pub(crate) mod tests {
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.run_until_parked();
-        for hook in [taken as extern "C" fn(f64, f64) -> bool, left] {
+        for hook in [taken as extern "C" fn(f64, f64, LoomScrollState) -> bool, left] {
             loom_host_on_lift(hook);
             LIFTS.set(0);
             let mut send = |dx: f32, touch_phase| {
@@ -4897,23 +4907,24 @@ pub(crate) mod tests {
             static GOT: RefCell<Vec<Got>> = RefCell::default();
             static TAKES: Cell<bool> = const { Cell::new(false) };
         }
-        extern "C" fn started(touch: bool) {
+        extern "C" fn reset(started: bool, touch: bool, _: LoomScrollState) {
+            assert!(started);
             assert!(!touch);
             GOT.with_borrow_mut(|got| got.push(Got::Start));
         }
-        extern "C" fn scrolled(_: f32, _: f32, _: f32, dy: f32, _: bool) {
+        extern "C" fn scrolled(_: f32, _: f32, _: f32, dy: f32, _: bool, _: u32) {
             GOT.with_borrow_mut(|got| got.push(Got::Scroll(dy)));
         }
         extern "C" fn glided(_: f32, _: f32, _: f32, dy: f32) -> bool {
             GOT.with_borrow_mut(|got| got.push(Got::Glide(dy)));
             dy.abs() > 1.
         }
-        extern "C" fn lifted(_: f64, _: f64) -> bool {
+        extern "C" fn lifted(_: f64, _: f64, _: LoomScrollState) -> bool {
             TAKES.get()
         }
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scrolled, key);
-        loom_host_on_scroll_start(started);
+        loom_host_on_scroll_reset(reset);
         loom_host_on_lift(lifted);
         loom_host_on_glide(glided);
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
@@ -4946,7 +4957,7 @@ pub(crate) mod tests {
         assert_eq!(got(true, &with(&[(0.03, -7., Moved), (0.04, 0., Started), (0.05, -3., Moved)])), after(vec![Got::Start, Got::Scroll(-3.)]));
         assert_eq!(got(false, &with(&[(0.5, -7., Moved)])), after(vec![Got::Scroll(-7.)]));
         TEST_TIME.set(None);
-        SCROLL_START.set(None);
+        SCROLL_RESET.set(None);
         LIFT.set(None);
         STEP.set(None);
         forget();
@@ -4959,7 +4970,7 @@ pub(crate) mod tests {
         thread_local! {
             static GOT: RefCell<Vec<(bool, f32)>> = RefCell::default();
         }
-        extern "C" fn scrolled(_: f32, _: f32, _: f32, dy: f32, _: bool) {
+        extern "C" fn scrolled(_: f32, _: f32, _: f32, dy: f32, _: bool, _: u32) {
             GOT.with_borrow_mut(|got| got.push((false, dy)));
         }
         extern "C" fn glided(_: f32, _: f32, _: f32, dy: f32) -> bool {
@@ -5009,7 +5020,7 @@ pub(crate) mod tests {
         thread_local! {
             static GOT: RefCell<Vec<(f32, bool)>> = RefCell::default();
         }
-        extern "C" fn scrolled(_: f32, _: f32, _: f32, dy: f32, precise: bool) {
+        extern "C" fn scrolled(_: f32, _: f32, _: f32, dy: f32, precise: bool, _: u32) {
             GOT.with_borrow_mut(|got| got.push((dy, precise)));
         }
         let _guard = media::tests::exclusive();
@@ -5033,25 +5044,21 @@ pub(crate) mod tests {
         thread_local! {
             static EVENTS: RefCell<Vec<gpui::TouchPhase>> = RefCell::default();
         }
-        extern "C" fn moved(_: f32, _: f32, _: f32, _: f32, _: bool) {
+        extern "C" fn moved(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {
             EVENTS.with_borrow_mut(|events| events.push(Moved));
         }
-        extern "C" fn started(touch: bool) {
+        extern "C" fn reset(started: bool, touch: bool, _: LoomScrollState) {
             assert!(!touch);
-            EVENTS.with_borrow_mut(|events| events.push(Started));
+            EVENTS.with_borrow_mut(|events| events.push(if started { Started } else { Cancelled }));
         }
-        extern "C" fn cancelled() {
-            EVENTS.with_borrow_mut(|events| events.push(Cancelled));
-        }
-        extern "C" fn lifted(_: f64, _: f64) -> bool {
+        extern "C" fn lifted(_: f64, _: f64, _: LoomScrollState) -> bool {
             EVENTS.with_borrow_mut(|events| events.push(Ended));
             true
         }
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, moved, key);
-        loom_host_on_scroll_start(started);
+        loom_host_on_scroll_reset(reset);
         loom_host_on_lift(lifted);
-        loom_host_on_scroll_cancel(cancelled);
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
@@ -5066,8 +5073,7 @@ pub(crate) mod tests {
             cx.update_window(handle.into(), |_, window, cx| window.dispatch_event(gpui::PlatformInput::Scroll(event), cx)).unwrap();
         }
         LIFT.set(None);
-        SCROLL_START.set(None);
-        SCROLL_CANCEL.set(None);
+        SCROLL_RESET.set(None);
         assert_eq!(EVENTS.take(), [Started, Moved, Cancelled, Started, Moved, Cancelled, Moved, Ended]);
     }
 
@@ -5076,8 +5082,8 @@ pub(crate) mod tests {
         thread_local! {
             static HELD: RefCell<Vec<u32>> = RefCell::default();
         }
-        extern "C" fn scrolled(_: f32, _: f32, _: f32, _: f32, _: bool) {
-            HELD.with_borrow_mut(|held| held.push(loom_host_scroll_modifiers().modifiers));
+        extern "C" fn scrolled(_: f32, _: f32, _: f32, _: f32, _: bool, modifiers: u32) {
+            HELD.with_borrow_mut(|held| held.push(modifiers));
         }
         let _guard = media::tests::exclusive();
         install_hooks(frame, mouse, scrolled, key);
@@ -5120,8 +5126,8 @@ pub(crate) mod tests {
                 GOT.with_borrow_mut(|got| got.push(Press));
             }
         }
-        extern "C" fn scrolled(_: f32, _: f32, dx: f32, dy: f32, precise: bool) {
-            GOT.with_borrow_mut(|got| got.push(if precise { Pixels(dy) } else { Wheel(dx, dy, loom_host_scroll_modifiers().modifiers) }));
+        extern "C" fn scrolled(_: f32, _: f32, dx: f32, dy: f32, precise: bool, modifiers: u32) {
+            GOT.with_borrow_mut(|got| got.push(if precise { Pixels(dy) } else { Wheel(dx, dy, modifiers) }));
             loom_host_redraw();
         }
         let _guard = media::tests::exclusive();
@@ -5201,7 +5207,7 @@ pub(crate) mod tests {
         thread_local! {
             static TYPED: RefCell<Vec<(u32, u32)>> = RefCell::default();
         }
-        extern "C" fn edited(kind: u32, session: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+        extern "C" fn edited(kind: u32, session: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32, _: u32) {
             TYPED.with_borrow_mut(|typed| typed.push((kind, session)));
         }
         extern "C" fn rect(_: u32, _: u32, _: u32) -> field::LoomHostRect {
@@ -5238,20 +5244,20 @@ pub(crate) mod tests {
             let alt_gr = Modifiers { alt: true, ..Modifiers::control() };
             assert_eq!(press("l", Some("ł"), alt_gr), [(0, 0)]);
             assert!(press("2", Some("ˇ"), alt_gr).is_empty(), "a dead key waits for its letter");
-            field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+            field::loom_host_field(1, false, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
             assert_eq!(press("a", Some("ą"), alt_gr), [(0, 1)], "the window doesn't know the field before the next frame");
             assert!(press("2", Some("@"), alt_gr).is_empty());
             assert!(press("-", Some("\\"), alt_gr).is_empty());
             assert!(press("a", Some("ą"), alt_gr).is_empty(), "the window types into a field");
             assert!(RECEIVED.take().is_empty());
         }
-        field::loom_host_offer_field(7);
+        field::loom_host_field(7, true, c"".into(), false, 0, 0, u32::MAX, u32::MAX, 0., 0., 0., 0.);
         assert_eq!(press("d", Some("d"), Modifiers::default()), [(0, 0)]);
         assert!(press("space", Some(" "), Modifiers::default()).is_empty());
         assert_eq!(RECEIVED.take(), [Received::Key("space", 0)]);
-        field::loom_host_field(7, c"語".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        field::loom_host_field(7, false, c"語".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         assert!(press("d", Some("d"), Modifiers::default()).is_empty(), "the window types into the field that took the keyboard");
-        field::loom_host_offer_field(7);
+        field::loom_host_field(7, true, c"".into(), false, 0, 0, u32::MAX, u32::MAX, 0., 0., 0., 0.);
         let composed = Keystroke { modifiers: Modifiers::control(), key: "f13".into(), key_char: Some("語".into()) };
         cx.update_window(handle.into(), |_, window, cx| window.dispatch_keystroke(composed, cx)).unwrap();
         assert_eq!(TYPED.take(), [(0, 7)], "an input method writes into the offered field");
@@ -5272,7 +5278,7 @@ pub(crate) mod tests {
         thread_local! {
             static TYPED: RefCell<Vec<(u32, u32)>> = RefCell::default();
         }
-        extern "C" fn edited(kind: u32, session: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+        extern "C" fn edited(kind: u32, session: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32, _: u32) {
             TYPED.with_borrow_mut(|typed| typed.push((kind, session)));
         }
         extern "C" fn rect(_: u32, _: u32, _: u32) -> field::LoomHostRect {
@@ -5294,7 +5300,7 @@ pub(crate) mod tests {
             cx.update_window(handle.into(), |_, window, cx| window.dispatch_keystroke(keystroke, cx)).unwrap();
             (TYPED.take(), RECEIVED.take())
         };
-        let focus = |session, secure| field::loom_host_field(session, c"".into(), secure, 0, 0, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        let focus = |session, secure| field::loom_host_field(session, false, c"".into(), secure, 0, 0, u32::MAX, u32::MAX, 0., 0., 1., 16.);
         let plain = Modifiers::default();
         for (session, first) in [(1, "h"), (2, " ")] {
             focus(session, false);
@@ -5686,7 +5692,8 @@ pub(crate) mod tests {
         let pending = RUST_PAGE.with_borrow_mut(|pages| pages.take());
         glass::set_window_effects(effects);
         assert!(loom_bridge::loom_bridge_free(page));
-        assert!(!placed);
+        assert!(!placed.success);
+        assert!(placed.guarded);
         assert!(pending.is_none());
     }
 
@@ -5708,7 +5715,7 @@ pub(crate) mod tests {
                 loom_host_page_begin();
                 let [left, top, right, bottom, radius] = [x, y, x + 200., y + 100., RADIUS.get()].map(|v| f64::from(v * scale));
                 assert!(radius == 0. || loom_host_page_clip(left, top, right, bottom, radius, radius, radius, radius, false));
-                IS_DRAWN.set(is_stepped && loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, background, c"".into(), 0., 0., 0, 0, 0, None));
+                IS_DRAWN.set(is_stepped && loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, background, c"".into(), 0., 0., 0, 0, 0, None).success);
             } else {
                 let radius = RADIUS.get();
                 if radius > 0. {
@@ -5772,9 +5779,11 @@ pub(crate) mod tests {
             let tick = [b"LPI0".as_slice(), &11_f64.to_le_bytes()].concat();
             assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
             for part in 0..if is_split { 3 } else { 1 } {
-                loom_host_page_begin();
-                loom_host_page_part(part, if is_split { 6 } else { 0 });
-                assert!(loom_host_page_place(page, 80., 80., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None));
+                loom_host_page_begin_at(staged_at(), is_split, is_split, 0, false, false);
+                if part != 0 {
+                    RUST_PAGE.with_borrow_mut(|page| page.split(stage::runtime_render::Split { part: part as usize, holds: 6 }));
+                }
+                assert!(loom_host_page_place(page, 80., 80., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None).success);
                 if is_split && part < 2 {
                     stage::loom_quad(20. * part as f32, 0., 20., 80., 0., 0., 0., 0., 0x0000_ffff, 0., 0);
                 }

@@ -880,6 +880,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
         &[Input::Int(25), x, y, delta, Input::Bool(vertical)] => Control::StretchEdge { point: point(x, y)?, delta: scalar(delta)?, vertical },
         &[Input::Int(24), Input::Bool(rests)] => Control::HostRests(rests),
         &[Input::Int(27)] => Control::CancelScroll,
+        &[Input::Int(28), x, y] => Control::BarPress { point: point(x, y)? },
         &[Input::Int(22), x, y] => Control::LiftSpeed { velocity: point(x, y)? },
         &[Input::Int(14)] => Control::DropSwipe,
         &[Input::Int(13), Input::Bool(late), Input::Bool(trailing), Input::Bool(leading)] => Control::SwipeRules { late, refused: [trailing, leading] },
@@ -929,21 +930,10 @@ fn sign(v: Input<'_>) -> Option<(&str, Sign)> {
     })
 }
 
-pub(crate) fn point_out(id: u64, data: Option<&[u8]>) -> super::LoomBridgeAnswer {
-    let asked = (|| {
-        let handle = find::<PageHandle>(id)?;
-        let mut guard = handle.try_lock().ok()?;
-        let live = guard.as_mut()?;
-        packet(data?, |root| {
-            let rows = list(root)?;
-            if rows.is_empty() || rows.len() > 32 {
-                return None;
-            }
-            let signs = rows.iter().map(|&row| sign(row)).collect::<Option<Vec<_>>>()?;
-            signs.into_iter().try_for_each(|(name, sign)| live.page.point_out(name, sign)).ok()
-        })
-    })();
-    super::LoomBridgeAnswer::empty(if asked.is_some() { crate::DONE } else { crate::REFUSED })
+pub(super) fn point_out(live: &mut super::LivePage, rows: &[Input<'_>]) -> Option<()> {
+    if rows.is_empty() || rows.len() > 32 { return None; }
+    let signs = rows.iter().map(|&row| sign(row)).collect::<Option<Vec<_>>>()?;
+    signs.into_iter().try_for_each(|(name, sign)| live.page.point_out(name, sign)).ok()
 }
 
 pub(super) fn focus_key(live: &mut super::LivePage, identity: i64, key: &str, repeats: bool) -> Option<()> {
@@ -6811,16 +6801,15 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         }).unwrap();
         let handle = find::<PageHandle>(id).unwrap();
         let keeps = || handle.lock().unwrap().as_mut().unwrap().page.row_keeps_focus(third).unwrap();
-        let finger = || crate::page::queries::query(id, &[
-            Input::Text("finger"), Input::Double(third.x), Input::Double(third.y), Input::Bool(false)
-        ]).unwrap();
+        use loom_runtime::controls::gesture::Reach;
+        let finger = || crate::window_finger(id, third, false).unwrap();
         assert!(keeps());
-        assert_eq!(finger(), [3]);
+        assert_eq!(finger(), Reach::AfterHold);
         handle.lock().unwrap().as_mut().unwrap().page.with_session(|s| {
             s.step(&[Event::Set(SlotId(0), Input::Int(size as i64))])
         }).unwrap();
         assert!(!keeps());
-        assert_eq!(finger(), [0]);
+        assert_eq!(finger(), Reach::Scroll);
         assert_eq!(host_row_ranges(id), None);
         layout();
         assert_eq!(host_row_ranges(id), Some(vec![[0, size - 1, 0, size - 1]]));
@@ -6904,7 +6893,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
 
     #[test]
     fn a_finger_waits_for_a_movable_row_but_leaves_its_slider_and_fixed_neighbor_alone() {
-        use Input::{Bool, Int, Text};
+        use loom_runtime::controls::gesture::Reach;
         let id = open(r#"VStack(spacing: 0) {
             for n in [0, 1] key n {
                 HStack(spacing: 0) {
@@ -6914,11 +6903,11 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             }.onMove { }
             Rect().frame(width: 200, height: 50).onDrag { }.onMenu { }
         }"#);
-        let reach = |x, y| crate::page::queries::query(id, &[Text("finger"), Int(x), Int(y), Bool(false)]).unwrap();
-        assert_eq!(reach(150, 25), [2]);
-        assert_eq!(reach(50, 75), [0]);
-        assert_eq!(reach(50, 125), [3]);
-        assert_eq!(reach(50, 25), [3]);
+        let reach = |x, y| crate::window_finger(id, Point { x, y }, false).unwrap();
+        assert_eq!(reach(150., 25.), Reach::Immediate);
+        assert_eq!(reach(50., 75.), Reach::Scroll);
+        assert_eq!(reach(50., 125.), Reach::AfterHold);
+        assert_eq!(reach(50., 25.), Reach::AfterHold);
         let handle = find::<PageHandle>(id).unwrap();
         let keeps = |x, y| handle.lock().unwrap().as_mut().unwrap().page.row_keeps_focus(Point { x, y }).unwrap();
         assert!(keeps(50., 25.));

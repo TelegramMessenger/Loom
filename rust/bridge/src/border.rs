@@ -1372,15 +1372,6 @@ pub extern "C" fn loom_page_input(id: u64, commands: *const u8, length: usize) -
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn loom_page_point_out(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(commands, length, |data| {
-            crate::page::interaction::point_out(id, data)
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn loom_page_advance(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
         lend(commands, length, |data| {
@@ -2628,8 +2619,9 @@ mod page_tests {
         assert_eq!(page.state, DONE);
         let text = |s: &str| [&[5], &(s.len() as u32).to_le_bytes()[..], s.as_bytes()].concat();
         let ask = |signs: &[Vec<u8>]| {
-            let data = packed(signs);
-            let answer = loom_page_point_out(page.id, data.as_ptr(), data.len());
+            let time = [&[4][..], &0.5f64.to_le_bytes()].concat();
+            let data = packed(&[time, list(signs)]);
+            let answer = loom_page_advance(page.id, data.as_ptr(), data.len());
             assert_eq!((answer.id, answer.length), (0, 0));
             answer.state
         };
@@ -2668,7 +2660,7 @@ mod page_tests {
             list(&[int(3), gone()]),
         ];
         assert_eq!(ask(&signs), DONE);
-        assert_eq!(shown(), (true, false, 0));
+        assert_eq!(shown(), (false, true, 1));
         advance(0.5);
         assert_eq!(shown(), (false, true, 1));
         advance(1.);
@@ -4273,12 +4265,6 @@ control_calls! {
     fn loom_overlay_path(flight:crate::overlay::LoomOverlayFlight) -> crate::overlay::LoomOverlayPath = Default::default(), crate::overlay::path(flight);
     fn loom_dust_clock(state:dust_native::Clock,now:f64,frozen:bool) -> dust_native::Clock = state, state.sample(now,frozen);
     fn loom_dust_emitter(width:f64,height:f64) -> crate::dust::Emitter = Default::default(), crate::dust::emitter(width,height);
-    fn loom_dust_births(width:f64,height:f64,density:f64,cap:f64,lifetime:f64) -> f64 = 0., dust_native::births(width,height,density,cap,lifetime);
-    fn loom_dust_twinkle(age:f64) -> f64 = 0., loom_render::word_dust::twinkle(age);
-    fn loom_dust_frozen(state:dust_native::Playback) -> bool = true, state.frozen();
-    fn loom_dust_change(state:dust_native::Playback,action:u8,value:bool,animated:bool,generation:u64) -> crate::dust::Decision = Default::default(), {
-        crate::dust::change(state,action,value,animated,generation)
-    };
     fn loom_dust_words(state:dust_native::Update,words:*const DustWord,count:usize,rects:*const ControlRect,length:usize,rate:f64,clock:dust_native::Clock,out:*mut DustWord,capacity:usize) -> dust_native::Update = dust_native::Update { changed: false, ..state }, {
         lend(readable_empty(words,count),count,|prior| lend(readable_empty(rects,length),length,|rects| lend_mut(out,capacity,|out| {
             let (Some(prior),Some(rects),Some(out)) = (prior,rects,out) else {
@@ -5132,7 +5118,7 @@ fn held(advances: &[f64], parts: &[line_fit::Reading]) -> labels::Held {
         .map(|(location, &advance)| label::Letter { location: location as isize, length: 1, advance, color: false }).collect();
     let spans = [label::Span { end: advances.len() as isize, style: 0 }];
     let looks = [label::Look { attached: true, ..Default::default() }];
-    loom_label_open(0, 0, units.as_ptr(), units.len(), letters.as_ptr(), letters.len(), spans.as_ptr(), 1, looks.as_ptr(), 1,
+    loom_label_open(0, 0, 0, 0, units.as_ptr(), units.len(), letters.as_ptr(), letters.len(), spans.as_ptr(), 1, looks.as_ptr(), 1,
                     std::ptr::null(), 0, std::ptr::null(), 0, parts.as_ptr(), parts.len())
 }
 
@@ -5207,6 +5193,29 @@ fn loom_label_reuse_requires_a_held_text() {
 
 #[cfg(test)]
 #[test]
+fn loom_label_lay_refuses_missing_short_and_overlapping_storage() {
+    let (text, mark) = (held(&[6., 6.], &[]), held(&[2.], &[]));
+    let ask = label::Ask { length: 2, width: 8., ..Default::default() };
+    let marked = labels::Marked { id: mark.id, start: 0, length: 1 };
+    let (mut rows, mut placed, mut runs) = ([label::Row::default(); 1], [Placed::default(); 3], [Run::default(); 3]);
+    let (row, spot, run) = (rows.as_mut_ptr(), placed.as_mut_ptr(), runs.as_mut_ptr());
+    let lay = |rows: *mut label::Row, places, letters: *const label::Letter, count| {
+        loom_label_lay(text.id, ask, marked, 0, 0, letters, count, rows, 1, spot, places, run, 3)
+    };
+    let none = std::ptr::null();
+    let cut = lay(row, 3, none, 0);
+    assert_eq!((cut.laid, cut.lines, cut.glyphs, cut.short), (true, 1, 2, false));
+    assert!(!lay(std::ptr::null_mut(), 3, none, 0).laid);
+    let short = lay(row, 1, none, 0);
+    assert_eq!((short.short, short.glyphs), (true, 2));
+    assert!(!lay(row, 3, row.cast_const().cast(), 1).laid);
+    assert_eq!((rows[0].cut_start, rows[0].cut_end, rows[0].width, rows[0].logical), (1, 2, 8., 1));
+    assert_eq!((placed[1].style, placed[1].token, runs[0].location), (1, true, 0));
+    assert!(loom_bridge_free(text.id) && loom_bridge_free(mark.id));
+}
+
+#[cfg(test)]
+#[test]
 fn loom_label_refuses_a_freed_or_foreign_text() {
     let text = held(&[5.], &[]);
     let other = crate::keep(|_| 0, || Some(7u32)).id;
@@ -5235,12 +5244,14 @@ fn loom_label_open_refuses_missing_storage() {
     let spans = [label::Span { end: 1, style: 0 }];
     let looks = [label::Look::default()];
     let open = |units: *const u16, breaks: *const isize, offset| {
-        loom_label_open(0, offset, units, 1, letters.as_ptr(), 1, spans.as_ptr(), 1, looks.as_ptr(), 1, breaks, 1,
+        loom_label_open(0, offset, 0, 0, units, 1, letters.as_ptr(), 1, spans.as_ptr(), 1, looks.as_ptr(), 1, breaks, 1,
                         std::ptr::null(), 0, std::ptr::null(), 0)
     };
     assert_eq!(open(std::ptr::null(), [1].as_ptr(), 0).id, 0);
     assert_eq!(open(units.as_ptr(), std::ptr::null(), 0).id, 0);
     assert_eq!(open(units.as_ptr(), [1].as_ptr(), 1).id, 0);
+    assert_eq!(loom_label_open(0, 0, 0, 1, units.as_ptr(), 1, letters.as_ptr(), 1, spans.as_ptr(), 1, looks.as_ptr(), 1, [1].as_ptr(), 1,
+                               std::ptr::null(), 0, std::ptr::null(), 0).id, 0);
     let text = open(units.as_ptr(), [1].as_ptr(), 0);
     assert!(text.id != 0 && text.tabs);
     let (mut row, mut placed, mut runs) = (label::Row::default(), [Placed::default()], [Run::default()]);
@@ -5282,7 +5293,7 @@ use loom_render::text::line_fit;
 numbers!(isize line_fit::Shaped line_fit::Scalar line_fit::Reading);
 
 control_calls! {
-    fn loom_label_open(earlier:u64, offset:isize, units:*const u16, length:usize, letters:*const label::Letter, count:usize,
+    fn loom_label_open(earlier:u64, offset:isize, same:usize, first:usize, units:*const u16, length:usize, letters:*const label::Letter, count:usize,
                        spans:*const label::Span, span_count:usize, looks:*const label::Look, look_count:usize,
                        breaks:*const isize, total:usize, fallback:*const line_fit::Scalar, scalars:usize,
                        parts:*const line_fit::Reading, readings:usize) -> labels::Held = labels::Held::default(), {
@@ -5290,7 +5301,7 @@ control_calls! {
             lend_optional(spans, span_count, |spans| lend_optional(looks, look_count, |looks| {
                 lend_optional(breaks, total, |breaks| lend_optional(fallback, scalars, |fallback| {
                     lend_optional(parts, readings, |readings| Some(labels::open(earlier, label::Source {
-                        offset, units: units?, letters: letters?, spans: spans?, looks: looks?, breaks: breaks?,
+                        offset, same, first, units: units?, letters: letters?, spans: spans?, looks: looks?, breaks: breaks?,
                         fallback: fallback?, readings: readings?,
                     })))
                 }))
@@ -5354,7 +5365,6 @@ control_calls! {
     fn loom_indicator_radius(style:scroll::IndicatorStyle,width:f64,hover:bool) -> f64 = 0., style.radius(width,hover);
     fn loom_indicator_track(style:scroll::IndicatorStyle,height:f64,content:f64,top:f64,bottom:f64,chrome_top:f64,chrome_bottom:f64,margin:f64,minimum:f64) -> scroll::Track = scroll::Track::default(), scroll::indicator_track(style,height,content,top,bottom,chrome_top,chrome_bottom,margin,minimum);
     fn loom_indicator_frame(knob:scroll::Knob,expanded:bool,scale:f64) -> ControlRect = ControlRect::default(), knob.frame(expanded,scale);
-    fn loom_indicator_contains(knob:scroll::Knob,x:f64,y:f64,top:f64,length:f64) -> bool = false, knob.contains(x,y,top,length);
 }
 
 use loom_motion::menu as placement;
@@ -5403,12 +5413,6 @@ control_calls! {
 }
 
 control_calls! {
-}
-
-control_calls! {
-}
-
-control_calls! {
     fn loom_nav_change(attached:bool,motion:bool,push:bool,swiping:bool,remove:bool,inset:f64) -> nav::Stack = nav::Stack::default(), nav::change(attached,motion,push,swiping,remove,inset);
     fn loom_nav_target(close:bool,empty:bool,index:isize,specified:bool,depth:isize,locked:bool,at_root:bool) -> isize = -1, nav::target(close,empty,index,specified,depth,locked,at_root);
     fn loom_nav_key(locked:bool,covered:bool,depth:isize) -> nav::KeyRoute = nav::KeyRoute::default(), nav::key_route(locked,covered,depth);
@@ -5444,10 +5448,6 @@ control_calls! {
     fn loom_editor_hit(id:u64,x:f64,y:f64) -> loom_render::text::editor::Hit = Default::default(), crate::text_editor::hit(id,x,y);
     fn loom_editor_wheel(id:u64,offset:f64,limit:f64,delta:f64,phase:u64,momentum:u64,bouncing:bool) -> scroll::EditorScroll = Default::default(),
         crate::text_editor::edit(id, |editor| editor.wheel.turn(offset,limit,delta,phase,momentum,bouncing));
-    fn loom_scroll_shown(value:f64,delta:f64,limit:f64) -> f64 = 0., loom_motion::clamped(value+delta,limit);
-}
-
-control_calls! {
 }
 
 control_calls! {
@@ -5542,18 +5542,6 @@ control_calls! {
 }
 
 control_calls! {
-}
-
-control_calls! {
-    fn loom_wheel_track(horizontal:bool,shown:bool) -> bool = false, !horizontal && shown;
-    fn loom_bar_down(knob:scroll::Knob,y:f64,top:f64,scale:f64,jumps:bool,page:f64) -> scroll::KnobPress = scroll::KnobPress::default(), knob.down(y,top,scale,jumps,page);
-    fn loom_bar_drag(knob:scroll::Knob,y:f64,top:f64,scale:f64,grab:f64) -> f64 = 0., knob.drag(y-top,grab,scale.max(1.));
-}
-
-control_calls! {
-}
-
-control_calls! {
     fn loom_scroll_displayed(old:f64,residual:f64,start:f64,duration:f64,now:f64) -> scroll::LiveFlight = scroll::LiveFlight::default(), scroll::displayed(old,residual,start,duration,now);
     fn loom_scroll_jump_displacement(ticket:navigation::Ticket,current:f64,limit:f64) -> navigation::Frame = navigation::Frame::default(), navigation::displacement(ticket,current,limit);
 }
@@ -5569,12 +5557,6 @@ extern "C" fn loom_scroll_enqueue(page:u64, id:*const u8, count:usize, kind:u8, 
         } else { (value, None) };
         crate::page::request_scroll(page,scroll::request(name,kind,a,number,animated)?,previous,queues)
     })).unwrap_or_default())
-}
-
-control_calls! {
-}
-
-control_calls! {
 }
 
 #[unsafe(no_mangle)]
@@ -5616,7 +5598,6 @@ extern "C" fn loom_path_run(stops:*const f64,length:usize,base:f64,times:*const 
 }
 
 control_calls! {
-    fn loom_multiple_fields(id:u64) -> bool = false, crate::page::multiple_fields(id).unwrap_or(false);
     fn loom_wheel_blocked(page:u64,x:f64,y:f64,paging:bool,slide:crate::page::Slide) -> bool = false, crate::page::wheel_blocked(page,x,y,paging,slide).unwrap_or(false);
     fn loom_scroll_frame(page:u64,scroll:u32,slide:crate::page::Slide) -> ControlRect = ControlRect{x:f64::NAN,..Default::default()}, crate::page::scroll_frame(page,scroll,slide).unwrap_or(ControlRect{x:f64::NAN,..Default::default()});
     fn loom_wheel_hit(page:u64,x:f64,y:f64,horizontal:bool,bounce:bool,slide:crate::page::Slide) -> isize = -1, crate::page::wheel_hit(page,x,y,horizontal,bounce,slide).unwrap_or(-1);
@@ -5634,9 +5615,6 @@ extern "C" fn loom_menu_rows(page:u64,rows:*const u8,count:usize,x:f64,y:f64,hig
 
 control_calls! {
     fn loom_scroll_event(phase:u8,vertical:bool,follows:bool,current:bool,offset:f64,previous:f64) -> u8 = 0, scroll::live_event(phase,vertical,follows,current,offset,previous);
-}
-
-control_calls! {
 }
 
 control_calls! {

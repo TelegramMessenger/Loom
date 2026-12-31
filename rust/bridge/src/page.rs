@@ -300,7 +300,7 @@ pub fn page_presented(id: u64, revision: u64) -> bool {
         .is_some()
 }
 
-pub use pointer::{window_pointer, window_scroll};
+pub use pointer::{window_finger, window_pointer, window_scroll};
 
 type PageHandle = Mutex<Option<Box<LivePage>>>;
 
@@ -378,7 +378,7 @@ fn looks_ahead(value: Input<'_>) -> bool {
 
 fn fields(value: Input<'_>, hosts_text_fields: bool) -> Option<FieldHost> {
     let host = FieldHost { hosts_text_fields, ..FieldHost::PLAIN };
-    let Some(&own) = list(value)?.get(11) else {
+    let Some(&own) = list(value)?.get(11).filter(|own| !matches!(own, Input::Null)) else {
         return Some(host);
     };
     let &[inset, Input::Bool(aligns_by_writing_direction), ref rest @ ..] = list(own)? else {
@@ -394,7 +394,7 @@ fn fields(value: Input<'_>, hosts_text_fields: bool) -> Option<FieldHost> {
 
 fn indicator(value: Input<'_>) -> Option<Option<loom_runtime::controls::scroll::Indicator>> {
     let Some(&style) = list(value)?.get(14) else { return Some(None) };
-    if matches!(style, Input::Null) && list(value)?.len() == 16 { return Some(None); }
+    if matches!(style, Input::Null) && list(value)?.len() >= 16 { return Some(None); }
     let &[width, expanded, inset, radius, top, bottom, hold, fade, color] = list(style)? else { return None };
     let optional = |v| if matches!(v, Input::Null) { Some(None) } else { number(v).map(Some) };
     let color = match color {
@@ -404,19 +404,26 @@ fn indicator(value: Input<'_>) -> Option<Option<loom_runtime::controls::scroll::
             Some([number(r)?, number(g)?, number(b)?, number(a)?])
         }
     };
-    Some(Some(loom_runtime::controls::scroll::Indicator {
+    let style = loom_runtime::controls::scroll::Indicator {
         width: number(width)?, expanded: number(expanded)?, inset: number(inset)?, radius: number(radius)?,
         top: optional(top)?, bottom: optional(bottom)?, hold: number(hold)?, fade: number(fade)?, color,
-    }))
+    };
+    Some(Some(style).filter(|style| style.valid()))
 }
 
 fn insets(value: Input<'_>) -> Option<Option<[f64; 2]>> {
     match list(value)?.get(8..)? {
         &[] => Some(None),
-        &[Input::Null, Input::Null, ref extra @ ..] if (1..=6).contains(&extra.len()) => Some(None),
-        &[top, bottom, ref extra @ ..] if extra.len() <= 6 => Some(Some([number(top)?, number(bottom)?])),
+        &[Input::Null, Input::Null, ref extra @ ..] if (1..=7).contains(&extra.len()) => Some(None),
+        &[top, bottom, ref extra @ ..] if extra.len() <= 7 => Some(Some([number(top)?, number(bottom)?])),
         _ => None,
     }
+}
+
+fn scroller_insets(value: Input<'_>) -> Option<[f64; 2]> {
+    let Some(&own) = list(value)?.get(16) else { return Some([0.; 2]) };
+    let &[top, bottom] = list(own)? else { return None };
+    Some([number(top)?, number(bottom)?])
 }
 
 fn loop_pause(value: Input<'_>) -> Option<loom_runtime::page::LoopPause> {
@@ -2336,12 +2343,6 @@ pub(crate) fn wheel_blocked(id: u64, x: f64, y: f64, paging: bool, slide: Slide)
     guard.as_mut()?.page.wheel_blocked(loom_runtime::controls::Point { x, y }, paging, slide.scroll()).ok()
 }
 
-pub(crate) fn multiple_fields(id: u64) -> Option<bool> {
-    let handle = find::<PageHandle>(id)?;
-    let mut guard = handle.try_lock().ok()?;
-    Some(guard.as_mut()?.page.editor_stop(None, true).ok()?.1)
-}
-
 pub(crate) fn slide_due(id: u64, now: f64) -> Option<(bool, u64)> {
     let handle = find::<PageHandle>(id)?;
     let guard = handle.try_lock().ok()?;
@@ -2450,7 +2451,9 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         let rows = u8::from(live.page.is_reordering()) << 5;
         let is_lifted = live.page.lifted_row_hole().is_some();
         let snapshot = live.page.snapshot().ok()?;
-        let mut w = frame::Writer(Vec::with_capacity(if live.scrolls.range.is_empty() { 17 } else { 128 }));
+        let tab = u8::from(snapshot.layout.tab_pressed()) | u8::from(snapshot.layout.holds_tab()) << 1;
+        let capacity = if live.scrolls.range.is_empty() { 17 } else { 128 };
+        let mut w = frame::Writer(Vec::with_capacity(capacity + 5 * usize::from(tab != 0)));
         w.byte(rows | u8::from(moving))?;
         w.floats(&[due])?;
         w.u64(snapshot.revision)?;
@@ -2512,6 +2515,10 @@ pub(crate) fn motion(id: u64) -> LoomBridgeAnswer {
         w.0[0] |= u8::from(live.scrolls.row_generation != snapshot.layout.row_generation) << 4;
         if !snapshot.layout.needed_host_texts.is_empty() {
             w.u32(u32::MAX - 1)?;
+        }
+        if tab != 0 {
+            w.u32(u32::MAX - 5)?;
+            w.byte(tab)?;
         }
         if is_lifted {
             w.u32(u32::MAX - 4)?;
@@ -3446,7 +3453,14 @@ pub(crate) fn step(id: u64, commands: Option<&[u8]>, output: Output) -> LoomBrid
             tick(live, now, output)
         } else {
             let result = packet(data, |root| {
-                let [settings, metrics, events, scrolls, extra @ ..] = list(root)? else {
+                let fields = list(root)?;
+                if let &[time, Input::List(signs)] = fields {
+                    let now = number(time)?;
+                    if !matches!(output, Output::Advance) || !now.is_finite() { return None; }
+                    interaction::point_out(live, signs)?;
+                    return Some(tick(live, now, output));
+                }
+                let [settings, metrics, events, scrolls, extra @ ..] = fields else {
                     return None;
                 };
                 let replies = library::Replies::read(extra)?;
@@ -4680,6 +4694,8 @@ VStack {
     }
 }
 
+#[cfg(test)]
+mod feed_place_tests;
 #[cfg(test)]
 mod history_tests;
 

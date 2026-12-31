@@ -2,12 +2,17 @@ use gpui::{BackdropEffect, EffectBinding, EffectBlend, EffectStep, EffectTarget}
 use std::rc::Rc;
 
 pub(super) fn join(effect: &mut BackdropEffect) {
-    let count = effect
-        .steps
+    let (start, end) = match effect.steps.as_slice() {
+        [EffectStep::Draw { fragment: "keep_frag", target: EffectTarget::Texture { .. }, .. }, ..,
+            EffectStep::Draw { fragment: "mix_frag", target: EffectTarget::Frame, .. }] => (1, effect.steps.len() - 1),
+        _ => (0, effect.steps.len()),
+    };
+    let first = start + effect.steps[start..end]
         .iter()
         .take_while(|s| matches!(s, EffectStep::Compute { .. }))
         .count();
-    let Some((body, overlays)) = effect.steps[count..].split_first_mut() else {
+    let (through, tail) = effect.steps.split_at_mut(end);
+    let Some((body, overlays)) = through[first..].split_first_mut() else {
         return;
     };
     let EffectStep::Draw {
@@ -84,11 +89,28 @@ pub(super) fn join(effect: &mut BackdropEffect) {
     if let Some(binding) = &tint && !matches!(binding, EffectBinding::Uniform(v) if v.len() == 52 && v[51] == 0.) {
         return;
     }
+    if start != 0 {
+        let (Some(tint), [_, EffectStep::Draw { fragment, bindings, .. }]) = (tint, overlays) else {
+            return;
+        };
+        let [EffectStep::Draw { bindings: mix, area: last, blend: EffectBlend::Replace, .. }] = tail else {
+            return;
+        };
+        if last != area || !matches!(mix.as_slice(), [EffectBinding::Frame, EffectBinding::Texture(_), EffectBinding::Uniform(v)] if v.len() == 4) {
+            return;
+        }
+        bindings.push(tint);
+        bindings.extend(mix.drain(1..));
+        *fragment = "tinted_rim_frag";
+        effect.steps.pop();
+        effect.steps.remove(first + 1);
+        return;
+    }
     glass[3] = values;
     glass.push(EffectBinding::FramePixel);
     glass.push(tint.unwrap_or_else(|| EffectBinding::Uniform(Rc::new([0.; 52]))));
     *name = "glass_rim_frag";
-    effect.steps.truncate(count + 1);
+    effect.steps.truncate(first + 1);
 }
 
 pub(super) fn reveal(effect: &BackdropEffect, share: f32) -> Option<BackdropEffect> {

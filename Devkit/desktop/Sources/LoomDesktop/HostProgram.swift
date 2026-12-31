@@ -123,12 +123,10 @@ private final class PicturesWindow: LoomRenderWindow {
     func retitle(_ title: String) {}
     func redraw(_ reason: UInt32) {}
     func wake(after seconds: Double, reason: UInt32) {}
-    func pace(_ seconds: Double) {}
     func shield(_ isShielded: Bool) {}
     func signal() {}
     func setFullScreen(_ wanted: Bool?) {}
-    func show(cursor: UInt32) {}
-    func hold(cursor: UInt32?) {}
+    func show(cursor: UInt32, held: Bool) {}
     func publish(_ field: RenderedField) { session = field.isOffered ? 0 : field.session }
     func offerSelection(_ text: String) {}
     func pasteSelection() {}

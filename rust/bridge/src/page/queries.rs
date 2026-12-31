@@ -1154,8 +1154,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 w.u32(u32::MAX)?;
             }
         }
-        [Input::Text("firstEditor")] => {
-            if let Some(at) = page.first_editor(None).ok()? {
+        [Input::Text("firstEditor"), ref selector @ ..] => {
+            let target = match selector {
+                [] => page.first_editor(None),
+                [Input::Text(name)] => page.find_target(loom_runtime::controls::typing::InputTarget::Within(name)),
+                _ => return None,
+            };
+            if let Some(at) = target.ok()? {
                 w.u64(page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0)?;
             }
         }
@@ -1164,6 +1169,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             if let Action::Command(action, shift) = desktop_key(key, integer(flags)?) {
                 w.string(action)?;
                 w.byte(shift.into())?;
+            }
+        }
+        [Input::Text("fieldOrder"), Input::Text(name), Input::Bool(secret_only)] => {
+            if let Some(at) = page.named_field(name, secret_only).ok()? {
+                w.u64(page.snapshot().ok()?.session.instances().get(at as usize)?.identity.0)?;
             }
         }
         [Input::Text("fieldOrder")] => {
@@ -1758,17 +1768,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             w.byte(1)?;
         }
         [Input::Text("drafts"), Input::List(drafts)] => {
-            let (drafts, code) = match drafts.split_last() {
-                Some((&Input::List(&[way @ Input::List(_), Input::List(digits)]), rest)) => {
-                    if digits.len() > u8::MAX as usize { return None }
-                    let cells = digits.iter().map(|d| match *d {
-                        Input::Null => Some(None),
-                        n => Some(Some(integer::<u8>(n).filter(|&n| n < 10)?)),
-                    }).collect::<Option<Vec<_>>>()?;
-                    (rest, row_ways::rows(page, &[way])?.pop()?.map(|id| (id, cells)))
-                }
-                _ => (drafts, None),
-            };
             let pairs = drafts.iter().map(|&draft| match draft {
                 Input::List(&[place, Input::Text(text)]) => Some((place, text)),
                 _ => None,
@@ -1788,7 +1787,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 })
             }).collect();
             page.take_drafts(drafts);
-            if let Some((id, cells)) = code { page.take_code_cells(id, &cells).ok()?; }
             w.byte(1)?;
         }
         [Input::Text("secretField"), Input::Text(name)] => {
@@ -2071,9 +2069,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let (changed, moving) = page.pointer_transform(action);
             w.byte(u8::from(changed) | (u8::from(moving) << 1))?;
         }
-        [Input::Text("shownOpacity"), way, time] => {
+        [Input::Text("shownOpacity"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
-            w.put(&page.shown_opacity(id, number(time)?)?.to_le_bytes())?;
+            w.put(&page.shown_opacity(id)?.to_le_bytes())?;
         }
         [Input::Text("shownShaderFrames"), way] => {
             let id = row_ways::rows(page, &[way])?.pop()??;
@@ -2263,16 +2261,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 host::append_target(session, at, &mut w.0)?;
             }
         }
-        [Input::Text("finger"), x, y, Input::Bool(in_scroll)] => {
-            use loom_runtime::controls::gesture::Reach;
-            let point = Point { x: number(x)?, y: number(y)? };
-            w.byte(match page.finger_reach(point, in_scroll).ok()? {
-                Reach::Scroll => 0,
-                Reach::PressImmediate => 1,
-                Reach::Immediate => 2,
-                Reach::AfterHold => 3,
-            })?;
-        }
         [Input::Text("control"), x, y] => {
             let point = Point { x: number(x)?, y: number(y)? };
             w.byte(page.control_hit(point).ok()?.is_some().into())?;
@@ -2461,10 +2449,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             };
             let shape = loom_runtime::controls::hover::over_text(hidden, || action, || link, field, || selectable);
             let point = Point { x: number(x)?, y: number(y)? };
+            let bar = page.scroll_bar_at(point).ok()?;
             w.string(match shape {
                 Some(name) => name,
-                None => page.cursor_at(point, buttons).ok()??,
+                None => page.cursor_at(point, buttons).ok()?.or(bar.map(|_| ""))?,
             })?;
+            if let Some(bar) = bar {
+                w.u32(bar)?;
+            }
         }
         [Input::Text("pointer"), x, y, Input::Bool(buttons)] => {
             let point = Point { x: number(x)?, y: number(y)? };
@@ -3959,11 +3951,12 @@ VStack(spacing: 0) {
     Slider(value: $v).frame(width: 80, height: 40)
     Rect().frame(width: 80, height: 40).onDrag { }
 }"#);
-        let reach = |y, scroll| query(id, &[Input::Text("finger"), Input::Int(202), Input::Int(y), Input::Bool(scroll)]);
-        assert_eq!(reach(649, true), Some(vec![2]));
-        assert_eq!(reach(692, false), Some(vec![2]));
-        assert_eq!(reach(692, true), Some(vec![3]));
-        assert_eq!(reach(800, false), Some(vec![0]));
+        use loom_runtime::controls::{Point, gesture::Reach};
+        let reach = |y, scroll| crate::window_finger(id, Point { x: 202., y }, scroll);
+        assert_eq!(reach(649., true), Some(Reach::Immediate));
+        assert_eq!(reach(692., false), Some(Reach::Immediate));
+        assert_eq!(reach(692., true), Some(Reach::AfterHold));
+        assert_eq!(reach(800., false), Some(Reach::Scroll));
         assert!(crate::free(id));
     }
 
@@ -4228,6 +4221,78 @@ ZStack {{
             }
             assert!(crate::free(id));
         }
+    }
+
+    #[test]
+    fn named_editor_lookup_works_before_the_first_frame() {
+        let document = crate::page::motion_tests::test_document(r#"state note = "one"
+VStack {
+    TextField("First").id("first")
+    VStack { TextField("Hidden").id("note") }.hidden(true)
+    VStack { TextField("Note", text: $note).id("note") }.id("group")
+}"#);
+        let id = crate::page::host::tests::deferred_document(&document, 1);
+        let fields = query(id, &[Input::Text("fieldOrder")]).unwrap();
+        assert_eq!(fields.len(), 24);
+        assert_eq!(query(id, &[Input::Text("fieldOrder"), Input::Text("note"), Input::Bool(false)]).unwrap(), fields[16..]);
+        assert_eq!(query(id, &[Input::Text("firstEditor"), Input::Text("group")]).unwrap(), fields[16..]);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn field_lookup_prefers_a_visible_secret_binding_and_keeps_disabled_fields_addressable() {
+        let id = test_page(r#"VStack {
+    TextField("Plain").id("pin")
+    TextField("Other").id("other").disabled(true)
+    VStack { CodeField(count: 4).secretField("pin") }.hidden(true)
+    CodeField(count: 4).secretField("pin").id("code")
+    TimePicker(time: 600).id("time")
+}"#);
+        let field = |name, secret| query(id, &[Input::Text("fieldOrder"), Input::Text(name), Input::Bool(secret)]).unwrap();
+        let code = query(id, &[Input::Text("firstEditor"), Input::Text("code")]).unwrap();
+        assert_eq!(code.len(), 8);
+        assert_eq!(field("pin", true), code);
+        assert_eq!(field("pin", false), code);
+        assert_eq!(field("other", false).len(), 8);
+        assert!(field("other", true).is_empty());
+        assert!(field("time", false).is_empty());
+        assert!(field("missing", false).is_empty());
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn named_focus_resolves_the_visible_editor_inside_its_container() {
+        let id = test_page(r#"state p = 0
+VStack {
+    TextField("Locked").disabled(true).id("locked")
+    VStack { TextField("Hidden").id("hidden") }.hidden(true)
+    Pager(selection: $p) {
+        VStack { CodeField(count: 4).id("code").focusable(false) }.id("group")
+        VStack { TextField("Other").id("other") }
+    }
+    TextField("Last").id("last")
+}"#);
+        let named = |name| query(id, &[Input::Text("firstEditor"), Input::Text(name)]).unwrap();
+        let code = named("code");
+        assert_eq!(code.len(), 8);
+        assert_eq!(named("group"), code);
+        {
+            use loom_runtime::controls::typing::InputTarget;
+            let handle = find::<PageHandle>(id).unwrap();
+            let mut guard = handle.try_lock().unwrap();
+            let page = &mut guard.as_mut().unwrap().page;
+            assert_eq!(page.find_target(InputTarget::Name("group")).unwrap(), None);
+            assert!(page.find_target(InputTarget::Name("code")).unwrap().is_some());
+        }
+        assert_eq!(named(""), code);
+        for name in ["locked", "hidden", "other", "missing"] {
+            assert!(named(name).is_empty(), "{name}");
+        }
+        let step = query(id, &[Input::Text("keyboardStep"), Input::Bool(true), Input::Bool(true), Input::Null]).unwrap();
+        assert_eq!(step[0], 0);
+        assert_eq!(step[1..], named("last"));
+        assert_eq!(query(id, &[Input::Text("firstEditor")]).unwrap(), named("last"));
+        assert!(crate::free(id));
     }
 
     #[test]
@@ -5922,26 +5987,6 @@ fn drawn_code_cells_report_only_opaque_public_digits() {
     "#);
     let read = |name, time| query(id, &[Input::Text("codeCells"), Input::Text(name), Input::Double(time)]);
     assert_eq!(read("code", 1.).unwrap(), [3, 7, 255, 255]);
-    let handle = find::<PageHandle>(id).unwrap();
-    let path = {
-        let guard = handle.lock().unwrap();
-        let page = &guard.as_ref().unwrap().page;
-        let instance = page.named_instance("code").unwrap() as usize;
-        let nodes = page.snapshot().unwrap().session.instances();
-        let step = |n: usize| [Input::Int(nodes[n].node.0.into()), Input::Int(0), Input::Null];
-        [step(nodes[instance].parent.unwrap() as usize), step(instance)].concat()
-    };
-    let transfer = |digit| query(id, &[Input::Text("drafts"), Input::List(&[Input::List(&[
-        Input::List(&path), Input::List(&[Input::Int(3), Input::Null, Input::Int(digit), Input::Null])
-    ])])]);
-    assert!(transfer(10).is_none());
-    assert_eq!(transfer(8).unwrap(), [1]);
-    let present = || super::step(id, Some(&super::motion_tests::packet(None, None)), super::Output::Advance).state;
-    assert_eq!(present(), crate::DONE);
-    assert_eq!(read("code", 2.).unwrap(), [3, 7, 255, 255]);
-    assert_eq!(transfer(7).unwrap(), [1]);
-    assert_eq!(present(), crate::DONE);
-    assert_eq!(read("code", 2.).unwrap(), [3, 255, 7, 255]);
     assert!(read("code", f64::NAN).is_none());
     assert!(read("private", 1.).is_none());
     assert!(read("hidden", 1.).is_none());

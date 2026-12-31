@@ -27,7 +27,7 @@ pub struct LoomHostRect {
 
 #[derive(Clone, Copy)]
 struct Hooks {
-    edit: extern "C" fn(u32, u32, u32, u32, char_p::Raw, u32, u32),
+    edit: extern "C" fn(u32, u32, u32, u32, char_p::Raw, u32, u32, u32),
     rect: extern "C" fn(u32, u32, u32) -> LoomHostRect,
     index: extern "C" fn(u32, f32, f32) -> u32,
 }
@@ -126,11 +126,11 @@ fn edit(kind: u32, session: u32, range: Option<Range<usize>>, text: &str, select
     let Some(hooks) = HOOKS.get().filter(|_| session != 0) else { return };
     let ((start, end), (from, to)) = (ends(range), ends(selected));
     if text.is_empty() {
-        (hooks.edit)(kind, session, start, end, char_p::Ref::from(c"").into(), from, to);
+        (hooks.edit)(kind, session, start, end, char_p::Ref::from(c"").into(), from, to, 0);
         return;
     }
     let Some(text) = sanitized_c_box(text) else { return };
-    (hooks.edit)(kind, session, start, end, text.as_ref().into(), from, to);
+    (hooks.edit)(kind, session, start, end, text.as_ref().into(), from, to, 0);
 }
 
 pub fn slice(text: &str, range: Range<usize>) -> (Range<usize>, String) {
@@ -187,21 +187,21 @@ pub fn paste(text: &str) {
     edit(4, FIELD.with_borrow(|f| f.session), None, text, None);
 }
 
-pub fn type_without_field(text: &str, is_held: bool) {
-    without_session(if is_held { REPEATED_TEXT } else { 0 }, text);
+pub fn type_without_field(text: &str, is_held: bool, physical: u32) {
+    without_session(if is_held { REPEATED_TEXT } else { 0 }, text, physical);
 }
 
 pub fn paste_keyboard(text: &str) {
     if active() {
         paste(text);
     } else if !text.is_empty() {
-        without_session(4, text);
+        without_session(4, text, 0);
     }
 }
 
-fn without_session(kind: u32, text: &str) {
+fn without_session(kind: u32, text: &str, physical: u32) {
     if let (Some(hooks), Some(text)) = (HOOKS.get(), sanitized_c_box(text)) {
-        (hooks.edit)(kind, 0, NONE, NONE, text.as_ref().into(), NONE, NONE);
+        (hooks.edit)(kind, 0, NONE, NONE, text.as_ref().into(), NONE, NONE, physical);
     }
 }
 
@@ -397,7 +397,7 @@ impl InputHandler for Session {
 
 #[ffi_export]
 pub fn loom_host_text_input(
-    edit: extern "C" fn(u32, u32, u32, u32, char_p::Raw, u32, u32),
+    edit: extern "C" fn(u32, u32, u32, u32, char_p::Raw, u32, u32, u32),
     rect: extern "C" fn(u32, u32, u32) -> LoomHostRect,
     index: extern "C" fn(u32, f32, f32) -> u32,
 ) {
@@ -407,6 +407,7 @@ pub fn loom_host_text_input(
 #[ffi_export]
 pub fn loom_host_field(
     session: u32,
+    offered: bool,
     text: char_p::Ref<'_>,
     secure: bool,
     anchor: u32,
@@ -418,6 +419,10 @@ pub fn loom_host_field(
     w: f32,
     h: f32,
 ) {
+    if offered {
+        FIELD.set(Field { session, offered, ..Default::default() });
+        return;
+    }
     let rect = bounds(point(px(x), px(y)), size(px(w), px(h)));
     let marked = range(marked_start, marked_end);
     let text = text.to_str();
@@ -439,11 +444,6 @@ pub fn loom_host_field(
     });
 }
 
-#[ffi_export]
-pub fn loom_host_offer_field(session: u32) {
-    FIELD.with_borrow_mut(|f| *f = Field { session, offered: true, ..Default::default() });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,10 +455,10 @@ mod tests {
 
         thread_local! {
             static EDITS: Cell<u32> = const { Cell::new(0) };
-            static KIND: Cell<Option<u32>> = const { Cell::new(None) };
+            static KIND: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
         }
-        extern "C" fn edited(kind: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
-            KIND.set(Some(kind));
+        extern "C" fn edited(kind: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32, physical: u32) {
+            KIND.set(Some((kind, physical)));
             EDITS.set(EDITS.get() + 1);
         }
         extern "C" fn rect(_: u32, _: u32, _: u32) -> LoomHostRect {
@@ -469,7 +469,7 @@ mod tests {
         let _guard = super::super::media::tests::exclusive();
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         loom_host_text_input(edited, rect, index);
-        loom_host_field(1, c"aにほんb".into(), false, 2, 2, 1, 4, 0., 0., 1., 16.);
+        loom_host_field(1, false, c"aにほんb".into(), false, 2, 2, 1, 4, 0., 0., 1., 16.);
         let window = cx.open_window(size(px(420.), px(560.)), super::super::window::screen_view);
         cx.run_until_parked();
         let paste = if cfg!(target_os = "macos") { "cmd-v" } else { "ctrl-v" };
@@ -480,8 +480,8 @@ mod tests {
         cx.update(|cx| cx.write_clipboard(gpui::ClipboardKind::Standard, ClipboardItem::new_string("日本".into())));
         cx.simulate_keystrokes(window.into(), paste);
         assert_eq!(EDITS.get(), 1);
-        assert_eq!(KIND.get(), Some(4));
-        loom_host_field(0, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 1., 16.);
+        assert_eq!(KIND.get(), Some((4, 0)));
+        loom_host_field(0, false, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 1., 16.);
         cx.simulate_keystrokes(window.into(), paste);
         assert_eq!(EDITS.get(), 2);
         #[cfg(not(target_os = "macos"))]
@@ -509,13 +509,13 @@ mod tests {
         extern "C" fn mouse(kind: u32, _: f32, _: f32, button: u32, _: u32, _: u32) {
             BUTTONS.with_borrow_mut(|buttons| buttons.push((kind, button)));
         }
-        extern "C" fn scroll(_: f32, _: f32, _: f32, dy: f32, _: bool) {
+        extern "C" fn scroll(_: f32, _: f32, _: f32, dy: f32, _: bool, _: u32) {
             if dy != 0. {
                 SCROLLS.set(SCROLLS.get() + 1);
             }
         }
         extern "C" fn key(_: u32, _: u32, _: u32) {}
-        extern "C" fn edited(_: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {}
+        extern "C" fn edited(_: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32, _: u32) {}
         extern "C" fn index(_: u32, _: f32, _: f32) -> u32 {
             NONE
         }
@@ -541,6 +541,7 @@ mod tests {
         let focus = |secure| {
             loom_host_field(
                 9,
+                false,
                 c"1234".into(),
                 secure,
                 3,
@@ -624,7 +625,7 @@ mod tests {
         visual.update(|window, _| {
             assert!(!hit(point(px(210.), px(500.)), window));
             assert!(hit(point(px(210.), px(812.)), window));
-            loom_host_offer_field(9);
+            loom_host_field(9, true, c"".into(), false, 0, 0, u32::MAX, u32::MAX, 0., 0., 0., 0.);
             assert!(!hit(point(px(210.), px(812.)), window));
         });
         check(2, 0);
@@ -640,7 +641,7 @@ mod tests {
     fn a_tap_finds_the_field_and_opens_the_keyboard() {
         use gpui::{AppContext, TestAppContext};
 
-        extern "C" fn edited(_: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {}
+        extern "C" fn edited(_: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32, _: u32) {}
         extern "C" fn rect(_: u32, _: u32, _: u32) -> LoomHostRect {
             LoomHostRect { x: 0., y: 0., w: 1., h: 16., found: true }
         }
@@ -652,7 +653,7 @@ mod tests {
         reset();
         let window = cx.open_window(size(px(420.), px(560.)), super::super::window::screen_view);
         cx.run_until_parked();
-        loom_host_field(9, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 200., 24.);
+        loom_host_field(9, false, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 200., 24.);
         let field = cx.update_window(window.into(), |_, window, cx| Session(9).element_bounds(window, cx)).unwrap();
         assert_eq!(field, Some(bounds(point(px(0.), px(0.)), size(px(1.), px(16.)))), "a tap finds the field and opens the keyboard");
         reset();
@@ -671,13 +672,13 @@ mod tests {
         extern "C" fn mouse(kind: u32, _: f32, _: f32, button: u32, _: u32, _: u32) {
             match (kind, button) {
                 (1, 0) => window::loom_host_select(c"picked".into()),
-                (1, 2) => window::loom_host_paste_selection(),
+                (1, 2) => window::loom_host_paste(true),
                 _ => {}
             }
         }
-        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
         extern "C" fn key(_: u32, _: u32, _: u32) {}
-        extern "C" fn edited(kind: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
+        extern "C" fn edited(kind: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32, _: u32) {
             PASTES.with_borrow_mut(|pastes| pastes.push(kind));
         }
         extern "C" fn rect(_: u32, _: u32, _: u32) -> LoomHostRect {
@@ -687,7 +688,7 @@ mod tests {
 
         window::install_hooks(frame, mouse, scroll, key);
         loom_host_text_input(edited, rect, index);
-        loom_host_field(1, c"a".into(), false, 1, 1, NONE, NONE, 0., 0., 1., 16.);
+        loom_host_field(1, false, c"a".into(), false, 1, 1, NONE, NONE, 0., 0., 1., 16.);
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), window::screen_view);
         cx.update_window(handle.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
@@ -752,7 +753,7 @@ mod tests {
         let handle = cx.open_window(size(px(420.), px(560.)), super::super::window::screen_view);
         let draft = CString::new("Draft line with UTF-8 content. ".repeat(200)).unwrap();
         assert!(draft.as_bytes().len() > MAX_IDLE_FIELD_TEXT);
-        loom_host_field(1, draft.as_c_str().into(), false, 10, 10, NONE, NONE, 0., 0., 200., 24.);
+        loom_host_field(1, false, draft.as_c_str().into(), false, 10, 10, NONE, NONE, 0., 0., 200., 24.);
         cx.update_window(handle.into(), |_, window, cx| attend(window, cx)).unwrap();
 
         let (field_ptr, field_cap) = FIELD.with_borrow(|f| (f.text.as_ptr(), f.text.capacity()));
@@ -760,25 +761,25 @@ mod tests {
         assert!(field_cap > MAX_IDLE_FIELD_TEXT && seen_cap > MAX_IDLE_FIELD_TEXT);
 
         for caret in [10_u32, 24, 24, 40] {
-            loom_host_field(1, draft.as_c_str().into(), false, 8, caret, 8, caret, 0., 0., 200., 24.);
+            loom_host_field(1, false, draft.as_c_str().into(), false, 8, caret, 8, caret, 0., 0., 200., 24.);
             cx.update_window(handle.into(), |_, window, cx| attend(window, cx)).unwrap();
             assert_eq!(FIELD.with_borrow(|f| f.text.as_ptr()), field_ptr);
             assert_eq!(NATIVE.with_borrow(|n| n.seen.text.as_ptr()), seen_ptr);
             assert_eq!(NATIVE.with_borrow(|n| (n.seen.anchor, n.seen.caret, n.seen.marked.clone())), (8, caret as usize, Some(8..caret as usize)));
         }
 
-        loom_host_field(1, c"short reply".into(), false, 5, 5, NONE, NONE, 0., 0., 200., 24.);
+        loom_host_field(1, false, c"short reply".into(), false, 5, 5, NONE, NONE, 0., 0., 200., 24.);
         cx.update_window(handle.into(), |_, window, cx| attend(window, cx)).unwrap();
         assert_eq!(FIELD.with_borrow(|f| f.text.as_ptr()), field_ptr);
         assert_eq!(NATIVE.with_borrow(|n| n.seen.text.as_ptr()), seen_ptr);
         assert!(NATIVE.with_borrow(|n| n.seen.text == "short reply"));
 
-        loom_host_field(1, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 200., 24.);
+        loom_host_field(1, false, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 200., 24.);
         cx.update_window(handle.into(), |_, window, cx| attend(window, cx)).unwrap();
         assert!(FIELD.with_borrow(|f| f.text.capacity()) <= MAX_IDLE_FIELD_TEXT);
         assert!(NATIVE.with_borrow(|n| n.seen.text.capacity()) <= MAX_IDLE_FIELD_TEXT);
 
-        loom_host_field(0, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 0., 0.);
+        loom_host_field(0, false, c"".into(), false, 0, 0, NONE, NONE, 0., 0., 0., 0.);
         cx.update_window(handle.into(), |_, window, cx| attend(window, cx)).unwrap();
         assert!(NATIVE.with_borrow(|n| n.focus.is_none()));
         drop(cx);

@@ -27,7 +27,7 @@ pub use loom_runtime::{
 pub use page::{
     Hosted, PageFonts, PageStyle, PageText, PageTexts, TypingHost, effect_seen, letters_arrived,
     letters_measured, page_fonts, page_presented, page_shown, page_wait, picture_shown,
-    set_page_texts, set_text_queries, set_typing_host, window_pointer, window_scroll,
+    set_page_texts, set_text_queries, set_typing_host, window_finger, window_pointer, window_scroll,
     with_detached_page, with_page_snapshot, with_painted_page, with_presented_page,
 };
 mod pixels;
@@ -54,7 +54,7 @@ mod terrain_particles;
 #[doc(hidden)]
 pub use border::{answer, answer_into, loom_bridge_free, loom_page_advance, loom_page_open, physics_2d_kernels, physics_kernels};
 #[doc(hidden)]
-pub use border::{loom_bridge_read, loom_page_answer, loom_page_input, loom_page_motion, loom_page_observe, loom_page_open_hosted, loom_page_point_out};
+pub use border::{loom_bridge_read, loom_page_answer, loom_page_input, loom_page_motion, loom_page_observe, loom_page_open_hosted};
 pub use page::pointer_lock::{PointerCaptureHost, set_pointer_capture};
 
 use std::{
@@ -255,9 +255,10 @@ mod tests {
 
 mod prelude_cache;
 mod picture;
-pub use picture::with_decoded_picture;
+pub use picture::{VectorPlacement, with_decoded_picture};
 
 mod picture_layer;
+pub use picture_layer::Rect as PictureRect;
 mod clock;
 pub use clock::{FiniteTrack, continue_window_track, window_track};
 mod scroll;

@@ -1107,6 +1107,11 @@ fn strip_pixels(strip: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
 }
 
 impl Item {
+    fn blank() -> Self {
+        let shape = Shape::Quad(Bounds::default(), Corners::default(), Fill::Solid(Hsla::transparent_black()), Edges::default(), Hsla::transparent_black());
+        Self { clip: Bounds::default(), shape, curve: CornerCurve::Circular }
+    }
+
     fn fade_mask<'a>(&self, clip: Bounds<Pixels>, stops: &'a [Stop], window: &Window) -> Option<(Bounds<Pixels>, &'a [Stop])> {
         let Shape::Quad(bounds, radii, Fill::Gradient { angle: 90., start, len }, edges, _) = &self.shape else { return None };
         if *radii != Corners::default() || *edges != Edges::default() || window.effect_opacity() != 1.
@@ -1209,6 +1214,23 @@ thread_local! {
 
 pub fn painted_items() -> usize {
     PAINTED.get()
+}
+
+fn unmasked_image(items: &[Item], scale: f32) -> bool {
+    let [
+        Item { shape: Shape::Group(Group::Keep { clears: false }, base), .. },
+        Item { shape: Shape::Image(draw), .. },
+        Item { shape: Shape::Group(Group::Keep { clears: true }, kept), .. },
+        Item { shape: Shape::Path(outline, Fill::Solid(color)), clip, .. },
+        Item { shape: Shape::Group(Group::Mask, masked), .. },
+    ] = items else { return false };
+    let bounds = draw.bounds;
+    if base != clip || kept != clip || masked != clip || color.a != 1. || !matches!(outline.contours.style, PathStyleKey::Fill(_))
+        || bounds != draw.image || !bounds.is_contained_within(clip) { return false; }
+    let edges = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()].map(f32::from);
+    let [l, t, r, b] = edges;
+    edges.into_iter().all(|edge| (edge * scale).fract() == 0.)
+        && outline.contours.steps == [Step::Move(l, t), Step::Line(r, t), Step::Line(r, b), Step::Line(l, b), Step::Close]
 }
 
 fn clip_run_end(items: &[Item], start: usize) -> usize {
@@ -1324,6 +1346,11 @@ impl Scene {
             let clip = items[i].clip;
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                 let (run, round, fade) = match &items[i..end] {
+                    run @ [_, image, _, _, _] if unmasked_image(run, window.scale_factor()) && window.effect_opacity() == 1.
+                        && turning.peek().is_none_or(|cycle| cycle.item >= end) => {
+                            i += 1;
+                            (std::slice::from_ref(image), None, None)
+                        }
                     [body @ .., Item { shape: Shape::Group(Group::Keep { clears: true }, kept), .. }, quad,
                         Item { shape: Shape::Group(Group::Mask, masked), .. }] if *kept == clip && *masked == clip
                             && let Some(round) = quad.round_mask(Point::default(), clip, window) => (body, Some(round), None),
@@ -2174,7 +2201,8 @@ pub fn loom_text_paint(id: u32, line: u32, x: f32, baseline: f32, scale: f32, op
 }
 
 #[ffi_export]
-pub fn loom_cursor(kind: u32) {
+pub fn loom_cursor(kind: u32, held: bool) {
+    if held { return super::pointer::loom_cursor_hold(kind); }
     stage(|s| s.cursor = kind);
 }
 
@@ -2218,7 +2246,7 @@ mod tests {
         let place = |edits: &LoomHostEditMenus<'_>| {
             loom_host_page_begin();
             assert!(loom_host_page_place(page, 200., 100., 1., 0., 0., 1., 1., false, 0,
-                c"Hint".into(), 20., 10., 0xffffffff, 0x112233ff, 0x445566ff, Some(edits)));
+                c"Hint".into(), 20., 10., 0xffffffff, 0x112233ff, 0x445566ff, Some(edits)).success);
         };
         begin(viewport, 1.);
         place(&edits);
@@ -2268,7 +2296,7 @@ mod tests {
         let place = |text| {
             loom_host_page_begin();
             assert!(loom_host_page_place(page, 200., 100., 1., 0., 0., 1., 1., false, 0,
-                text, 20., 10., 0xffffffff, 0x112233ff, 0x445566ff, None));
+                text, 20., 10., 0xffffffff, 0x112233ff, 0x445566ff, None).success);
         };
         let flight = Arc::new(RenderImage::from_frames([ImageFrame {
             image: BgraImage::from_premultiplied_bgra(1, 1, vec![0, 0, 255, 255]).unwrap(),
@@ -3381,6 +3409,35 @@ mod speck_tests {
             })
             .unwrap();
         }
+    }
+
+    #[test]
+    fn only_an_opaque_rectangle_on_the_image_grid_can_skip_the_mask() {
+        let clip = rect(0., 0., 32., 24.);
+        let item = |shape| Item { clip, shape, curve: CornerCurve::Circular };
+        let bounds = rect(1.5, 2., 16., 16.);
+        let image = media::Draw::whole(bounds, media::tests::dummy_image(32, 32));
+        let corners = [Step::Move(1.5, 2.), Step::Line(17.5, 2.), Step::Line(17.5, 18.), Step::Line(1.5, 18.), Step::Close];
+        let mask = |steps: &[Step], color| {
+            let contours = Contours::new(PathStyleKey::Fill(true), steps, &[]);
+            item(Shape::Path(Outline { contours, bounds, area: clip, key: 1 }, Fill::Solid(rgba(color).into())))
+        };
+        let mut items = [
+            item(Shape::Group(Group::Keep { clears: false }, clip)),
+            item(Shape::Image(image)),
+            item(Shape::Group(Group::Keep { clears: true }, clip)),
+            mask(&corners, 0xffffffff),
+            item(Shape::Group(Group::Mask, clip)),
+        ];
+        assert!(unmasked_image(&items, 2.));
+        assert!(!unmasked_image(&items, 1.));
+        items[3] = mask(&corners, 0xfffffffe);
+        assert!(!unmasked_image(&items, 2.));
+        items[3] = mask(&[corners, corners].concat(), 0xffffffff);
+        assert!(!unmasked_image(&items, 2.));
+        items[3] = mask(&corners, 0xffffffff);
+        items[0] = item(Shape::Group(Group::Keep { clears: true }, clip));
+        assert!(!unmasked_image(&items, 2.));
     }
 
     #[test]

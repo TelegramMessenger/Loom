@@ -413,7 +413,7 @@ mod tests {
             loom_host_frame_inset(char_p::new("Film").as_ref(), 0x17212bff);
         }
         extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
         extern "C" fn key(_: u32, _: u32, _: u32) {}
         fn left_of_the_bar() -> BTreeSet<[u8; 3]> {
             let window = loom_window_handle(panes::current());
@@ -486,7 +486,7 @@ mod tests {
 
     #[cfg(feature = "capture")]
     extern "C" fn page(_: f32, _: f32, _: f32, _: f64) {
-        crate::desktop::stage::loom_cursor(1);
+        crate::desktop::stage::loom_cursor(1, false);
     }
 
     #[cfg(feature = "capture")]
@@ -501,11 +501,11 @@ mod tests {
         use crate::desktop::media;
         use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowOptions};
         extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
         extern "C" fn key(_: u32, _: u32, _: u32) {}
         let _guard = media::tests::exclusive();
         window::install_hooks(page, mouse, scroll, key);
-        wm::loom_host_bare_window(0);
+        wm::make_borderless(0);
         let cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let opening = cx.update(|cx| cx.open_window(WindowOptions { window_bounds: Some(bounds), ..Default::default() }, window::screen));
         cx.run_until_parked();
@@ -651,17 +651,17 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn a_finger_on_the_frame_is_not_offered_to_the_screen() {
-        use crate::desktop::{media, touch::loom_host_on_finger, window::screen_view};
+        use crate::desktop::{media, touch::{LoomHostFingerTarget, loom_host_on_finger}, window::screen_view};
         use gpui::{AppContext, PlatformInput, TestAppContext, TouchEvent, TouchPhase};
         thread_local! {
             static OFFERED: RefCell<Vec<f32>> = RefCell::default();
         }
-        extern "C" fn offered(_: u32, _: f32, y: f32) -> bool {
+        extern "C" fn offered(_: u32, _: f32, y: f32) -> LoomHostFingerTarget {
             OFFERED.with_borrow_mut(|offered| offered.push(y));
-            true
+            LoomHostFingerTarget::default()
         }
-        extern "C" fn nothing(_: u32, _: f32, _: f32) -> bool {
-            false
+        extern "C" fn nothing(_: u32, _: f32, _: f32) -> LoomHostFingerTarget {
+            LoomHostFingerTarget::default()
         }
         let _guard = media::tests::exclusive();
         loom_host_on_finger(offered);

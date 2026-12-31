@@ -72,7 +72,7 @@ extension Screen {
         return true
     }
 
-    func typesInPage(_ e: Element) -> Bool { [.timePicker, .keyEntry, .tokenField].contains(e.kind) || [.textField, .searchField, .codeField].contains(e.kind) && !Field.secret(e) }
+    func typesInPage(_ e: Element) -> Bool { [.timePicker, .keyEntry, .tokenField, .codeField].contains(e.kind) || [.textField, .searchField].contains(e.kind) && !Field.secret(e) }
 
     private static weak var wantedInput: Element?
     private static var wantedInputLook = (selectAll: false, reveals: true)
@@ -152,7 +152,7 @@ extension Screen {
         wantedShakes = []
         wakeHostedPage()
         for item in wanted {
-            func shake(_ whole: Bool) { _ = page.pointOut([.list([.int(1), .string(item.id), .bool(whole)])]) }
+            func shake(_ whole: Bool) { _ = page.tick([.list([.int(1), .string(item.id), .bool(whole)])]) }
             switch item.whole ? LoomShakeMotion.wholePlan(id: item.id, in: runtime.root, silent: item.silent) : LoomShakeMotion.plan(id: item.id, in: runtime.root, silent: item.silent) {
             case .none: continue
             case .beep: Self.beep()

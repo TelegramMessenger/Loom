@@ -432,7 +432,7 @@ extern "C" fn tick() -> f64 {
 }
 
 extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
 extern "C" fn key(_: u32, _: u32, _: u32) {}
 
 struct Stand {
@@ -2782,7 +2782,7 @@ extern "C" fn draw_page(_: f32, _: f32, scale: f32, time: f64) {
     loom_host_page_begin();
     let [left, top, right, bottom] = [x, y, x + 200. * zoom, y + 100. * zoom].map(|v| f64::from(v * scale));
     assert!(radius == 0. || loom_host_page_clip(left, top, right, bottom, radius, radius, radius, radius, false));
-    assert!(loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, back, c"".into(), 0., 0., 0, 0, 0, None));
+    assert!(loom_host_page_place(page, 200., 100., scale, x, y, zoom, opacity.into(), false, back, c"".into(), 0., 0., 0, 0, 0, None).success);
 }
 
 fn scroll_page(page: u64, scale: f64, time: f64, distance: i64) {
@@ -3277,7 +3277,7 @@ extern "C" fn draw_hosted(_: f32, _: f32, scale: f32, time: f64) {
     }
     loom_host_page_begin();
     assert!(loom_host_page_child(c"list".into(), list, 0, false));
-    assert!(loom_host_page_place(root, 200., 100., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None));
+    assert!(loom_host_page_place(root, 200., 100., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None).success);
 }
 
 fn play_hosted(list: &str, check: impl FnOnce(&mut Stand)) {
@@ -3956,7 +3956,7 @@ fn check_arc_frames(document: &'static str) {
         let page = PARTICLES.get();
         let tick = [b"LPI0".as_slice(), &time.to_le_bytes()].concat();
         assert_eq!(loom_bridge::loom_page_advance(page, tick.as_ptr(), tick.len()).state, 0);
-        assert!(loom_host_page_place(page, 200., 100., scale, 70., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None));
+        assert!(loom_host_page_place(page, 200., 100., scale, 70., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0, None).success);
     }
     let page = Page { document: ARC, ..PAGE };
     PARTICLES.set((page.open)(document, 2., 0));
@@ -5043,6 +5043,87 @@ fn a_shimmer_draws_nothing_while_it_rests_or_the_window_is_hidden() {
     assert_eq!(STAGED.get(), before.0);
     assert!(waits.iter().any(|wait| *wait > 0.9));
     assert!((1..=60).contains(&presented), "{presented}");
+}
+
+const PLAYED_ALONE: [&str; 8] = [
+    r##"ZStack(alignment: .topLeading) {
+        for arc in [["M4 13 C4 13 4 13 4 13", "M8.6 11.5 C9 12.5 9 13.5 8.6 14.5"], ["M13.5 10 C14.2 12 14.2 14 13.5 16", "M18 8.4 C19 11.4 19 14.6 18 17.6"]] key arc[0] {
+            Path(arc[1]).contentMode("original").border("#ff4040", 3).lineCap("round").frame(width: 26, height: 20)
+                .keyframes(path: arc, opacity: [0, 0.3, 0.9, 0.5], duration: 0.7, repeat: true, curve: "linear")
+        }
+    }.frame(width: 26, height: 20)"##,
+    r##"ZStack(alignment: .topLeading) {
+        Rect().fill("#ff4040").opacity(0.3).frame(width: 13, height: 5)
+        Rect().fill("#ff4040").cornerRadius(2).frame(width: 13, height: 5).margin(leading: -13)
+            .keyframes(x: [0, 25.7524], duration: 1.75, repeat: true, curve: "linear")
+    }.frame(width: 13, height: 5).background("#ffffff").cornerRadius(2).clip()"##,
+    r##"ZStack(alignment: .topLeading) {
+        for bar in [[5, 6, 2, 10, 2, 6], [9, 2, 10, 2, 6, 2], [13, 6, 2, 10, 2, 6]] key bar[0] {
+            Rect().fill("#ff4040").cornerRadius(1).frame(width: 2, height: 4).margin(leading: bar[0], top: 8).anchor(.center)
+                .keyframes(height: [bar[1], bar[2], bar[3], bar[4], bar[5]], duration: 1.6, repeat: true, curve: "easeOut")
+        }
+    }.frame(width: 20, height: 20).background("#ffffff").cornerRadius(10)"##,
+    r##"Circle().fill("#ff4040").frame(width: 14, height: 14).keyframes(x: [0, 30, 4], opacity: [1, 0.4, 0.8], duration: 1.1, repeat: true)"##,
+    r##"Rect().fill("#ff404080").frame(width: 30, height: 12).keyframes(y: [0, 17.3], duration: 0.6, repeat: true, autoreverse: true)"##,
+    r##"ZStack(alignment: .topLeading) {
+        Rect().fill("#ff4040").frame(width: 30, height: 30).keyframes(x: [-20, 60], duration: 1.4, repeat: true)
+    }.frame(width: 70, height: 40).background("#ffffff").cornerRadius(18).clip().transition("|fade/1/linear")"##,
+    r##"ZStack(alignment: .topLeading) {
+        Path("M4 4 L22 12").contentMode("original").border("#ff4040", 3).frame(width: 26, height: 20)
+            .keyframes(path: ["M4 4 L22 12", "M4 16 L30 2"], opacity: [0.0015, 0.0015, 0.9, 0.5], duration: 0.7, repeat: true, curve: "linear")
+        ZStack(alignment: .topLeading) {
+            Path("M0 0 L40 20").contentMode("original").border("#40ff40", 9).frame(width: 40, height: 20)
+        }.frame(width: 40, height: 20).margin(leading: 40, top: 40).background("#ffffff").cornerRadius(10).clip()
+    }.frame(width: 90, height: 70).transition("|fade/1/linear")"##,
+    r##"ZStack(alignment: .topLeading) {
+        Rect().fill("#ff4040").frame(width: 30, height: 12).keyframes(x: [0, 30, 4], opacity: [0.0015, 0.0015, 0.9, 0.5], duration: 0.7, repeat: true, curve: "linear")
+        ZStack { Rect().fill("#40ff40").frame(width: 40, height: 20) }.frame(width: 40, height: 20).margin(leading: 40, top: 40)
+            .mask { Circle().fill("#ffffff").frame(width: 30, height: 30) }
+    }.frame(width: 90, height: 70)"##,
+];
+
+#[test]
+fn a_mark_moves_without_the_page_and_matches_full_frames() {
+    let _guard = exclusive();
+    for document in PLAYED_ALONE {
+        for (scale, at) in [(1., [7.5, 3., 1., 1.]), (2., [7.5, 3., 1., 1.]), (2., [0., 0., 1., 0.5])] {
+            let page = Page { open: open_words, document, at, ..PAGE };
+            let play = |refuses| {
+                REFUSES.set(refuses);
+                let mut stand = PageStand::new(page, scale);
+                stand.0.pass(moment(1));
+                let before = (STAGED.get(), ADVANCED.get());
+                let shown = [2, 6, 11, 24, 39, 49, 80, 120].map(|step| {
+                    stand.0.pass(moment(step));
+                    stand.0.pixels()
+                });
+                REFUSES.set(false);
+                (shown, (STAGED.get(), ADVANCED.get()) != before)
+            };
+            let ((shown, is_staged), (whole, _)) = (play(false), play(true));
+            assert!(shown.windows(2).filter(|pair| pair[0] != pair[1]).count() > 5, "{document}");
+            assert!(shown == whole, "scale {scale}, {at:?}, {document}");
+            assert_eq!(is_staged, at[3] != 1., "scale {scale}, {document}");
+        }
+    }
+}
+
+#[test]
+fn a_mark_keeps_its_place_when_the_window_is_built_around_its_page() {
+    let _guard = exclusive();
+    crate::desktop::text::tests::install_bundled();
+    for document in PLAYED_ALONE.into_iter().chain([SHIMMERS[0]]) {
+        let mut stand = PageStand::new(Page { open: open_words, document, at: [7.5, 3., 1., 1.], ..PAGE }, 2.);
+        stand.0.pass(moment(1));
+        stand.change(|page| page.is_late = true);
+        for step in [5, 17, 40, 41] {
+            stand.0.pass(moment(step));
+            let (shown, before) = (stand.0.pixels(), (STAGED.get(), ADVANCED.get()));
+            stand.0.repaint();
+            assert_eq!((STAGED.get(), ADVANCED.get()), (before.0 + 1, before.1));
+            assert!(stand.0.pixels() == shown, "step {step}, {document}");
+        }
+    }
 }
 
 #[test]

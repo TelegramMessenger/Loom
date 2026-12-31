@@ -443,9 +443,7 @@ impl HostPage {
 
     fn show(&mut self, now: f64) {
         self.frame(now);
-        window::loom_host_page_begin_at(now);
-        window::loom_host_scene_parts(false);
-        window::loom_host_page_part(0, 0);
+        window::loom_host_page_begin_at(now, false, false, 0, true, false);
         let [width, height] = self.size.map(|side| side as f32);
         assert!(window::loom_host_page_place(
             self.id,
@@ -458,7 +456,7 @@ impl HostPage {
             1.,
             false,
             DAY_BG,
-            c"".into(), 0., 0., 0, 0, 0, None));
+            c"".into(), 0., 0., 0, 0, 0, None).success);
     }
 }
 
@@ -507,7 +505,7 @@ fn capture_page(
         })
     }
     extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
     extern "C" fn key(_: u32, _: u32, _: u32) {}
 
     let [w, h] = page.size.map(|s| s as f32);

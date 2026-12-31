@@ -66,7 +66,7 @@ The tests run on Windows with `windows/test.sh`, from Git Bash. Build `loom_gpui
 
 ## Fingers on a touchscreen
 
-A finger taps and scrolls. A slider, a step slider, a colour picker and a `ChartPreview` follow it at once, also inside a list. A view with `onDrag` follows it at once too, unless it stands in a view that scrolls or has an `onMenu`: there it follows after a hold, so the list still scrolls. A row with `onMove` always waits for the hold. A held finger that lifts without a move opens the menu. The rule is `LoomFingerReach` in LoomCore, and the drag goes the way of the mouse, so `dragThreshold`, `onScrub` and the rest work as with a mouse.
+A finger taps and scrolls. A slider, a step slider, a colour picker and a `ChartPreview` follow it at once, also inside a list. A view with `onDrag` follows it at once too, unless it stands in a view that scrolls or has an `onMenu`: there it follows after a hold, so the list still scrolls. A row with `onMove` always waits for the hold. A held finger that lifts without a move opens the menu. The Rust page resolves the target in `finger_reach`. GPUI keeps one `FingerDrag` per window and sends the same press, move and release events as a mouse, so `dragThreshold` and `onScrub` work for both.
 
 ## Dragging selected text
 
@@ -832,7 +832,7 @@ Set `LOOM_NOTIFICATION_SMOKE=1` to run `NotificationTests` against real toasts o
 
 ## Windows file previews
 
-`Platform.current.filePreviews` installs `WindowsFilePreviews` backed by installed Windows Shell preview handlers (`IPreviewHandler`). The Rust host resolves a file's handler through `AssocQueryStringW` and starts it strictly out-of-process (`CLSCTX_LOCAL_SERVER`, through `prevhost.exe`) on a dedicated STA window thread, refusing directories, reparse points, UNC paths, alternate data streams and non-regular files and opening streams read-only. Like Explorer, it also refuses files that Windows marks as downloaded from the internet, because a preview of them can leak the user's NTLM hash. Escape or closing the preview window unloads the handler and ends the preview. A handler whose program hasn't started after ten seconds is given up, and the next file for it is refused at once until Windows has ended that start. When no preview handler is available, `WindowsFilePreviews` reveals the file in Explorer.
+`Platform.current.filePreviews` installs `HostFilePreviews` backed by installed Windows Shell preview handlers (`IPreviewHandler`). The Rust host resolves a file's handler through `AssocQueryStringW` and starts it strictly out-of-process (`CLSCTX_LOCAL_SERVER`, through `prevhost.exe`) on a dedicated STA window thread, refusing directories, reparse points, UNC paths, alternate data streams and non-regular files and opening streams read-only. Like Explorer, it also refuses files that Windows marks as downloaded from the internet, because a preview of them can leak the user's NTLM hash. Escape or closing the preview window unloads the handler and ends the preview. A handler whose program hasn't started after ten seconds is given up, and the next file for it is refused at once until Windows has ended that start. When no preview handler is available, `HostFilePreviews` reveals the file in Explorer.
 
 ## Linux file panels and notifications
 

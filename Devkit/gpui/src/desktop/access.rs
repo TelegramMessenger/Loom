@@ -1337,11 +1337,11 @@ mod tests {
             }
         }
         extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
         extern "C" fn key(kind: u32, _: u32, _: u32) {
             KEYS.set(KEYS.get() + u32::from(kind == 0));
         }
-        extern "C" fn edited(_: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {}
+        extern "C" fn edited(_: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32, _: u32) {}
         extern "C" fn place(_: u32, _: u32, _: u32) -> field::LoomHostRect {
             field::LoomHostRect::default()
         }
@@ -1384,11 +1384,7 @@ mod tests {
             for (visual, name) in &mut windows {
                 visual.update(|window, cx| {
                     panes::enter(window);
-                    if offered {
-                        field::loom_host_offer_field(session);
-                    } else {
-                        field::loom_host_field(session, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
-                    }
+                    field::loom_host_field(session, offered, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
                     field::attend(window, cx);
                 });
                 activate(visual);

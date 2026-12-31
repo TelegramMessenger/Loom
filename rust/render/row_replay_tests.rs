@@ -694,8 +694,9 @@ impl HostPage {
     }
 
     fn point_out(&mut self, kind: i64, name: &str) -> bool {
-        let packet = [b"LPI1".to_vec(), list(&[list(&[int(kind), text(name), num(self.now)])])].concat();
-        let ok = loom_bridge::loom_page_point_out(self.id, packet.as_ptr(), packet.len()).state == 0;
+        let signs = list(&[list(&[int(kind), text(name), num(self.now)])]);
+        let packet = [b"LPI1".to_vec(), list(&[num(self.now), signs])].concat();
+        let ok = loom_bridge::loom_page_advance(self.id, packet.as_ptr(), packet.len()).state == 0;
         if ok {
             self.needs_render = true;
         }
@@ -801,9 +802,7 @@ impl HostPage {
 
     fn show(&mut self, now: f64) {
         self.frame(now);
-        window::loom_host_page_begin_at(now);
-        window::loom_host_scene_parts(false);
-        window::loom_host_page_part(0, 0);
+        window::loom_host_page_begin_at(now, false, false, 0, true, false);
         if let Some((child, name)) = &mut self.child {
             child.frame(now);
             let slot = CString::new(format!("\u{1f}{}:{name}", self.id)).unwrap();
@@ -821,7 +820,7 @@ impl HostPage {
             1.,
             false,
             self.background(),
-            c"".into(), 0., 0., 0, 0, 0, None));
+            c"".into(), 0., 0., 0, 0, 0, None).success);
     }
 }
 
@@ -886,7 +885,7 @@ fn run_capture(
         })
     }
     extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
-    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+    extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool, _: u32) {}
     extern "C" fn key(_: u32, _: u32, _: u32) {}
 
     let [w, h] = canvas.map(|v| v as f32);

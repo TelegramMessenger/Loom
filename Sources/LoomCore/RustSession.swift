@@ -54,7 +54,8 @@ package protocol LoomStepFollower: AnyObject {
     func willStep()
 }
 
-public class LoomRule {
+public typealias LoomRule = LoomRules
+public class LoomRules {
     public let document: Document
     public var imageSizes: ((String) -> CGSize?)?
     public var onEmit: ((String, [Value]) -> Void)?
@@ -102,7 +103,7 @@ public class LoomRule {
 
 /// A page with nothing on it, for the Rust runner in this process to ask about the pure functions
 /// written in Swift. The runner asks on the thread that made the request.
-public final class LoomFunctionHost: LoomRule {
+public final class LoomFunctionHost: LoomRules {
     private let registry: LoomLibraries
 
     /// With the `environment` and `text` of a live page the runner takes its text sizes from them;
@@ -130,7 +131,7 @@ public final class LoomFunctionHost: LoomRule {
     }
 }
 
-public final class LoomTestPage: LoomRule {
+public final class LoomTestPage: LoomRules {
     public let libraries: LoomLibraries?
     public let trust: LoomTrust
     fileprivate let bindings: LoomLibraries.Bindings?
@@ -1229,7 +1230,7 @@ public final class LoomRustSession {
         return handle?.observe(request)
     }
     private let thread = ObjectIdentifier(Thread.current)
-    private weak var rule: LoomRule?
+    private weak var rule: LoomRules?
     package weak var owner: LoomRustSessionHost?
     package var gradientSpaces: (revision: (Int, Int), color: (String) -> ((CGFloat) -> LoomColor)?)?
     package private(set) var handle: LoomBridgeObject?
@@ -1240,7 +1241,7 @@ public final class LoomRustSession {
     }
     package func keepOffset(of scroll: Element) { _ = scroll.scrollInstance.map { handle?.observe([.string("keepOffset"), .int(Int(truncatingIfNeeded: $0))]) } }
     private var cancelWake: (() -> Void)?
-    private(set) var due = Double.infinity
+    package private(set) var due = Double.infinity
     package private(set) var clock = 0.0
     private var elapsed: Double { runtime?.keepsTimers == true ? ProcessInfo.processInfo.systemUptime : windowClock?.elapsed() ?? ProcessInfo.processInfo.systemUptime }
     package var windowClock: (now: () -> Double, media: () -> Double, elapsed: () -> Double)?
@@ -1286,7 +1287,7 @@ public final class LoomRustSession {
         })
     }
 
-    package convenience init?(_ document: Document, _ trust: LoomTrust, _ libraries: LoomLibraries?, measurementEnvironment: LoomEnvironment? = nil, initialState: [String: Value] = [:], rule: LoomRule? = nil, text: TextMeasurer? = nil, settings: Value? = nil) {
+    package convenience init?(_ document: Document, _ trust: LoomTrust, _ libraries: LoomLibraries?, measurementEnvironment: LoomEnvironment? = nil, initialState: [String: Value] = [:], rule: LoomRules? = nil, text: TextMeasurer? = nil, settings: Value? = nil) {
         self.init(document: document, environment: measurementEnvironment, initialState: initialState, libraries: libraries, trust: trust, text: text, mode: .borrowed)
         self.rule = rule
         guard open(settings, initialState, scope: libraries?.documentScope?.handle) else { return nil }
@@ -2016,5 +2017,17 @@ extension LoomRustSession {
 
     private func live(_ index: Int, _ request: UInt64, _ pageID: UInt64?) -> Bool {
         accepts(pageID) && subscriptions.indices.contains(index) && subscriptions[index]?.id == request
+    }
+}
+
+/// Reads a page against a named rule set of Rust without opening it.
+public enum LoomPageRules {
+    /// What the set does not allow, or nil. A page that could not be checked is refused.
+    public static func violation(_ document: Data, set: String) -> (reason: String, overBudget: Bool)? {
+        let config = LoomRustPacket(.list([.null, .null, .null, .null, .null, .string("check"), .string(set)]), compact: true)
+        let answered = loom_page_open_hosted([UInt8](document), document.count, UInt32(LoomTrust.untrusted.rawValue), config.bytes, config.bytes.count, 0, LoomRustSession.ask)
+        let text = answered.refusal.length > 0 ? (try? answered.refusal.bytes()).map { String(decoding: $0, as: UTF8.self) } : nil
+        if answered.answer.reason == LOOM_RULES_KEPT { return nil }
+        return (text ?? "the page could not be checked", answered.answer.reason == LOOM_RULE_BUDGET)
     }
 }
