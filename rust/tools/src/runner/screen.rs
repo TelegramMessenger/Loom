@@ -53,7 +53,7 @@ use std::{
     time::Instant,
 };
 
-fn error(doc: &Document, e: loom_runtime::values::Error) -> String {
+pub(super) fn error(doc: &Document, e: loom_runtime::values::Error) -> String {
     use loom_runtime::values::Error;
     match e {
         Error::UnboundFunction(i) | Error::MissingReply(i)
@@ -221,6 +221,8 @@ pub(super) struct Screen<'a> {
     landings: Vec<String>,
     pub(super) settled: bool,
     keyboard: Option<Box<Keyboard>>,
+    is_window: bool,
+    pub(super) games: Option<Box<super::drive::games::Games>>,
     journal: Option<Rc<Log>>,
     active: Option<InstanceId>,
     time: f64,
@@ -473,6 +475,8 @@ impl Screen<'_> {
                 landings: vec![],
                 settled: false,
                 keyboard: None,
+                is_window: false,
+                games: None,
                 journal: p.journal.clone(),
                 active: None,
                 time: 0.,
@@ -525,6 +529,10 @@ impl Screen<'_> {
             screen.layout()?;
             screen.updated()?;
             screen.advance(0.)?;
+            if surface.is_window {
+                screen.is_window = true;
+                screen.open_games()?;
+            }
             play(&mut screen)
         });
         host.set_theme_pictures(None);
@@ -542,7 +550,8 @@ impl Screen<'_> {
         self.runtime
             .step(&[Event::Clock(self.time / 1000.)])
             .map_err(|e| error(self.doc, e))?;
-        self.record()
+        self.record()?;
+        self.play_games()
     }
     pub(super) fn draw(&mut self, display: &mut Display) -> bool {
         self.draw_at(Grid::default(), display)
@@ -682,7 +691,7 @@ impl Screen<'_> {
         }
         Ok(false)
     }
-    fn record(&mut self) -> Result<(), String> {
+    pub(super) fn record(&mut self) -> Result<(), String> {
         self.collect()?;
         self.land()
     }
@@ -907,8 +916,13 @@ impl Screen<'_> {
         immediate: &mut Vec<(SlotId, u64, Value)>,
     ) -> Result<bool, String> {
         let mut queued_scroll = false;
+        let recorded = self.calls.len();
         if let Err(message) = self.mocks.take(&mut self.calls) {
             self.fault(message)?
+        }
+        if self.games.is_some() {
+            let answered = |name: &str| name.starts_with("p2d.") || name.starts_with("g3d.");
+            self.calls.extract_if(recorded.., |(name, _)| answered(name)).for_each(drop);
         }
         let values = self.runtime.values();
         for effect in self.runtime.effects().iter().skip(known) {
@@ -1128,6 +1142,7 @@ impl Screen<'_> {
         })
     }
     pub(super) fn advance(&mut self, millis: f64) -> Result<(), String> {
+        let started = self.time;
         let end = deliveries::end(self.time, millis)?;
         let delivery_limit = deliveries::EXCEEDED;
         let mut remaining = deliveries::LIMIT;
@@ -1162,7 +1177,9 @@ impl Screen<'_> {
                 self.record()?;
                 continue;
             }
-            if due.is_none() { return Ok(()) }
+            if due.is_none() {
+                return if self.time > started { self.play_games() } else { Ok(()) };
+            }
             remaining = remaining.checked_sub(1).ok_or(delivery_limit)?;
             let (_, pending) = self.pending.pop().ok_or("missing mock delivery")?;
             if let (Some(journal), Some(call), Target::Handler(name)) =
@@ -1356,6 +1373,9 @@ impl Screen<'_> {
             if !events.is_empty() {
                 self.step(&events)?;
             }
+            if self.is_window && current.is_some() && self.controls(ControlInput::RevealFocus)? {
+                self.layout()?;
+            }
         }
         Ok(handled)
     }
@@ -1464,14 +1484,15 @@ impl Screen<'_> {
     }
 
     fn sync_control_page(&mut self) -> Result<(), String> {
+        self.draw_games()?;
         let page = &mut self.keyboard.get_or_insert_with(Default::default).page;
-        page.sync(&self.runtime, &mut self.viewport.page)
+        let scene = self.games.as_ref().and_then(|games| games.scene());
+        page.sync_drawn(&self.runtime, &mut self.viewport.page, scene)
             .map_err(reason)
     }
     pub(super) fn drawn(&mut self) -> Result<Vec<Drawn>, String> {
-        let page = &mut self.keyboard.get_or_insert_with(Default::default).page;
-        page.sync(&self.runtime, &mut self.viewport.page)
-            .map_err(reason)?;
+        self.sync_control_page()?;
+        let page = &self.keyboard.as_ref().ok_or("control page unavailable")?.page;
         let drawn = |i| Drawn {
             frame: page.inspected_frame(i).unwrap_or_default(),
             interactive: page.answers(i),

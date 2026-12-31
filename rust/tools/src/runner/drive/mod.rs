@@ -1,5 +1,6 @@
 mod command;
 mod font;
+pub(super) mod games;
 pub mod inspector;
 mod motion;
 mod query;
@@ -774,7 +775,7 @@ pub(crate) fn serve_desktop(
         let mut motion = motion::Motion::default();
         let mut sample = |screen: &mut Screen<'_>| match moves {
             true => motion.sample(screen),
-            false => Value::Record(Record::empty()),
+            false => Ok(Value::Record(Record::empty())),
         };
         loop {
             screen.advance(0.)?;
@@ -783,7 +784,7 @@ pub(crate) fn serve_desktop(
                 screen.advance(1000. / 60.)?;
                 let content = record::snapshot_content(screen)?;
                 frames.push(object([
-                    ("visible", sample(screen)),
+                    ("visible", sample(screen)?),
                     ("content", Value::Int(content)),
                 ]));
             }
@@ -810,7 +811,7 @@ pub(crate) fn serve_desktop(
                 ("calls", names(&screen.calls[calls..])),
                 ("events", names(&screen.events[events..])),
                 ("frames", Value::list(frames)),
-                ("sample", sample(screen)),
+                ("sample", sample(screen)?),
                 (
                     "findings",
                     Value::list(
