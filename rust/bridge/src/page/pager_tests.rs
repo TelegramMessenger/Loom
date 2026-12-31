@@ -132,3 +132,42 @@ fn rows_of_a_page_are_built_when_the_page_shows() {
         assert_eq!((built(&stage), stage.value("loaded")), (7, "7".to_owned()), "{swipes}");
     }
 }
+
+#[test]
+fn probing_nested_pagers_returns_inside_out_absolute_offsets_but_keeps_both_at_rest() {
+    let mut stage = Stage::ready(r#"
+        state outerPage = 1
+        state innerPage = 0
+        state reports = 0
+        Pager(selection: $outerPage) {
+            Rect()
+            Pager(selection: $innerPage) { Rect(); Rect() }.fillWidth().fillHeight().onPage { reports += 1 }.id("inner")
+            Rect()
+        }.fillWidth().fillHeight().onPage { reports += 1 }.id("outer")
+    "#);
+    let (inner, outer) = (stage.identity("inner"), stage.identity("outer"));
+    // The inner pager can take one width; the remaining 30 points move the outer
+    // pager from its selected second page. Neither number is a relative delta.
+    let probe = |stage: &Stage| {
+        let (owner, steps) = turn(stage, [100., 100.], -230.).unwrap();
+        assert_eq!(owner, inner);
+        assert_eq!(steps, [(inner, 200.), (outer, 230.)]);
+        steps
+    };
+    // The host may still give the first packet to a child screen or refuse it.
+    let reports = stage.value("reports");
+    probe(&stage);
+    assert_eq!((stage.wake(), stage.due()), (None, None));
+    assert_eq!(stage.draw(1., &[]), None);
+    assert_eq!((stage.offset("inner"), stage.offset("outer")), (0., 200.));
+    assert_eq!(stage.value("reports"), reports);
+
+    // After accepting another, identical probe, project its returned offsets.
+    for ((_, x), name) in probe(&stage).into_iter().zip(["inner", "outer"]) {
+        stage.scroll(name, x);
+    }
+    stage.draw(1., &[]);
+    assert_eq!((stage.offset("inner"), stage.offset("outer")), (200., 230.));
+    assert_eq!(stage.value("innerPage"), "0");
+    assert_eq!(stage.value("outerPage"), "1");
+}
