@@ -1,4 +1,5 @@
 import Foundation
+import LoomWireBytes
 
 package struct LoomRustPacket {
     private static let hundredths: [UInt64] = (0 ..< 256).map { (Double($0) / 100.0).bitPattern }
@@ -325,7 +326,7 @@ package struct LoomRustReader {
     package mutating func text() -> String? {
         guard let count = count(), count <= end - at else { return nil }
         defer { at += count }
-        return String(bytes: bytes[at ..< at + count], encoding: .utf8)
+        return LoomWireBytes.text(bytes[at ..< at + count])
     }
 
     mutating func treeLocals(_ lists: inout [Value]) -> [Value]? {
