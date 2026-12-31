@@ -1,10 +1,10 @@
 use loom_editor_blocks::{
-    Answer, Block, BlockId, BlockPlacement, ClipMedia, Command, Document, Editor, Kind, Numbers,
-    Paragraph, Run,
+    Alignment, Answer, Block, BlockId, BlockPlacement, ClipMedia, Command, Document, Editor, Kind,
+    Numbers, Paragraph, Run, Style as BlockStyle,
 };
 use loom_render::text::{
     blocks::Paragraphs,
-    editor::{Attachment, Font, Settings, Style},
+    editor::{Attachment, Edge, Font, ParagraphStyle, Settings, Style},
 };
 use loom_runtime::controls::{Point, pointer::PressTravel};
 use std::sync::Arc;
@@ -105,6 +105,82 @@ fn typing_in_an_open_draft_moves_the_caret_and_the_block_below_until_undo() {
         paragraphs.caret(editor.document(), answer.head),
         Some(caret)
     );
+}
+
+#[test]
+fn deleting_the_last_letter_keeps_the_heading_height_and_aligned_caret_until_undo() {
+    for (alignment, indent, x, narrow) in [
+        (Alignment::Right, 0., 384., 32.),
+        (Alignment::Center, 24., 212., 32.),
+        (Alignment::Natural, -4., 16., 16.),
+    ] {
+        let mut heading = paragraph("a", "X");
+        let Kind::Paragraph(title) = &mut heading.kind else {
+            unreachable!()
+        };
+        title.style = BlockStyle::Heading1;
+        title.format.alignment = alignment;
+        title.format.first_line_indent = indent;
+        title.format.line_height = 1.5;
+        let mut editor = editor(vec![heading, paragraph("b", "Below")]);
+        editor.numbers_mut().empty.paragraph = 9;
+        let mut paragraphs = Paragraphs::default();
+        let layout = |editor: &mut Editor, paragraphs: &mut Paragraphs, width| {
+            let settings = settings(width);
+            paragraphs.layout(
+                editor,
+                &settings,
+                ORIGIN,
+                &spacing(),
+                |paragraph, number| {
+                    let mut font = settings.plain.clone();
+                    if paragraph.style == BlockStyle::Heading1 {
+                        Arc::make_mut(&mut font).ascender = 24.;
+                    }
+                    if paragraph.runs.is_empty() {
+                        assert_eq!(number, 9);
+                    }
+                    Arc::new(Style {
+                        font,
+                        paragraph: ParagraphStyle {
+                            alignment: match paragraph.format.alignment {
+                                Alignment::Right => Edge::Right,
+                                Alignment::Center => Edge::Center,
+                                _ => Edge::Natural,
+                            },
+                            first_indent: paragraph.format.first_line_indent,
+                            multiple: paragraph.format.line_height,
+                            ..ParagraphStyle::default()
+                        },
+                        ..Style::default()
+                    })
+                },
+                |_| unreachable!(),
+            )
+        };
+        editor.execute(Command::Select { anchor: 2, head: 2 });
+        layout(&mut editor, &mut paragraphs, 368.);
+        let before = paragraphs.placements().to_vec();
+        let caret = paragraphs.caret(editor.document(), 2).unwrap();
+        editor.execute(Command::DeleteBackward);
+        let answer = layout(&mut editor, &mut paragraphs, 368.);
+        assert_eq!((answer.anchor, answer.head), (1, 1));
+        let empty = paragraphs.caret(editor.document(), 1).unwrap();
+        assert_eq!(empty.x, x);
+        assert_eq!(empty.height, 42.);
+        assert_eq!(paragraphs.placements()[1].frame.y, before[1].frame.y);
+        assert_eq!(paragraphs.placements()[1].start, 3);
+        let resized = layout(&mut editor, &mut paragraphs, 16.);
+        assert!(resized.changed.is_empty());
+        assert_eq!(paragraphs.caret(editor.document(), 1).unwrap().x, narrow);
+        editor.execute(Command::Undo);
+        let restored = layout(&mut editor, &mut paragraphs, 368.);
+        assert_eq!(paragraphs.placements(), before);
+        assert_eq!(
+            paragraphs.caret(editor.document(), restored.head),
+            Some(caret)
+        );
+    }
 }
 
 #[test]

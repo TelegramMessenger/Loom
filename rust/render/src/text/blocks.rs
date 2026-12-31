@@ -29,6 +29,7 @@ impl Paragraphs {
         mut other_height: impl FnMut(&Block) -> f64,
     ) -> Answer {
         let answer = editor.answer();
+        let empty = editor.numbers_mut().empty.paragraph;
         let blocks = &editor.document().blocks;
         let mut changes = answer.changed.iter().peekable();
         let mut count = 0;
@@ -57,12 +58,16 @@ impl Paragraphs {
             }
             if refresh {
                 units.clear();
-                for run in &paragraph.runs {
+                for run in paragraph.runs.iter().filter(|run| !run.text.is_empty()) {
                     let start = units.len();
                     units.extend(run.text.encode_utf16());
                     styles.push((units.len() - start, style(paragraph, run.number)));
                 }
-                layout.replace(0..layout.text().len(), &units, styles.drain(..));
+                if units.is_empty() {
+                    layout.clear_paragraph(style(paragraph, empty));
+                } else {
+                    layout.replace(0..layout.text().len(), &units, styles.drain(..));
+                }
             }
             layout.used().map_or(0., |frame| frame.y + frame.height)
         });
