@@ -7,6 +7,7 @@ use loom_runtime::{
     layout::tree::Kind,
     session::{Input, ListOp},
 };
+use std::ops::RangeInclusive;
 
 const MESSAGES: &str = "state messages = []
 ScrollView { List(spacing: 2) { for m in messages key m.id { Text(m.text).id(str(m.id)) } } }.id(\"chat\")";
@@ -499,6 +500,60 @@ ScrollView { List { for entry in messages { Text(entry.key) }.rowHeight(entry.va
     assert_eq!(view.facts().heights, [50., 30.]);
 }
 
+fn tall(key: i64) -> f64 {
+    (30 + (key * 37) % 90) as f64
+}
+
+fn told(is_told: bool, keys: RangeInclusive<i64>) -> View {
+    let source = "state rows = []
+ScrollView(anchor: .bottom) { List(spacing: 0) { for row in rows key row.k { Rect().frame(height: row.h).fillWidth() } } }";
+    let mut view = View::new(source, &[], Opening { size: [300., 400.], ..CHAT });
+    tell(&mut view, is_told, keys);
+    view
+}
+
+fn tell(view: &mut View, is_told: bool, keys: RangeInclusive<i64>) {
+    let node = view.session().instances()[view.lists()[0]].node.0;
+    view.heights = if is_told { vec![(node, keys.clone().map(tall).collect())] } else { vec![] };
+    view.change("rows", list(keys.map(|key| record([("k", key.into()), ("h", tall(key).into())]))));
+}
+
+fn stands_exactly(view: &View, keys: RangeInclusive<i64>) -> f64 {
+    let total = keys.clone().map(tall).sum();
+    let offsets: Vec<_> = keys.clone().map(|key| (*keys.start()..key).map(tall).sum::<f64>()).collect();
+    assert_eq!(view.geometry().offsets, offsets);
+    assert_eq!(view.tree().content(view.first(Kind::Scroll)).height, total);
+    total
+}
+
+#[test]
+fn heights_told_by_the_host_place_every_row_before_it_is_built() {
+    let mut view = told(true, 1..=400);
+    let scroll = view.first(Kind::Scroll);
+    let total = stands_exactly(&view, 1..=400);
+    assert!(view.rows(0).len() < 100);
+    let mut offset = total - 400.;
+    assert_eq!(view.offset(scroll)[1], offset);
+    while offset > 0. {
+        offset = (offset - 45.).max(0.);
+        view.scroll(scroll, [0., offset], false);
+        assert_eq!(view.offset(scroll)[1], offset);
+        assert_eq!(view.tree().content(scroll).height, total);
+    }
+    let unknown = told(false, 1..=400);
+    assert_ne!(unknown.tree().content(unknown.first(Kind::Scroll)).height, total);
+}
+
+#[test]
+fn heights_told_with_an_edit_place_the_rows_it_adds() {
+    let mut view = told(true, 101..=400);
+    tell(&mut view, true, 1..=400);
+    stands_exactly(&view, 1..=400);
+    tell(&mut view, true, 1..=401);
+    let total = stands_exactly(&view, 1..=401);
+    assert_eq!(view.offset(view.first(Kind::Scroll))[1], total - 400.);
+}
+
 const COLUMNS: &str = "state items = []
 ScrollView(.horizontal) { List(.horizontal, spacing: 4) { for item in items key item.id { Rect().frame(width: item.w).fillHeight().id(str(item.id)) } } }.frame(width: 400, height: 80)";
 
@@ -572,4 +627,20 @@ fn columns_from_right_to_left_stay_in_place_while_others_are_measured() {
     for _ in 0..20 {
         check(&mut view, 50.);
     }
+}
+
+fn even(height: i64, count: i64) -> View {
+    let source = format!("state rows = range({count})\nScrollView {{ List(spacing: 0) {{ for row in rows key row {{ Rect().frame(height: {height}).fillWidth() }} }} }}");
+    View::new(&source, &[], Opening { size: [300., 800.], ..CHAT })
+}
+
+#[test]
+fn a_new_list_builds_the_rows_its_first_ones_ask_for() {
+    let view = even(200, 200);
+    let rows = view.rows(0);
+    assert!(rows[0] == 0 && (4..=7).contains(&rows.len()), "{rows:?}");
+    assert_eq!((view.geometry().estimate, view.geometry().offsets[5]), (200., 1_000.));
+    let rows = even(30, 400).rows(0);
+    assert!(rows.len() * 30 >= 800);
+    assert_eq!(rows, (0..rows.len() as u32).collect::<Vec<_>>());
 }
