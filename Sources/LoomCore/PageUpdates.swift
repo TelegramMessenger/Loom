@@ -15,7 +15,6 @@ public final class LoomLayoutSession {
     public private(set) var askedMotion: (duration: Double, curve: LoomCurve?) = (0, nil)
     public var nextCurve: LoomCurve?
     public var hostRules = LoomHostRules()
-    public var willMoveRows: (([Element]) -> Void)?
     public var followsLists = false, listsChanged = false
     private let visibleRowsOnly: Bool
     private var margins: LoomRowMargins

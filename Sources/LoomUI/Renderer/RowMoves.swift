@@ -17,7 +17,6 @@ final class RowMoves {
     private typealias Move = (link: ElementLink, slide: (offset: CGPoint, run: Run)?, fade: Run?, clip: Run?)
 
     private var moves: [ObjectIdentifier: Move] = [:]
-    var pictures: [ObjectIdentifier: FlightPicture] = [:]
     private static let fade = LoomTimingCurve(.named("easeOut"))
 
     var isEmpty: Bool { moves.isEmpty }
