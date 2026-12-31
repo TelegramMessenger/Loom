@@ -36,7 +36,7 @@ public final class LoomLayoutSession {
         structuralAnimation = document.meta["structuralAnimation"]?.asFiniteDouble ?? 0
         runtime = LoomRustSession(document: document, environment: environment, initialState: state,
                               lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust, maximumElements: maximumElements, profiler: profiler,
-                              spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes, text: measurer, drawsPins: true, windowClock: windowClock, pageRules: pageRules, mode: LoomSwiftTrial.rustOnly ? .platform : .hosted)
+                              spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes, text: measurer, drawsPins: true, windowClock: windowClock, pageRules: pageRules, mode: .platform)
         engine = LoomHostLayout(measurer: measurer)
         engine.fractionalFrames = document.usesFractionalFrames
     }
