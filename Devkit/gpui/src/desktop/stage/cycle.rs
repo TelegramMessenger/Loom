@@ -1,6 +1,7 @@
 use super::{Fill, Frame, Group, Item, Outline, Scene, Shape, Stage, Stop, damage, stage, visible_tail};
 use crate::desktop::{group::{self, Held}, panes, text::{Letters, ShownLines}, window::staged_at};
 use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, Hsla, IntoElement, Pixels, Render, StyleRefinement, Styled, Window, canvas, rgba};
+#[cfg(test)]
 use safer_ffi::prelude::*;
 use std::{cell::{Cell, RefCell}, collections::VecDeque, ops::Range, rc::Rc, sync::Arc};
 
@@ -1404,7 +1405,7 @@ impl Steps {
     }
 }
 
-#[ffi_export]
+#[cfg(test)]
 pub fn loom_path_cycle(colors: c_slice::Ref<'_, u32>, time: f64, every: f64) -> bool {
     cycle_path(&colors, time - staged_at(), every).is_some()
 }

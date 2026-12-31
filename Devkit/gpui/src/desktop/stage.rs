@@ -1444,7 +1444,7 @@ pub(super) fn held_pictures() -> Vec<gpui::ImageId> {
 }
 
 #[cfg(test)]
-pub(super) fn cached_things() -> [usize; 34] {
+pub(super) fn cached_things() -> [usize; 32] {
     stage(|s| {
         let of_page = [s.conics.len(), s.drawings.len(), s.long_paths.len(), s.earlier_long_paths.len()];
         let (page, steps) = (s.layers.cached_things(), s.of_steps.layers.cached_things());
@@ -2067,7 +2067,7 @@ pub fn loom_path_name(name: u64) {
     stage(|s| s.name = Some(name));
 }
 
-#[ffi_export]
+#[cfg(test)]
 pub fn loom_path_kept() -> u64 {
     stage(|s| s.kept)
 }
