@@ -118,7 +118,9 @@ fn a_press_and_drag_in_canvas_coordinates_selects_the_text_between_carets() {
         }
     });
     let (index, local) = BlockPlacement::hit(&placed, down, None).unwrap();
-    let anchor = placed[index].start + layouts[index].pick(local).nearest;
+    let hit = layouts[index].pick(local);
+    assert_eq!((hit.index, hit.nearest), (2, 2));
+    let anchor = placed[index].start + hit.nearest;
     editor.execute(Command::Select {
         anchor,
         head: anchor,
@@ -132,7 +134,9 @@ fn a_press_and_drag_in_canvas_coordinates_selects_the_text_between_carets() {
     };
     assert_eq!(BlockPlacement::hit(&placed, near, Some(&mut press)), None);
     let (index, local) = BlockPlacement::hit(&placed, drag, Some(&mut press)).unwrap();
-    let head = placed[index].start + layouts[index].pick(local).nearest;
+    let hit = layouts[index].pick(local);
+    assert_eq!((hit.index, hit.nearest), (7, 7));
+    let head = placed[index].start + hit.nearest;
     editor.execute(Command::Select { anchor, head });
     assert_eq!(editor.copy(ClipMedia::Withheld).unwrap().text, "llo w");
     assert!(BlockPlacement::hit(&placed, near, Some(&mut press)).is_some());
@@ -151,11 +155,47 @@ fn a_drag_across_paragraph_insets_keeps_its_column_and_utf16_positions() {
     let edge = placed[1].frame.y;
     let down = Point { x, y: edge - 4. };
     let (first, at) = BlockPlacement::hit(&placed, down, None).unwrap();
-    let anchor = placed[first].start + layouts[first].pick(at).nearest;
+    let hit = layouts[first].pick(at);
+    assert_eq!((hit.index, hit.nearest), (1, 1));
+    let anchor = placed[first].start + hit.nearest;
     let mut press = PressTravel::new(down);
     let (last, at) = BlockPlacement::hit(&placed, Point { x, y: edge }, Some(&mut press)).unwrap();
-    let head = placed[last].start + layouts[last].pick(at).nearest;
+    let hit = layouts[last].pick(at);
+    assert_eq!((hit.index, hit.nearest), (1, 1));
+    let head = placed[last].start + hit.nearest;
     editor.execute(Command::Select { anchor, head });
     assert_eq!(editor.selection(), (2, 9));
     assert_eq!(editor.copy(ClipMedia::Withheld).unwrap().text, "BC😀\nD");
+}
+
+#[test]
+fn dragging_at_the_right_edge_reaches_the_clicked_line_in_each_block() {
+    let document = Document {
+        blocks: vec![paragraph("a", "abc\ndef"), paragraph("b", "abc אבג")],
+        ..Document::default()
+    };
+    let mut layouts: Vec<_> = document.blocks.iter().map(layout).collect();
+    let placed = stack(&document, &mut layouts);
+    let right = Point { x: 360., y: 10. };
+    let down = Point { x: 376., y: 18. };
+    let (first, at) = BlockPlacement::hit(&placed, down, None).unwrap();
+    assert_eq!((first, at), (0, right));
+    let letter = layouts[first].pick(at).letter;
+    assert_eq!(letter, 3);
+    let before = placed[first].caret(layouts[first].stem(letter));
+    let after = placed[first].caret(layouts[first].stem(4));
+    assert!(before.y <= down.y && down.y < after.y);
+
+    let mut press = PressTravel::new(down);
+    let drag = Point {
+        x: down.x,
+        y: placed[1].content_y + 10.,
+    };
+    let (last, at) = BlockPlacement::hit(&placed, drag, Some(&mut press)).unwrap();
+    assert_eq!((last, at), (1, right));
+    let letter = layouts[last].pick(at).letter;
+    assert_eq!(letter, 4);
+    let start = placed[last].caret(layouts[last].stem(letter));
+    let end = placed[last].caret(layouts[last].stem(7));
+    assert!(end.x < start.x && start.x < drag.x);
 }
