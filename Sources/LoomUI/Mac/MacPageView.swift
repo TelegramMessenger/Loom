@@ -7,7 +7,7 @@ import LoomCore
 import LoomCoreAnimationCA
 import LoomNavigation
 
-package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage {
+package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage, LoomChildHost {
     private weak var page: Page?
     let session: LoomRustSession
     package var windowAttachment: UInt64 = 0, windowOverlays: [LoomWindowOverlay] = []
@@ -63,8 +63,9 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
     private var planes: [CALayer] { [display.lowerRoot, content, display.upperRoot, display.liftRoot].compactMap { $0 } }
     private var makeHostField: LoomNativeControlFactory?
     private var focusWatch: NSKeyValueObservation?
+    private let releasedNatives = NSHashTable<Element>.weakObjects()
     private var tracking: [NSTrackingArea] = [], hovers = false
-    private var reducedMotion = false
+    private var reducedMotion = false, owesAppearance = false
     private lazy var frameClock = LoomFrameClock(view: self)
     private var stopFrames: (() -> Void)?
     private var composition: LoomApp.Value?
@@ -241,7 +242,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
                 }
             }
             let layer = CALayer()
-            if resource == .media, self.media != nil { return layer }
+            if resource == .media, self.media != nil || childDocuments[name] != nil { return layer }
             layer.contentsScale = text.scale
             layer.actions = ["contents": NSNull()]
             if resource == .picture, name.hasPrefix(LoomFlights.ghostPrefix) {
@@ -307,7 +308,9 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         return element
     }
     private func routedHit(_ point: CGPoint) -> LoomPlatformView? {
-        routeHit(at: convert(point, from: superview), overflowing: { nil }, native: {
+        routeHit(at: convert(point, from: superview), overflowing: {
+            childDocuments.isEmpty ? nil : slots.mounts.values.lazy.compactMap { self.childDocumentControl(of: $0.element)?.overflowingHit(at: point, from: self.superview) }.first
+        }, native: {
             let p = convert(point, from: superview)
             guard let hit = super.hitTest(point), hit !== self else { return super.hitTest(point) }
             let outer = superview, mounted = slots.mounts.compactMap { id, mount in (mount.element.renderObject as? LoomNativeControl).map { ($0, mount.element, placed[id]?.clips ?? []) } }
@@ -414,6 +417,11 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         if let window { onWindowChange?(.backingProperties(window)) }
     }
     package var onHostLayout: (() -> Void)?, onWindowWillChange: ((NSWindow?) -> Void)?, onHostScrollWheel: ((LoomPlatformEvent) -> Bool)?
+    package override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if content.bounds.size != newSize { needsLayout = true }
+    }
+
     package override func layout() {
         super.layout()
         presenting = true
@@ -576,7 +584,8 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         return values
     }
 
-    private func present(appearance: Bool = false) {
+    private func present(appearance changed: Bool = false) {
+        owesAppearance = owesAppearance || changed
         guard let handle = session.handle, page?.closed == false else { return }
         if bounds.isEmpty {
             if session.hasPendingChanges { session.deferFlushForRust(); onUpdate?(LoomMetrics()) }
@@ -597,8 +606,10 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         session.deferFlushForRust()
         if tokens.isStale(in: session) { dress(base) }
         var theme = base
+        let appearance = owesAppearance
         let applied = session.render(surface, [], theme: appearance ? (LoomRustSession.colors(theme), LoomWallpaperMode.packet((theme.wallpaper, theme.wallpaperPhase))) : nil, pins: pins?.prepare())
         guard applied, session.handle === handle else { session.onPagePresentation?(false); return }
+        owesAppearance = false
         if let provider = theme.wallpaperProvider, session.document.uses(.gradient), handle.observe([.string("needsWallpaper")])?.firstFlag == true {
             let wallpaper = provider()
             (theme.wallpaper, theme.wallpaperPhase, theme.wallpaperProvider) = (wallpaper.mode, wallpaper.phase, nil)
@@ -717,7 +728,8 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
     private func updateSlots() -> Bool? {
         guard let handle = session.handle else { return nil }
         stillSlots = Set(slots.mounts.filter { isStill($0.value) }.keys)
-        return slots.update(handle, [.int(Int(NodeKind.media.rawValue))], session.document, [:], still: stillSlots,
+        defer { pendingChildViews.bind(slots) }
+        return slots.update(handle, [.int(Int(NodeKind.media.rawValue))], session.document, childDocuments, still: stillSlots,
                             follows: { ($0.renderObject as? LoomNativeControl)?.followsAncestorOpacity == true }, remove: releaseSlot)
     }
     private func isStill(_ mount: LoomPageSlots.Mount) -> Bool {
@@ -763,6 +775,22 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         get { mediaFactory }
         set { mediaFactory = newValue; releaseSlots(); resourcesChanged() }
     }
+    var pendingChildViews = LoomPendingChildren<LoomChildDocumentControl>()
+    package var childDocuments: [String: LoomChildDocument] = [:] {
+        didSet {
+            let changes = LoomChildDocumentChanges.compare(oldValue, childDocuments)
+            guard !changes.isEmpty else { return }
+            pendingChildViews = .init()
+            for mount in slots.mounts.values where changes[mount.element.style.image] != nil { releaseSlot(mount.element) }
+            text.measureChildDocument = childDocuments.isEmpty ? nil : { [weak self] leaf, maxWidth in
+                guard let self, childDocuments[leaf.style.image] != nil, let id = session.measuringMedia else { return nil }
+                return measureChildDocument(leaf, maxWidth: maxWidth, slot: pendingChildViews.target(id, slots, leaf))
+            }
+            slots.invalidate()
+            resourcesChanged()
+        }
+    }
+    func childDocumentControl(of element: Element) -> LoomChildDocumentControl? { element.renderObject as? LoomChildDocumentControl }
     package var hostedLayers: LoomHostedLayerFactory? {
         get { layerFactory }
         set { layerFactory = newValue; renderer.hostedLayers = newValue; releaseSlots(); resourcesChanged() }
@@ -789,6 +817,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
               let control = element.renderObject as? LoomNativeControl else { return nil }
         element.renderObject = nil
         undress(control.view)
+        releasedNatives.add(element)
         return control.view
     }
 
@@ -809,9 +838,9 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
                 continue
             }
             let isField = element.kind == .textField
-            guard let factory = isField ? makeHostField : media else { continue }
-            let existing = element.renderObject as? LoomNativeControl
-            guard let control = existing ?? factory(element, { [weak self, weak element] value in
+            let existing = element.renderObject as? LoomNativeControl, factory = isField ? makeHostField : media
+            if existing == nil, releasedNatives.contains(element) { continue }
+            guard let control = existing ?? (isField ? nil : makeChildDocumentControl(element)) ?? factory?(element, { [weak self, weak element] value in
                 guard let self, let element, element.renderObject != nil else { return }
                 if element.kind == .textField {
                     LoomNativeControlChange.apply(value, to: element, in: session) { _ in [] }

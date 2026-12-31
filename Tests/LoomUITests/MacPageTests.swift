@@ -98,6 +98,24 @@ final class MacPageTests: XCTestCase, PageEvents {
     }
 
     @available(macOS 14.0, *)
+    func testAPageThatGetsItsSizeLaterDrawsInTheColorsOfItsTheme() throws {
+        let document = try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()")
+        var theme = LoomTheme.dark
+        theme.colors["accent"] = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+        let frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+        var pictures: [Data] = []
+        for first in [frame, .zero] {
+            let app = LoomApplicationPage(id: "late", document: document, context: context(theme, "late"), initialState: [:], frame: first, trust: .app)
+            defer { app.page?.close() }
+            app.startSources()
+            app.update(context: context(theme, "late"), themeOnly: true)
+            app.platformView.frame = frame
+            pictures.append(try pixels(app))
+        }
+        XCTAssertEqual(pictures[0], pictures[1])
+    }
+
+    @available(macOS 14.0, *)
     func testAnInsetFromAnUpdateIsShownAndTheFirstRowsOpenWithoutAMove() throws {
         let document = try LoomCompiler.compile("""
             state ready = false
@@ -1083,6 +1101,67 @@ final class MacPageTests: XCTestCase, PageEvents {
                 XCTAssertEqual(zip(old, new).filter { abs(Int($0) - Int($1)) > 1 }.count, 0, "\(theme.isDark) \(index)")
             }
             XCTAssertNotEqual(pictures[1][0], pictures[1][2])
+        }
+    }
+
+    @available(macOS 14.0, *)
+    func testAPageThatGrowsWhileItIsShownDrawsItsNewPart() throws {
+        let document = try LoomCompiler.compile("""
+            state rows = 2
+            on grow { rows = 6 }
+            VStack(spacing: 0) { for k in range(rows) key k { Rect().fill("#2080c0").frame(width: 80, height: 20).id("row\\(k)") } }.id("all")
+            """)
+        for place in ["update", "layout"] {
+            let app = LoomApplicationPage(id: "grow", document: document, context: context(.light, "grow"), initialState: [:], frame: CGRect(x: 0, y: 0, width: 80, height: 40), trust: .app)
+            let host = try XCTUnwrap(app.platformView)
+            XCTAssertNil(app.view)
+            let window = self.window(CGRect(x: 0, y: 0, width: 80, height: 120), host)
+            defer { app.page?.close(); window.close() }
+            host.frame.size = CGSize(width: 80, height: 40)
+            app.startSources()
+            host.updateNow()
+            var grown = false
+            let resize = { [weak host] in if grown { host?.frame.size = CGSize(width: 80, height: 120) } }
+            if place == "update" { host.onUpdate = { _ in resize() } } else { host.onHostLayout = resize }
+            grown = true
+            _ = host.handleTaking("grow", [], directInput: false)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+            window.displayIfNeeded()
+            let layer = try XCTUnwrap(host.layer)
+            XCTAssertEqual(layer.bounds.height, 120)
+            let image = try XCTUnwrap(LoomLayerSnapshot.image(of: layer.sublayers ?? [], in: layer.bounds, relativeTo: layer, scale: 1))
+            let pixels = [UInt8](try XCTUnwrap(image.dataProvider?.data as Data?))
+            for y in [10, 50, 110] { XCTAssertNotEqual(pixels[y * image.bytesPerRow + 40 * 4 + 3], 0, "\(place) \(y)") }
+        }
+    }
+
+    @available(macOS 14.0, *)
+    func testAReleasedNativeIsNotMadeAgain() throws {
+        final class Box: LoomNativeControl {
+            let view = NSView()
+            func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+        }
+        let document = try LoomCompiler.compile("""
+            state width = 80
+            on grow { width = 60 }
+            Media("native").id("native").frame(width: width, height: 40)
+            """)
+        for choice in ["off", "released"] {
+            var made = 0
+            let app = LoomApplicationPage(id: "released", document: document, context: context(.light, choice), initialState: [:], frame: CGRect(x: 0, y: 0, width: 80, height: 40),
+                                          media: { _, _ in made += 1; return Box() }, trust: .app)
+            let host = try XCTUnwrap(app.platformView)
+            XCTAssertEqual(app.view == nil, choice != "off")
+            let window = self.window(host.frame, host)
+            defer { app.page?.close(); window.close() }
+            app.startSources()
+            host.updateNow()
+            let view = try XCTUnwrap(host.releaseNative(id: "native"))
+            view.removeFromSuperview()
+            _ = host.handleTaking("grow", [], directInput: false)
+            host.updateNow()
+            XCTAssertEqual(made, 1, choice)
+            XCTAssertNil(host.releaseNative(id: "native"), choice)
         }
     }
 
