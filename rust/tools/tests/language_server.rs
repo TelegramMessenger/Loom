@@ -779,6 +779,33 @@ fn a_pending_clear_follows_the_open_documents_at_publication() {
 }
 
 #[test]
+fn closing_a_module_drops_queued_diagnostics_for_its_unsaved_text() {
+    let root = Folder::new(&[("parts.loom", "component Tile() { Text(saved) }")]);
+    let parts = root.uri("parts.loom");
+    let page = root.uri("main.loom");
+    let mut c = Client::new();
+    c.open(&parts, "component Tile() { Text(unsaved) }");
+    c.open(&page, "import \"./parts.loom\"\nTile()");
+
+    // The importer reports the page first, then the error in the open module.
+    let first = c.0.work().unwrap();
+    assert_eq!(first.field("params").string("uri"), Some(page.as_str()));
+    c.tell("textDocument/didClose", &at(&parts, 0, 0));
+    let mut messages = Vec::new();
+    while c.0.has_work() {
+        let Some(report) = c.0.work() else { continue };
+        let params = report.field("params");
+        if params.string("uri") == Some(&parts) {
+            assert_eq!(params.integer("version"), None);
+            for issue in params.field("diagnostics").as_list().unwrap() {
+                messages.push(issue.string("message").unwrap().to_owned());
+            }
+        }
+    }
+    assert_eq!(messages, ["unknown name saved"]);
+}
+
+#[test]
 fn editing_a_module_excludes_stale_diagnostics_from_its_importers() {
     let bad = "component Tile() { Text(missing) }";
     let root = Folder::new(&[("parts.loom", bad)]);
@@ -833,6 +860,32 @@ fn excluding_the_declaration_leaves_room_for_the_last_reference() {
     assert_eq!(uses.len(), 5000);
     assert_eq!(uses[0], [1, 5, 1, 10]);
     assert_eq!(uses[4999], [5000, 5, 5000, 10]);
+}
+
+#[test]
+fn local_references_skip_other_bodies_but_still_resolve_the_initializer() {
+    let mut c = Client::new();
+    let page = "untitled:locals";
+    c.open(
+        page,
+        r#"state title = "outside"
+component One() { let title = title; Text(title) }
+component Two() { let title = "B"; Text(title) }
+Text(title)"#,
+    );
+    assert!(c.issues()[page].is_empty());
+    assert_eq!(
+        local_references(&mut c, page, 1, 43, true),
+        [[1, 22, 1, 27], [1, 42, 1, 47]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 1, 31, true),
+        [[0, 6, 0, 11], [1, 30, 1, 35], [3, 5, 3, 10]]
+    );
+    assert_eq!(
+        local_references(&mut c, page, 2, 23, false),
+        [[2, 40, 2, 45]]
+    );
 }
 
 #[test]
@@ -1491,6 +1544,44 @@ fn navigation_and_editor_help_follow_the_open_prelude() {
     check(&mut c, 0, "GlassTile(text)");
 }
 
+#[cfg(unix)]
+#[test]
+fn an_open_alias_that_turns_away_stops_supplying_the_configured_prelude() {
+    use std::os::unix::fs::symlink;
+    for event in [
+        "textDocument/didClose",
+        "textDocument/didSave",
+        "workspace/didChangeWatchedFiles",
+    ] {
+        let (dir, mut c) = with_prelude(HOST_VIEWS);
+        let link = dir.0.join("alias.loom");
+        let watched = dir.uri("alias.loom");
+        let alias = watched.replacen("file://", "file://localhost", 1);
+        symlink("host views.loom", &link).unwrap();
+        let page = "untitled:page";
+        c.open(page, "GlassTile(\"Tea\")");
+        c.open(&alias, "component GlassTile(title) { Text(title) }");
+        let position = at(page, 0, 3);
+        let check = |c: &mut Client, signature: &str, uri: &str| {
+            let hover = c.ask("textDocument/hover", &position);
+            assert_eq!(hover_signature(&hover), signature, "{event}");
+            let reply = c.ask("textDocument/definition", &position);
+            assert_eq!(reply.field("result").string("uri"), Some(uri), "{event}");
+        };
+        check(&mut c, "GlassTile(title)", &alias);
+        fs::remove_file(&link).unwrap();
+        fs::write(dir.0.join("other.loom"), "").unwrap();
+        symlink("other.loom", &link).unwrap();
+        if event == "workspace/didChangeWatchedFiles" {
+            let watch = format!(r#"{{"changes":[{{"uri":{},"type":2}}]}}"#, quote(&watched));
+            c.tell(event, &watch);
+        } else {
+            c.tell(event, &at(&alias, 0, 0));
+        }
+        check(&mut c, "GlassTile(text)", &dir.uri("host views.loom"));
+    }
+}
+
 #[test]
 fn a_prelude_edit_rechecks_pages_without_an_import() {
     let (dir, mut c) = with_prelude(HOST_VIEWS);
@@ -2094,6 +2185,47 @@ fn a_local_library_changed_by_a_watcher_refreshes_language_features() {
             .iter()
             .any(|item| item.string("label") == Some("amount"))
     );
+}
+
+#[test]
+fn repeated_edits_and_saves_keep_pending_diagnostics_in_order() {
+    let root = Folder::new(&[]);
+    let parts = root.uri("parts.loom");
+    let a = root.uri("a.loom");
+    let b = root.uri("b.loom");
+    let mut c = Client::new();
+    c.open(&parts, "component Tile() { Text(\"one\") }");
+    for page in [&a, &b] {
+        c.open(page, "import \"./parts.loom\"\nTile()");
+    }
+    assert!(c.issues().values().all(Vec::is_empty));
+    let edit = r#"{"text":"component Tile() { Text(\"two\") }"}"#;
+    let next = |c: &mut Client, expected: &str| {
+        let report = c.0.work().unwrap();
+        let params = report.field("params");
+        assert_eq!(params.string("uri"), Some(expected));
+        assert!(params.field("diagnostics").as_list().unwrap().is_empty());
+    };
+    c.change(&parts, edit);
+    c.change(&parts, edit);
+    next(&mut c, &parts);
+    next(&mut c, &a);
+    // Only b is still waiting. The next edit puts parts first and appends a.
+    c.change(&parts, edit);
+    next(&mut c, &parts);
+    next(&mut c, &b);
+    next(&mut c, &a);
+    assert!(!c.0.has_work());
+
+    c.change(&parts, edit);
+    next(&mut c, &parts);
+    next(&mut c, &a);
+    c.tell("workspace/didChangeWatchedFiles", r#"{"changes":[]}"#);
+    c.tell("textDocument/didSave", &at(&parts, 0, 0));
+    next(&mut c, &b);
+    next(&mut c, &a);
+    next(&mut c, &parts);
+    assert!(!c.0.has_work());
 }
 
 #[test]

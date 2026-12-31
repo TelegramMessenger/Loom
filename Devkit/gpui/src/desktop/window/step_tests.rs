@@ -3091,6 +3091,49 @@ fn a_cold_loop_takes_its_first_picture_on_the_next_turn_and_ignores_retired_answ
 }
 
 #[test]
+fn a_waiting_sticker_that_cannot_play_alone_leaves_the_others_playing_without_the_page() {
+    use media::frame_pictures::*;
+    let _guard = exclusive();
+    let page = Page { document: r#"VStack(spacing: 0) {
+        Media("frames:k:loop").frame(width: 16, height: 16)
+        Media("frames:late:loop").frame(width: 16, height: 16).opacity(0.5)
+    }"#, open: |doc, scale, flags| {
+        let id = open_words(doc, scale, flags);
+        loom_frames_never_key(id, true, false, false);
+        id
+    }, ..PAGE };
+    let mut stand = PageStand::new(page, 1.);
+    for tick in 1..=4 {
+        let mut key = [0u8; 16];
+        loop {
+            let ask = loom_frames_take_ask(key.as_mut_slice().into());
+            match ask.kind {
+                0 => break,
+                1 if key[..ask.key_length as usize] == *b"k" => loom_frames_opened(b"k".as_slice().into(), 16, 16, 2, 10, false),
+                2 => {
+                    let mut pixels = vec![255u8; (ask.width * ask.height * 4 * ask.count) as usize];
+                    pixels[0] = 0;
+                    assert!(loom_frames_deliver(ask, ask.width * 4, pixels.as_slice().into()));
+                }
+                _ => {}
+            }
+        }
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        emoji_tick(&mut stand, tick);
+    }
+    stand.0.repaint();
+    let start = stand.0.painted();
+    let first = stand.0.pixels();
+    let changed = (5..=40).filter(|&tick| {
+        emoji_tick(&mut stand, tick);
+        stand.0.pixels() != first
+    }).count();
+    assert!(changed > 0);
+    assert_eq!(stand.0.painted().0, start.0);
+    loom_frames_never_key(SPINS.get().unwrap().0, false, false, false);
+}
+
+#[test]
 fn decoded_batches_reach_the_fling_without_reentering_the_page() {
     use loom_render::{motion::Edges, presentation::{FlingCurve, Motion}};
     use media::frame_pictures::{loom_frames_take_ask, loom_frames_deliver, loom_frames_opened, loom_frames_never_key};
@@ -5303,7 +5346,52 @@ fn a_shimmer_moves_without_the_page_and_matches_full_frames() {
     }
 }
 
-const LEAVES_WHILE_IT_PLAYS: [&str; 7] = [
+const LIGHTS_IN_GROUPS: [(&str, Option<bool>); 12] = [
+    (r##"ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.6)"##, Some(true)),
+    (r##"ZStack { Rect().fill("#20a040").frame(width: 60, height: 30) Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.6)"##, Some(true)),
+    (r##"Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40).mask { Path("M4 30 C20 2 40 2 76 20").border("#ffffff", 8).frame(width: 80, height: 40) }"##, Some(true)),
+    (r##"ZStack { ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.5) Rect().fill("#20a040").frame(width: 20, height: 50) }.opacity(0.7)"##, Some(true)),
+    (r##"ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40).mask { Circle().fill("#ffffff").frame(width: 40, height: 40) } Rect().fill("#20a040").frame(width: 20, height: 50) }.opacity(0.7)"##, Some(true)),
+    (r##"ZStack { ZStack { Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.blur(2) Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.mask { Circle().fill("#ffffff").frame(width: 80, height: 40) }"##, Some(false)),
+    (r##"ZStack { ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.frame(width: 80, height: 40).cornerRadius(16).clip() }.mask { Rect().fill("#ffffff").frame(width: 80, height: 40) }"##, Some(false)),
+    (r##"ZStack { ZStack(alignment: .topLeading) { Path("M0 0 L24 24").border("#ffffff", 4).frame(width: 24, height: 24) Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 40, height: 20).margin(leading: 30, top: 16) }.frame(width: 100, height: 60).cornerRadius(16).clip() }.mask { Rect().fill("#ffffff").frame(width: 100, height: 60) }"##, Some(false)),
+    (r##"ZStack { Rect().fill("#ffffff").frame(width: 100, height: 60) Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) ZStack { Rect().fill("#0000ff").frame(width: 28, height: 20) Rect().fill("#00ff00").frame(width: 28, height: 20) }.opacity(0.5) }.opacity(0.8)"##, None),
+    (r##"ZStack(alignment: .topLeading) { Rect().fill("#ffffff").frame(width: 400, height: 300) ZStack(alignment: .topLeading) { Rect().fill("#ff0000").frame(width: 12, height: 12) Rect().fill("#000000").frame(width: 400, height: 300) Rect().gradient(type: "shimmer", colors: ["clear", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.6) }"##, None),
+    (r##"ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40).transition("|fade/1/linear") }.mask { Rect().fill("#ffffff").frame(width: 80, height: 40) }"##, Some(false)),
+    (r##"ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.6).transition("|fade/0.1/easeOut")"##, Some(true)),
+];
+
+#[test]
+fn a_light_in_a_group_moves_without_the_page_and_matches_full_frames() {
+    let _guard = exclusive();
+    crate::desktop::text::tests::install_bundled();
+    let mut report = String::new();
+    for (document, plays) in LIGHTS_IN_GROUPS {
+        for (scale, at) in [(1., [7.5, 3., 1., 1.]), (1.25, [0., 0., 1., 1.]), (2., [7.5, 3., 1., 1.])] {
+            let page = Page { open: open_words, document, at, ..PAGE };
+            let mut stand = PageStand::new(page, scale);
+            stand.0.pass(moment(1));
+            let before = (STAGED.get(), ADVANCED.get());
+            let steps = [2, 6, 11, 24, 39, 49, 80, 120];
+            let shown = steps.map(|step| {
+                stand.0.pass(moment(step));
+                stand.0.pixels()
+            });
+            assert!(shown.windows(2).any(|pair| pair[0] != pair[1]), "{document}");
+            let rests = (STAGED.get(), ADVANCED.get()) == before;
+            if plays.is_some_and(|plays| plays != rests) { report += &format!("rests {rests}, scale {scale}, {document}\n"); }
+            drop(stand);
+            for (step, image) in steps.into_iter().zip(&shown) {
+                let whole = page_without_turns(page, scale, moment(step));
+                let worst = whole.iter().zip(image).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or_default();
+                if worst > 1 { report += &format!("{worst} at step {step}, scale {scale}, rests {rests}, {document}\n"); }
+            }
+        }
+    }
+    assert!(report.is_empty(), "\n{report}");
+}
+
+const LEAVES_WHILE_IT_PLAYS: [&str; 9] = [
     r##"state n = 0
     ZStack { if n == 0 { Spinner().color("#ffffff").frame(width: 40, height: 40).transition("|fade/0.4/linear") } }"##,
     r##"state n = 0
@@ -5324,6 +5412,16 @@ const LEAVES_WHILE_IT_PLAYS: [&str; 7] = [
             .keyframes(path: ["M4 4 L22 12", "M4 16 L30 2"], duration: 0.7, repeat: true, curve: "linear")
         Circle().fill("#ff4040").frame(width: 14, height: 14).margin(top: 22).keyframes(x: [0, 30, 4], opacity: [1, 0.3, 0.8], duration: 1.1, repeat: true)
     }.frame(width: 60, height: 40).background("#ffffff").transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { ZStack {
+        Rect().fill("#20a040").frame(width: 90, height: 40)
+        ZStack { Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"], band: 40).frame(width: 80, height: 30).cornerRadius(6) }.opacity(0.6)
+    }.transition("|fade/0.4/linear") } }"##,
+    r##"state n = 0
+    ZStack { if n == 0 { ZStack {
+        Rect().gradient(type: "shimmer", colors: ["#dddddd", "#ff0000"], band: 40).frame(width: 90, height: 14)
+            .mask { Path("M2 7 C8 1 14 1 20 7 C26 13 32 13 40 7 L88 5").border("#ffffff", 3).frame(width: 90, height: 14) }
+    }.opacity(0.8).transition("|fade/0.4/linear") } }"##,
     r##"state n = 0
     ZStack { if n == 0 { VoiceBlob(level: 0.5, max: 1, animated: true, blobs: [[0.5, 0.6], [0.7, 0.8], [0.8, 0.9]]).color("#ff4040")
         .frame(width: 60, height: 60).transition("|fade/0.4/linear") } }"##,
@@ -5366,6 +5464,31 @@ fn what_the_window_plays_goes_on_while_its_view_leaves() {
             let worst = leaves[at].iter().zip(expected).map(|(&left, expected)| (f64::from(left) - expected).abs()).fold(0., f64::max);
             assert!(worst < 3., "{worst} at {at}, scale {scale}, {document}");
         }
+    }
+    let slid = [
+        r##"state n = 0
+        ZStack { Rect().fill("#ffffff").frame(width: 120, height: 80) if n == 0 {
+            ZStack { Rect().fill("#204060").frame(width: 80, height: 40) }.opacity(0.5).transition("|slideBottom/0.4/linear")
+        } }"##,
+        r##"state n = 0
+        ZStack { Rect().fill("#ffffff").frame(width: 120, height: 80) if n == 0 {
+            ZStack { Rect().gradient(type: "shimmer", colors: ["#204060", "#204060", "clear"], band: 40).frame(width: 80, height: 40) }.opacity(0.5).transition("|slideBottom/0.4/linear")
+        } }"##,
+    ].map(|document| {
+        let mut stand = PageStand::new(Page { open: open_words, document, ..PAGE }, 1.);
+        for step in [1, 2, 6, 11, 24, 39] { stand.0.pass(moment(step)); }
+        TEST_TIME.set(Some(moment(40)));
+        leave(SPINS.get().unwrap().0, 1., moment(40));
+        stand.0.repaint();
+        [42, 45, 48, 60].map(|step| {
+            stand.0.pass(moment(step));
+            stand.0.pixels()
+        })
+    });
+    assert!(slid[0][0] != slid[0][1]);
+    for (plain, lit) in slid[0].iter().zip(&slid[1]) {
+        let worst = plain.iter().zip(lit).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or_default();
+        assert!(worst <= 1, "{worst}");
     }
 }
 

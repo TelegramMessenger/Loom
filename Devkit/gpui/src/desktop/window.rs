@@ -466,7 +466,10 @@ fn stage_attempt(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App, prep
                 let refill = RUST_PAGE.with_borrow_mut(|page| page.refill(surface, time));
                 if let Some((handle, placing)) = refill {
                     frame_log::count(frame_log::Work::Placed);
-                    if show_rust_page(handle, |page| page.place(handle, surface, placing)).success { return; }
+                    if show_rust_page(handle, |page| page.place(handle, surface, placing)).success {
+                        if media::frame_pictures::is_asking() { loom_host_signal(); }
+                        return;
+                    }
                     stage::begin(viewport, window.scale_factor());
                 }
             }
@@ -3132,6 +3135,7 @@ pub(super) fn capture([width, height]: [f32; 2], scale: f32, hooks: Hooks, mut s
             Some([x, y, w, h]) => Some(image::imageops::crop_imm(&whole, x, y, w, h).to_image()),
         })
     })();
+    QUEUE.take();
     surface::recycle();
     result
 }

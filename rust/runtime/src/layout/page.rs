@@ -960,7 +960,7 @@ pub(super) fn describe(
             }
         }
     }
-    pose.flips |= matches!(kind, Kind::Toggle | Kind::StepSlider) || kind == Kind::Slider && !is_vertical;
+    pose.flips |= matches!(kind, Kind::Toggle | Kind::StepSlider | Kind::Progress) || kind == Kind::Slider && !is_vertical;
     paint.insets = match kind {
         Kind::Image => style.padding != Insets::default(),
         Kind::Divider
@@ -2165,12 +2165,12 @@ impl PageLayout {
         Ok(())
     }
 
-    fn matches(&self, instances: &[Instance]) -> bool {
+    fn matches(&self, instances: &[Instance], check_rows: bool) -> bool {
         self.elements.len() == instances.len()
             && self.elements.iter().zip(instances).all(|(&e, i)| {
                 let index = i.row_index.unwrap_or(u32::MAX);
                 self.bound[e as usize].identity == i.identity
-                    && (index == u32::MAX || self.layout.tree.n(e).row == index)
+                    && (!check_rows || index == u32::MAX || self.layout.tree.n(e).row == index)
             })
     }
 
@@ -2233,7 +2233,7 @@ impl PageLayout {
             let known = self.dirty.moved.drain(..).filter_map(|id| by_identity.get(&id));
             self.dirty.elements.extend(known);
         }
-        let same = !self.relearned && news.is_none() && (!moved || self.matches(instances));
+        let same = !self.relearned && news.is_none() && (!moved || self.matches(instances, true));
         if moved && news.is_none() && instances.iter().any(|i| Kind::from_code(i.kind).is_none()) {
             return Err(Error::Unsupported("element kind"));
         }
@@ -2352,8 +2352,19 @@ impl PageLayout {
         self.bound.get(element as usize).is_some_and(|b| b.dynamic_layer)
     }
 
-    pub(super) fn reserve_dirty(&mut self, additional: usize) {
+    pub(super) fn reserve_instances(&mut self, additional: usize) {
         self.dirty.elements.reserve(additional);
+        let tree = &mut self.layout.tree;
+        let new = additional.saturating_sub(tree.free_count());
+        if new == 0 {
+            return;
+        }
+        let len = tree.nodes.len();
+        let room = (len + new).next_power_of_two() - len;
+        tree.nodes.reserve(room);
+        let slots = if len == 0 { new } else { room };
+        self.bound.reserve_exact(slots);
+        self.paints.reserve_exact(slots);
     }
 
     pub(super) fn mark_dirty_instances(&mut self, indices: &[u32]) {
@@ -2514,19 +2525,20 @@ impl PageLayout {
     }
 
     fn adopt(&mut self, instances: &[Instance], kept: &[Kept]) {
+        self.removed.clear();
         if self.elements.is_empty() {
             self.elements.reserve(instances.len());
-            self.bound.reserve(instances.len());
-            self.paints.reserve(instances.len());
-            self.dirty.elements.reserve(instances.len());
+            self.reserve_instances(instances.len());
             for (index, instance) in instances.iter().enumerate() {
                 let e = self.create_at(instance, index as u32);
                 self.elements.push(e);
             }
-            self.removed.clear();
             return;
         }
         self.ensure_by_identity();
+        if self.relearned && self.matches(instances, false) {
+            return;
+        }
         let fresh = u32::MAX;
         for &e in &self.elements {
             self.bound[e as usize].instance = fresh;
@@ -2553,7 +2565,6 @@ impl PageLayout {
             };
             self.elements.push(e);
         }
-        self.removed.clear();
         for e in old {
             if self.bound[e as usize].instance == fresh {
                 self.by_identity.remove(&self.bound[e as usize].identity);
@@ -3728,6 +3739,45 @@ mod tests {
     use crate::session::Event;
 
     #[test]
+    fn a_batch_of_entering_rows_only_needs_room_for_nodes_it_cannot_recycle() {
+        let mut page = PageLayout::default();
+        let add = |page: &mut PageLayout, index: u32| {
+            let instance = Instance {
+                identity: InstanceId(index as u64),
+                node: crate::model::NodeId(0),
+                kind: Kind::Group as u8,
+                parent: None,
+                row_key: None,
+                row_index: None,
+                properties: Default::default(),
+                locals: Default::default(),
+            };
+            page.create_at(&instance, index)
+        };
+        let capacities = |page: &PageLayout| {
+            [page.layout.tree.nodes.capacity(), page.bound.capacity(), page.paints.capacity()]
+        };
+        page.reserve_instances(64);
+        let initial = capacities(&page);
+        let nodes: Vec<_> = (0..64).map(|i| add(&mut page, i)).collect();
+        assert_eq!(capacities(&page), initial);
+        page.layout.tree.remove_batch(&nodes[..48]);
+        page.layout.tree.recycle();
+        page.dirty.elements.clear();
+        page.reserve_instances(48);
+        assert_eq!(capacities(&page), initial);
+        page.reserve_instances(97);
+        let reserved = capacities(&page);
+        assert!(reserved.iter().all(|&n| (113..=128).contains(&n)));
+        for i in 64..161 {
+            add(&mut page, i);
+        }
+        assert_eq!(capacities(&page), reserved);
+        assert_eq!(page.layout.tree.live_count(), 113);
+        assert_eq!(page.dirty.elements.len(), 97);
+    }
+
+    #[test]
     fn a_local_batch_reads_only_the_changed_hints() {
         let keys: Vec<_> = (0..3000).collect();
         let mut facts = RowFacts::default();
@@ -3947,6 +3997,28 @@ mod tests {
         assert_eq!(page.by_identity.len(), page.elements.len());
         assert_eq!(page.live(outer), Some(list_elem));
         assert_eq!(page.layout.tree.live_count(), page.elements.len());
+
+        page.relearned = true;
+        let order = page.elements.as_ptr();
+        page.adopt(session.instances(), &[]);
+        assert_eq!(page.elements.as_ptr(), order);
+        assert!(page.removed.is_empty());
+
+        let mut changed = session.instances().to_vec();
+        let row = changed.iter_mut().find_map(|i| i.row_index.as_mut()).unwrap();
+        *row += 1;
+        assert!(!page.matches(&changed, true));
+        page.adopt(&changed, &[]);
+        assert_eq!(page.elements.as_ptr(), order);
+
+        changed.swap(0, 1);
+        page.adopt(&changed, &[]);
+        for (index, instance) in changed.iter().enumerate() {
+            let e = page.elements[index];
+            assert_eq!(page.identity(e), instance.identity);
+            assert_eq!(page.bound[e as usize].instance, index as u32);
+        }
+        assert!(page.removed.is_empty());
     }
 
     #[test]

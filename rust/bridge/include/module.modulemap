@@ -7,7 +7,6 @@ module CLoomBridge {
     header "loom_markdown.h"
     header "loom_image_cache.h"
     header "loom_inspection.h"
-    header "loom_matrix.h"
     header "loom_mixer.h"
     header "loom_physics_2d.h"
     header "loom_picture.h"
@@ -34,7 +33,6 @@ module CLoomBridge {
     header "loom_split.h"
     header "loom_access.h"
     header "loom_shown_text.h"
-    header "loom_glass_press.h"
     header "loom_terrain_particles.h"
     header "loom_gltf.h"
     export *

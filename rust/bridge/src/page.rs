@@ -11,6 +11,7 @@ pub(crate) mod expression;
 pub(crate) mod spans;
 mod effects;
 mod facts;
+mod flight_deck;
 mod formats;
 pub use effects::{effect_seen, picture_shown};
 mod frame;
@@ -70,6 +71,7 @@ mod swipes;
 pub(crate) mod selection;
 mod text_menu;
 use super::{LoomBridgeAnswer, LoomPageOpening, bytes, find, keep};
+use flight_deck::FlightDeck;
 use input::{integer, list, number, packet, text};
 use loom_runtime::{
     access::{AccessHost, TextLink},
@@ -2164,6 +2166,7 @@ pub(crate) fn element_into(id: u64, instance: u32, dst: &mut [u8]) -> LoomBridge
     bytes(|| Some(scratch))
 }
 
+#[cfg(test)]
 pub use loom_runtime::controls::segments_wheel::SegmentStep;
 
 #[derive(Clone, Copy, Default)]
@@ -2180,6 +2183,7 @@ impl Slide {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn turn_segments(
     id: u64,
     x: f64,
@@ -2470,19 +2474,9 @@ pub(crate) fn menu_rows(id: u64, entries: &[loom_runtime::controls::submenu::Ent
     guard.as_mut()?.page.menu_rows(entries, point, highlight).ok()
 }
 
-pub(crate) fn reveal_height(id: u64, name: &str) -> Option<f64> {
-    if name.is_empty() { return None; }
-    let handle = find::<PageHandle>(id)?;
-    let guard = handle.try_lock().ok()?;
-    let page = &guard.as_ref()?.page;
-    let instance = page.named_instance(name)?;
-    let (frame, _) = page.snapshot().ok()?.layout.reveal_location(instance, u32::MAX)?;
-    Some(frame.height)
-}
-
-#[repr(C)]
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ScrollJump {
+pub(crate) struct ScrollJump {
     edge: f64,
     scroll: isize,
     identity: u64,
@@ -2491,12 +2485,14 @@ pub struct ScrollJump {
     taken: bool,
 }
 
+#[cfg(test)]
 impl Default for ScrollJump {
     fn default() -> Self {
         Self { edge: 0., scroll: -1, identity: u64::MAX, offset: 0., sticks_to_bottom: false, taken: false }
     }
 }
 
+#[cfg(test)]
 pub(crate) fn request_scroll(id: u64, request: loom_runtime::layout::request::ScrollRequest, previous: Option<&str>, queues: bool) -> Option<ScrollJump> {
     let handle = find::<PageHandle>(id)?;
     let mut guard = handle.try_lock().ok()?;
@@ -2856,16 +2852,6 @@ fn write_physics_event(out: &mut frame::Writer, name: &str, label: &str, fields:
     Some(())
 }
 
-pub(crate) fn physics_budget(
-    id: u64, limits: Option<loom_runtime::display::physics_plans::Budget>,
-    input: loom_runtime::display::physics_plans::BudgetInput,
-) -> Option<()> {
-    let handle = find::<PageHandle>(id)?;
-    let mut guard = handle.try_lock().ok()?;
-    guard.as_mut()?.page.set_physics_budget(limits, input);
-    Some(())
-}
-
 fn write_pointer(
     out: &mut frame::Writer,
     page: &mut loom_runtime::page::Page<'_>,
@@ -3000,16 +2986,55 @@ pub(crate) fn vectors(id: u64) -> LoomBridgeAnswer {
 }
 
 pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
+    if let Some(bytes) = request
+        && bytes.len() <= 32
+        && (bytes.get(14..23) == Some(b"pageAudio") || bytes.get(11..20) == Some(b"pageAudio"))
+        && let Some(kept) = packet(bytes, |input| match *list(input)? {
+            [Input::Text("pageAudio"), Input::Bool(changed), Input::Bool(allowed), Input::Bool(visible)] => {
+                Some(crate::sounds::watch(id, changed, allowed, visible))
+            }
+            _ => None,
+        })
+    {
+        return crate::bytes(|| Some(vec![u8::from(kept)]));
+    }
     let Some(handle) = find::<PageHandle>(id) else {
         if let Some(scope) = find::<loom_runtime::DocumentScope>(id) {
             return state::scope_observe(&scope, request);
+        }
+        if let (Some(deck), Some(data)) = (find::<FlightDeck>(id), request) {
+            return deck.ask(data, flight_deck::answer);
         }
         return Reason::Stale.refused();
     };
     reply_handle(&handle, |guard, reason| {
         let live = guard.as_mut()?;
-        packet(request?, |input| {
+        let bytes = request?;
+        let (header, attachment) = if let Some(rest) = bytes.strip_prefix(b"LPB1") {
+            let length = u32::from_le_bytes(rest.get(..4)?.try_into().ok()?) as usize;
+            let body = rest.get(4..)?;
+            if length > body.len() { return None; }
+            (&body[..length], Some(&body[length..]))
+        } else {
+            (bytes, None)
+        };
+        packet(header, |input| {
             let request = list(input)?;
+            if let Some(payload) = attachment {
+                return match *request {
+                    [Input::Text("modelPixels"), w, h, width, height] => {
+                        let _fonts = live.library.lend_fonts();
+                        let snapshot = live.page.snapshot().ok()?;
+                        loom_render::scene_pictures::model_pixels(
+                            &snapshot,
+                            [number(w)? as f32, number(h)? as f32],
+                            [integer::<usize>(width)?, integer::<usize>(height)?],
+                            payload,
+                        )
+                    }
+                    _ => None,
+                };
+            }
             let &[Input::Bool(metadata), slots] = request else {
                 return queries::answer(id, live, request, reason);
             };

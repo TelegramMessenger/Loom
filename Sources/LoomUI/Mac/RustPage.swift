@@ -1173,12 +1173,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
     }
     func enqueue(_ request: LoomScrollRequest) -> Bool { request.enqueue(jump) }
     private func jump(_ id: String, _ kind: UInt8, _ anchor: String, _ value: CGFloat, _ animated: Bool, _ duration: Double) -> Bool {
-        let id = Array(id.utf8), anchor = Array(anchor.utf8), moving = isLive ? view.layerScroll?.moving : nil
+        let moving = isLive ? view.layerScroll?.moving : nil
         if moving != nil { flushPendingSync() }
         guard isLive, let page else { return false }
-        func ask(queues: Bool) -> LoomScrollJump { loom_scroll_enqueue(page.id, id, id.count, kind, anchor, anchor.count, value, animated, duration, queues) }
-        if let e = moving, case let jump = ask(queues: false), places.contains(where: { $0.element === e && $0.instance == jump.scroll }) { view.layerScroll?.yield(e, toEdge: jump.edge) }
-        guard ask(queues: true).taken else { return false }
+        if let e = moving, let jump = page.previewScroll(id, kind: kind, anchor: anchor, value: value, animated: animated, duration: duration), places.contains(where: { $0.element === e && $0.instance == jump.scroll }) { view.layerScroll?.yield(e, toEdge: jump.edge) }
+        guard page.enqueueScroll(id, kind: kind, anchor: anchor, value: value, animated: animated, duration: duration) else { return false }
         scrollingToRow = true; return true
     }
     private func readMotion() -> [LoomRustScroll]? {
@@ -1510,25 +1509,24 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
     func blocksWheel(_ p: CGPoint, paging: Bool) -> Bool { page?.observe([.string("wheelBlocked"), .double(p.x), .double(p.y), .bool(paging)] + slideArgs)?.firstFlag == true }
     var heldSegmentEvents: [NSEvent] = []
     private(set) weak var segmentHost: NSResponder?
-    @objc private func segmentWindowClosed(_ note: Notification) {
-        heldSegmentEvents.removeAll()
-        segmentHost = nil
-    }
-    func segmentsWheel(_ event: NSEvent, at p: CGPoint) -> LoomSegmentStep {
-        guard let page, isLive else { return LoomSegmentStep() }
-        let host = (view.window as NSResponder?) ?? view
-        let continuing = segmentHost === host
-        let step = loom_segment_turn(page.id, p.x, p.y, slide, UInt64(event.phase.rawValue), UInt64(event.momentumPhase.rawValue),
-                                     event.scrollingDeltaX, event.scrollingDeltaY, event.modifierFlags.contains(.shift), continuing)
-        if !continuing, segmentHost != nil || step.consumed {
+    @objc private func segmentWindowClosed(_ note: Notification) { heldSegmentEvents.removeAll(); segmentHost = nil }
+    func segmentsWheel(_ event: NSEvent, at p: CGPoint) -> (consumed: Bool, hold: Bool, release: Bool, first: Bool) {
+        guard let page, isLive else { return (false, false, false, false) }
+        let host = (view.window as NSResponder?) ?? view, continuing = segmentHost === host
+        var reply = page.observe([.string("segmentTurn"), .double(p.x), .double(p.y)] + slideArgs + [
+            .int(Int(bitPattern: event.phase.rawValue)), .int(Int(bitPattern: event.momentumPhase.rawValue)),
+            .double(event.scrollingDeltaX), .double(event.scrollingDeltaY), .bool(event.modifierFlags.contains(.shift)), .bool(continuing)
+        ])
+        let bits = reply?.byte() ?? 0, consumed = bits & 1 != 0
+        if !continuing, segmentHost != nil || consumed {
             let center = NotificationCenter.default
             center.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
             heldSegmentEvents.removeAll()
             segmentHost = host
             if let window = view.window { center.addObserver(self, selector: #selector(segmentWindowClosed(_:)), name: NSWindow.willCloseNotification, object: window) }
         }
-        if step.changed { surface = nil; sync(.scroll); flushPendingSync() }
-        return step
+        if bits & 2 != 0 { surface = nil; sync(.scroll); flushPendingSync() }
+        return (consumed, bits & 4 != 0, bits & 8 != 0, bits & 16 != 0)
     }
     private struct LentRow { weak var row: Element?; var ordinal: Int? }
     private lazy var retiredSpoken = NSHashTable<Element>(options: [.weakMemory, .objectPointerPersonality])

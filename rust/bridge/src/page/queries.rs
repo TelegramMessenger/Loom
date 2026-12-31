@@ -1,7 +1,7 @@
 #[cfg(test)]
 use super::{PageHandle, find};
 use super::projection::{Projection, shared_key};
-use super::{LivePage, Reason, frame::Writer, host, input::integer, number, row_ways};
+use super::{LivePage, Reason, flight_deck::{self, FlightDeck}, frame::Writer, host, input::integer, number, row_ways};
 use loom_runtime::{controls::Point, display::{EmitterBudget, FoundMark}, layout::{drafts::{Draft, DraftField}, tree::Kind}, model::Frame, session::Input};
 
 use loom_motion::element_transition::Pose;
@@ -434,11 +434,23 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         out.u32(at)?;
         return Some(out.0);
     }
+    if let [Input::Text("pageSpell"), Input::Int(speller), Input::Int(revision), Input::Bool(waits), Input::Bool(focused), offset] = *request {
+        let lookup = match offset {
+            Input::Null => None,
+            _ => Some(integer::<usize>(offset)?),
+        };
+        let speller = super::find::<loom_spelling::Speller>(speller as u64)?;
+        let _fonts = live.library.lend_fonts();
+        let result = live.spell(&speller, usize::try_from(revision).ok()?, waits, focused, lookup)?;
+        let mut w = Writer(Vec::new());
+        result.write(&mut w)?;
+        return Some(w.0);
+    }
     if matches!(request.first(), Some(Input::Text("hitIDs" | "hitRows" | "hitTargets" | "hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap" | "control" | "takesClick" | "tap" | "menu" | "menuText" | "inlineAction" | "concealed" | "fieldAt" | "tokenAt" | "wheelTargets" | "hostTargets" | "horizontalSwipe" | "cursor" | "pointer" | "text"))) {
         live.page.follow_session(live.surface, &mut live.metrics).ok()?;
     }
     let page = &mut live.page;
-    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "menuRows" | "menuGrowth" | "motionRow" | "renderedRows" | "keyboardRow" | "rect" | "frame" | "revision" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "scrollView" | "scrollInstance" | "scrollFrame" | "revealLocation" | "revealReady" | "wheelHandler" | "pinchHandler" | "wheelBlocked" | "wheelHit" | "measure" | "measureHost" | "offscreen")))
+    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "menuRows" | "menuGrowth" | "motionRow" | "renderedRows" | "keyboardRow" | "rect" | "frame" | "revision" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "scrollView" | "scrollInstance" | "scrollFrame" | "scrollEnqueue" | "segmentTurn" | "revealLocation" | "revealReady" | "wheelHandler" | "pinchHandler" | "wheelBlocked" | "wheelHit" | "measure" | "measureHost" | "offscreen" | "physicsBudget")))
         && let Some(end) = page.motion_end()
         && let Ok(time) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         && (live.surface.now..=end).contains(&time.as_secs_f64())
@@ -1661,8 +1673,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("flightKnown"), Input::Text(name)] => super::flights::known(&page.snapshot().ok()?, name, &mut w)?,
         [Input::Text("flightSource"), Input::Text(name)] |
         [Input::Text("flightSource"), Input::Text(name), Input::Text("mount")] => super::flights::source(&page.snapshot().ok()?, name, request.len() == 3, &mut w)?,
-        [Input::Text("flightCovers"), Input::List(ids)] |
-        [Input::Text("flightCovers"), Input::List(ids), Input::Text("mount")] => super::flights::covers(&page.snapshot().ok()?, ids, request.len() == 3, &mut w)?,
+        [Input::Text("flightCovers"), Input::List(ids)] => super::flights::covers(&page.snapshot().ok()?, ids, &mut w)?,
         [Input::Text("flightRoute"), Input::Int(id)] |
         [Input::Text("flightRoute"), Input::Int(id), Input::Text("mount")] => super::flights::route(&page.snapshot().ok()?, id as u64, request.len() == 3, &mut w)?,
         [Input::Text("adjustStep"), Input::Int(id), Input::Int(direction @ (-1 | 1))] => {
@@ -1947,33 +1958,24 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             page.land_motions(ids.into_iter().flatten());
             w.byte(1)?;
         }
-        [Input::Text("conceal"), Input::List(hidden), Input::List(lifting), ref shift @ ..] => {
-            let (slide, images) = match shift {
-                [] => ([0.; 2], &[][..]),
-                [x, y] => ([number(*x)?, number(*y)?], &[][..]),
-                [x, y, Input::List(covers)] => ([number(*x)?, number(*y)?], *covers),
-                _ => return None,
-            };
-            if !slide.iter().all(|x| x.is_finite()) { return None; }
+        [Input::Text("conceal"), Input::List(hidden), Input::List(lifting)] => {
             let hidden = row_ways::rows(page, hidden)?;
             let lifting = row_ways::rows(page, lifting)?;
-            let mut paths = Vec::with_capacity(images.len());
-            for image in images {
-                let Input::List([path, ..]) = image else { return None };
-                paths.push(*path);
-            }
-            let mut covers = Vec::with_capacity(images.len());
-            if !paths.is_empty() {
-                for (&image, element) in images.iter().zip(row_ways::rows(page, &paths)?) {
-                    let Input::List(&[_, id, x, y, w, h, alpha]) = image else { return None };
-                    let Some(element) = element else { continue };
-                    let crop = Frame { x: number(x)?, y: number(y)?, width: number(w)?, height: number(h)? };
-                    let opacity = number(alpha)?;
-                    if crop.width <= 0. || crop.height <= 0. || !(0. ..=1.).contains(&opacity) { return None; }
-                    covers.push(loom_runtime::display::FlightCover { element, picture: integer(id)?, crop, opacity });
-                }
-            }
-            w.byte(page.place_flights(hidden.into_iter().flatten(), lifting.into_iter().flatten(), slide, covers).into())?;
+            w.byte(page.place_flights(hidden.into_iter().flatten(), lifting.into_iter().flatten(), [0.; 2], Vec::new()).into())?;
+        }
+        [Input::Text("conceal"), Input::List(hidden), deck @ Input::Int(_), x, y, now] => {
+            let hidden = row_ways::rows(page, hidden)?.into_iter().flatten().collect();
+            let (slide, now) = ([number(x)?, number(y)?], number(now)?);
+            if !slide.iter().all(|x| x.is_finite()) { return None; }
+            FlightDeck::find(deck)?.with(|flights| flight_deck::place(flights, page, hidden, slide, now, &mut w))?;
+        }
+        [Input::Text("standIns"), deck, now] => {
+            let now = number(now)?;
+            FlightDeck::find(deck)?.with(|flights| flight_deck::stand_ins(flights, page, None, now, &mut w))?;
+        }
+        [Input::Text("standIns"), deck, now, Input::List(states)] => {
+            let now = number(now)?;
+            FlightDeck::find(deck)?.with(|flights| flight_deck::judge(flights, page, states, now, &mut w))?;
         }
         [Input::Text("conceal"), Input::List(ways)] => {
             let ids = row_ways::rows(page, ways)?;
@@ -2724,6 +2726,81 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let at = page.named_instance(name)?;
             let layout = page.snapshot().ok()?.layout;
             w.byte(layout.holds_row(layout.element(at as usize)?).into())?;
+        }
+        [Input::Text("physicsBudget"), Input::Int(actions), Input::Bool(focused), Input::Bool(visible), ref rest @ ..] => {
+            use loom_runtime::display::physics_plans::{Budget, BudgetInput};
+            let limits = match *rest {
+                [] => None,
+                [bodies, joints, particles, containers, seconds, fps, milliseconds, slow_frames, steps, hz, moving, fixed, game_fps, game_hz, game_steps, cpu, over_seconds, idle, sprites, pixels, frames, Input::Bool(games)] => Some(Budget {
+                    bodies: integer(bodies)?,
+                    joints: integer(joints)?,
+                    particles: integer(particles)?,
+                    containers: integer(containers)?,
+                    seconds: number(seconds)?,
+                    fps: number(fps)?,
+                    milliseconds: number(milliseconds)?,
+                    slow_frames: integer(slow_frames)?,
+                    steps: integer(steps)?,
+                    hz: number(hz)?,
+                    moving: integer(moving)?,
+                    fixed: integer(fixed)?,
+                    game_fps: number(game_fps)?,
+                    game_hz: number(game_hz)?,
+                    game_steps: integer(game_steps)?,
+                    cpu: number(cpu)?,
+                    over_seconds: integer(over_seconds)?,
+                    idle: number(idle)?,
+                    sprites: integer(sprites)?,
+                    pixels: integer(pixels)?,
+                    frames: integer(frames)?,
+                    games,
+                }),
+                _ => return None,
+            };
+            page.set_physics_budget(limits, BudgetInput { actions: actions as u64, focused, visible });
+        }
+        [Input::Text("scrollEnqueue"), Input::Text(name), kind, Input::Text(anchor), value, Input::Bool(animated), duration, Input::Bool(queues)] => {
+            let kind: u8 = integer(kind)?;
+            let (amount, previous) = if matches!(kind, 5 | 6) {
+                let height = (!anchor.is_empty()).then(|| {
+                    let instance = page.named_instance(anchor)?;
+                    page.snapshot().ok()?.layout.reveal_location(instance, u32::MAX).map(|(frame, _)| frame.height)
+                }).flatten();
+                match height {
+                    Some(height) => (height, None),
+                    None => (0., (!anchor.is_empty()).then_some(anchor)),
+                }
+            } else { (number(value)?, None) };
+            let request = crate::scroll::request(name, kind, anchor, amount, animated, number(duration)?)?;
+            if queues {
+                page.request_scroll_after(request, previous);
+            } else {
+                let preview = page.scroll_moved_by(&request)?;
+                w.floats(&[preview.edge])?;
+                w.u32(preview.instance)?;
+                if let Some(to) = preview.destination {
+                    w.u64(page.snapshot().ok()?.session.instances().get(preview.instance as usize)?.identity.0)?;
+                    w.floats(&[to.offset])?;
+                    w.byte(to.sticks_to_bottom.into())?;
+                }
+            }
+        }
+        [Input::Text("segmentTurn"), x, y, scroll, distance, Input::Int(phase), Input::Int(momentum), dx, dy, Input::Bool(shift), Input::Bool(continuing)] => {
+            use loom_runtime::controls::{Point, segments_wheel::WheelEvent, swipe_wheel::EventPhase};
+            let event = WheelEvent {
+                token: 1,
+                phase: EventPhase(phase as u64),
+                momentum: EventPhase(momentum as u64),
+                delta: Point { x: number(dx)?, y: number(dy)? },
+                shift,
+            };
+            let step = page.route_segment_wheel(Point { x: number(x)?, y: number(y)? }, slide(scroll, distance)?, event, continuing).ok()?;
+            let bits = u8::from(step.consumed)
+                | (u8::from(step.changed) << 1)
+                | (u8::from(step.hold) << 2)
+                | (u8::from(step.release) << 3)
+                | (u8::from(step.first) << 4);
+            w.byte(bits)?;
         }
         [Input::Text("scrollInstance"), name] => {
             let at = page.scroll_instance(match name {
@@ -6926,4 +7003,94 @@ fn reveal_and_scroll_queries_round_trip_through_observe() {
     assert_eq!(query(id, &[Input::Text("revealLocation"), Input::Text(""), Input::Null]), None);
     assert_eq!(query(id, &[Input::Text("revealLocation"), Input::Text("missing"), Input::Null]), None);
     assert!(crate::free(id));
+}
+
+#[test]
+fn physics_budget_and_scroll_enqueue_round_trip_through_observe() {
+    let id = super::motion_tests::test_page(r#"ScrollView {
+        VStack(spacing: 0) {
+            Rect().frame(height: 120).id("first")
+            Rect().frame(height: 40).id("target")
+            Rect().frame(height: 600)
+        }.fillWidth()
+    }.id("feed").fillWidth().fillHeight()"#);
+    assert_eq!(query(id, &[Input::Text("physicsBudget"), Input::Int(1), Input::Bool(true), Input::Bool(true)]), Some(Vec::new()));
+    assert_eq!(query(id, &[
+        Input::Text("physicsBudget"), Input::Int(2), Input::Bool(true), Input::Bool(true),
+        Input::Int(300), Input::Int(100), Input::Int(300), Input::Int(4),
+        Input::Double(2.), Input::Double(60.), Input::Double(4.), Input::Int(8), Input::Int(4), Input::Double(120.),
+        Input::Int(64), Input::Int(256), Input::Double(60.), Input::Double(60.), Input::Int(2), Input::Double(40.),
+        Input::Int(3), Input::Double(60.), Input::Int(64), Input::Int(65_536), Input::Int(64), Input::Bool(true),
+    ]), Some(Vec::new()));
+    assert_eq!(query(id, &[Input::Text("physicsBudget"), Input::Int(2), Input::Bool(true), Input::Bool(true), Input::Int(1)]), None);
+    let preview = query(id, &[Input::Text("scrollEnqueue"), Input::Text("feed"), Input::Int(2), Input::Text(""), Input::Double(80.), Input::Bool(false), Input::Double(f64::NAN), Input::Bool(false)]).unwrap();
+    assert_eq!(preview.len(), 29);
+    assert_eq!(f64::from_le_bytes(preview[20..28].try_into().unwrap()), 80.);
+    assert_eq!(query(id, &[Input::Text("scrollEnqueue"), Input::Text("feed"), Input::Int(2), Input::Text(""), Input::Double(80.), Input::Bool(false), Input::Double(f64::NAN), Input::Bool(true)]), Some(Vec::new()));
+    assert_eq!(query(id, &[Input::Text("scrollEnqueue"), Input::Text("target"), Input::Int(6), Input::Text("first"), Input::Double(0.), Input::Bool(false), Input::Double(f64::NAN), Input::Bool(true)]), Some(Vec::new()));
+    assert_eq!(query(id, &[Input::Text("scrollEnqueue"), Input::Text("feed"), Input::Int(99), Input::Text(""), Input::Double(0.), Input::Bool(false), Input::Double(f64::NAN), Input::Bool(true)]), None);
+    assert!(crate::free(id));
+}
+
+#[test]
+fn segment_spell_audio_and_model_pixels_round_trip_through_observe() {
+    let (id, (x, y)) = super::host::tests::wheel_page();
+    let step = query(id, &[
+        Input::Text("segmentTurn"), Input::Double(x), Input::Double(y), Input::Null, Input::Double(0.),
+        Input::Int(0), Input::Int(0), Input::Double(-15.), Input::Double(0.), Input::Bool(false), Input::Bool(true),
+    ]).unwrap();
+    assert_eq!(step.len(), 1);
+    assert_eq!(step[0] & 3, 3);
+    assert_eq!(query(id, &[Input::Text("segmentTurn"), Input::Text("bad")]), None);
+
+    let speller = crate::spelling::given(b"SET UTF-8\n", b"1\nhello\n");
+    assert_ne!(speller.id, 0);
+    let spelled = query(id, &[
+        Input::Text("pageSpell"), Input::Int(speller.id as i64), Input::Int(0),
+        Input::Bool(true), Input::Bool(false), Input::Null,
+    ]).unwrap();
+    assert_eq!(spelled.len(), 33);
+    assert_eq!(spelled[24] & 4, 0);
+    assert_eq!(u64::from_le_bytes(spelled[25..33].try_into().unwrap()), 0);
+    assert_eq!(query(id, &[
+        Input::Text("pageSpell"), Input::Int(0), Input::Int(0),
+        Input::Bool(true), Input::Bool(false), Input::Null,
+    ]), None);
+    assert!(crate::free(speller.id));
+
+    let mut audio_req = Writer(b"LPI1".to_vec());
+    audio_req.byte(6).unwrap();
+    audio_req.count(4).unwrap();
+    for value in [Input::Text("pageAudio"), Input::Bool(false), Input::Bool(true), Input::Bool(true)] {
+        super::library::input(&mut audio_req, value).unwrap();
+    }
+    let audio_answer = super::observe(0, Some(&audio_req.0));
+    assert_eq!(audio_answer.state, 0);
+    assert_eq!(audio_answer.length, 1);
+    assert!(crate::free(audio_answer.id));
+
+    let mut model_head = Writer(b"LPI1".to_vec());
+    model_head.byte(6).unwrap();
+    model_head.count(5).unwrap();
+    for value in [Input::Text("modelPixels"), Input::Double(120.), Input::Double(120.), Input::Int(240), Input::Int(240)] {
+        super::library::input(&mut model_head, value).unwrap();
+    }
+    let mut model_req = b"LPB1".to_vec();
+    model_req.extend((model_head.0.len() as u32).to_le_bytes());
+    model_req.extend(&model_head.0);
+    assert_eq!(super::observe(id, Some(&model_req)).state, crate::REFUSED_ANSWER.state);
+    assert!(crate::free(id));
+
+    let scene = super::motion_tests::test_page(r#"Scene3D(camera: .perspective(position: [0, 0, 2], target: [0, 0, 0])) {
+        Model("demo.glb")
+    }.frame(width: 120, height: 120)"#);
+    let mut valid_req = b"LPB1".to_vec();
+    valid_req.extend((model_head.0.len() as u32).to_le_bytes());
+    valid_req.extend(&model_head.0);
+    valid_req.extend(loom_render::scene_pictures::demo_model(false));
+    let pixels = super::observe(scene, Some(&valid_req));
+    assert_eq!(pixels.state, 0);
+    assert_eq!(pixels.length, 240 * 240 * 4);
+    assert!(crate::free(pixels.id));
+    assert!(crate::free(scene));
 }

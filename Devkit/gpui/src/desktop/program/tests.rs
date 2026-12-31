@@ -1,5 +1,5 @@
 use super::{super::media::tests::exclusive, *};
-use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Pixels, Point, point, px};
+use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Pixels, Point, point, px};
 use loom_compiler::{Options, libraries::{Libraries, Library}};
 
 type Heard = Rc<RefCell<Vec<String>>>;
@@ -105,6 +105,10 @@ impl Program for Told {
 }
 
 pub(super) fn film(source: &str, size: [f32; 2], step: impl FnMut(u32, &Page) -> bool) -> (Vec<String>, image::RgbaImage) {
+    film_with(source, size, None, step)
+}
+
+fn film_with(source: &str, size: [f32; 2], menu: Option<MenuPage>, step: impl FnMut(u32, &Page) -> bool) -> (Vec<String>, image::RgbaImage) {
     let _guard = exclusive();
     let mut libraries = Libraries::standard();
     let app = r#"{"name": "app", "functions": [
@@ -117,7 +121,7 @@ pub(super) fn film(source: &str, size: [f32; 2], step: impl FnMut(u32, &Page) ->
     let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
     let compiled = |source| loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
     let bytes = compiled(source);
-    let menu = Some(MenuPage { bytes: compiled(MENU).into(), environment: Rc::new(|_| Ok(Environment::new(&[], &[]).unwrap())) });
+    let menu = menu.or_else(|| Some(MenuPage { bytes: compiled(MENU).into(), environment: Rc::new(|_| Ok(Environment::new(&[], &[]).unwrap())) }));
     let square = std::env::temp_dir().join(format!("loom-program-{}.png", std::process::id()));
     image::RgbaImage::from_pixel(24, 24, image::Rgba([255, 0, 0, 255])).save(&square).unwrap();
     let path = square.clone();
@@ -170,6 +174,102 @@ fn a_program_opens_a_page_hears_it_and_draws_its_picture() {
     let [red, green, blue, _] = picture.get_pixel(50, 40).0;
     assert!(green > red && green > blue, "{red} {green} {blue}");
     assert_eq!(picture.get_pixel(50, 80).0, [255, 0, 0, 255]);
+}
+
+#[test]
+fn a_picture_has_the_requested_size_scale_and_pixels() {
+    let _guard = exclusive();
+    let libraries = Libraries::standard();
+    let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
+    let source = r##"Rect().fill("#315a8f").fillWidth().fillHeight()"##;
+    let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    let mut cases = vec![(16, 16, 1), (17, 29, 4), (60, 30, 2), (17, 29, 1)];
+    let mut seed = 149u32;
+    for _ in 0..8 {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        cases.push((16 + (seed >> 8) % 41, 16 + (seed >> 16) % 41, 1 + (seed >> 30)));
+    }
+
+    for (width, height, scale) in cases {
+        let environment = Environment::new(&[], &[]).unwrap();
+        let document = Document {
+            bytes: &bytes, trust: Trust::App, is_dark: false, is_right_to_left: false, background: None, glass: None,
+            state: &[], functions: &[], environment, pictures: Rc::new(|_| None), models: Vec::new(), sounds: None,
+            fonts: None, menu: None, checks_words: false,
+        };
+        let image = picture(document, [width as f32, height as f32], scale as f32, Told(Heard::default()), |_, _| false).unwrap();
+        assert_eq!(image.dimensions(), (width * scale, height * scale));
+        assert!(image.pixels().all(|pixel| pixel.0 == [49, 90, 143, 255]), "{width}×{height} at {scale}×");
+    }
+}
+
+#[test]
+fn a_picture_keeps_input_in_its_own_capture() {
+    let source = r##"
+        state on = false
+        Rect().fill(on ? "#00ff00" : "#ff0000").fillWidth().fillHeight().onTap { on = !on }
+    "##;
+    let take = |send, run| {
+        let (_, image) = film(source, [40., 20.], |index, page| {
+            if index == 0 && send {
+                click(page, 20., 10.);
+            }
+            index == 0 && run
+        });
+        image.get_pixel(20, 10).0
+    };
+    assert_eq!(take(true, true), [0, 255, 0, 255]);
+    assert_eq!(take(true, false), [255, 0, 0, 255]);
+    assert_eq!(take(false, true), [255, 0, 0, 255]);
+}
+
+#[test]
+fn a_pointer_that_leaves_the_picture_clears_its_hover() {
+    let source = r##"
+        state hot = false
+        Rect().fill(hot ? "#00ff00" : "#ff0000").fillWidth().fillHeight().onHover { hot = hovering }
+    "##;
+    let shot = |leaves| {
+        let (_, image) = film(source, [40., 20.], |index, page| {
+            match index {
+                0 => mouse_at(page, 20., 10., false),
+                1 if leaves => page.input(PlatformInput::MouseExited(MouseExitEvent {
+                    position: at(20., 10.), pressed_button: None, modifiers: Modifiers::default(),
+                })),
+                _ => return false,
+            }
+            true
+        });
+        image.get_pixel(20, 10).0
+    };
+    assert_eq!(shot(false), [0, 255, 0, 255]);
+    assert_eq!(shot(true), [255, 0, 0, 255]);
+}
+
+#[test]
+fn a_picture_has_text_ink_without_a_window() {
+    let (_, image) = film(r##"Text("Hello").fontSize(16).foreground("#000000")"##, [80., 30.], |_, _| false);
+    assert!(image.pixels().filter(|pixel| pixel.0[0] < 128 && pixel.0[3] > 0).count() > 20);
+}
+
+#[test]
+fn an_animation_follows_the_time_of_its_picture() {
+    let source = r##"
+        state on = false
+        Rect().fill("#ff0000").frame(width: 10, height: 10).offset(x: on ? 100 : 0).animation(duration: 1, curve: "linear").onTap { on = !on }
+    "##;
+    let shot = |seconds| film(source, [120., 20.], |index, page| {
+        match index {
+            0 => click(page, 5., 5.),
+            1 => page.wait(seconds),
+            _ => return false,
+        }
+        true
+    }).1;
+    assert_eq!(shot(0.01).get_pixel(5, 5).0, [255, 0, 0, 255]);
+    let end = shot(2.);
+    assert_ne!(end.get_pixel(5, 5).0, [255, 0, 0, 255]);
+    assert_eq!(end.get_pixel(105, 5).0, [255, 0, 0, 255]);
 }
 
 #[test]
@@ -259,11 +359,12 @@ fn typing_reaches_the_field_and_keys_reach_the_document() {
             0 => press(page, "down"),
             1 => click(page, 20., 20.),
             2 => ["h", "i", "backspace"].into_iter().for_each(|key| press(page, key)),
+            3 => ["é", "y"].into_iter().for_each(|character| page.type_character(character)),
             _ => return false,
         }
         true
     });
-    assert_eq!(heard, [r#"key Text("down")"#, r#"typed Text("h")"#, r#"typed Text("hi")"#, r#"typed Text("h")"#]);
+    assert_eq!(heard, [r#"key Text("down")"#, r#"typed Text("h")"#, r#"typed Text("hi")"#, r#"typed Text("h")"#, r#"typed Text("hé")"#, r#"typed Text("héy")"#]);
 }
 
 #[test]
@@ -607,11 +708,13 @@ fn a_view_hears_the_pointer_when_the_wheel_moves_it_there() {
     let source = r#"
         ScrollView {
             VStack(spacing: 0) {
-                for i in range(20) { Rect().frame(width: 100, height: 40).onHover { emit("row", i, hovering) } }
+                for i in range(20) { Rect().fill(i == 0 ? .red : .green).frame(width: 100, height: 40).onHover { emit("row", i, hovering) } }
             }
         }.frame(width: 100, height: 100)
     "#;
-    let (heard, _) = film(source, [100., 100.], |index, page| {
+    let (_, before) = film(source, [100., 100.], |_, _| false);
+    assert_eq!(color(&before, [50, 20]), "red");
+    let (heard, after) = film(source, [100., 100.], |index, page| {
         match index {
             0 => mouse_at(page, 50., 20., false),
             1 => page.wheel_by([50., 20.], [0., -40.]),
@@ -620,6 +723,7 @@ fn a_view_hears_the_pointer_when_the_wheel_moves_it_there() {
         true
     });
     assert_eq!(heard, ["row Int(0) Bool(true)", "row Int(0) Bool(false)", "row Int(1) Bool(true)"]);
+    assert_eq!(color(&after, [50, 20]), "green");
 }
 
 #[test]
@@ -705,4 +809,129 @@ fn a_command_of_the_edit_menu_runs_once_and_the_menu_keeps_no_input_after_it() {
         true
     });
     assert_eq!(heard, [r#"typed Text("h")"#, r#"typed Text("hi")"#, r#"typed Text("hihi")"#, r#"typed Text("x")"#, "tapped", r#"typed Text("y")"#]);
+}
+
+#[cfg(feature = "desktop-tools")]
+mod hovered_submenu {
+    use super::*;
+    use loom_tools::{json, runner::{menus::{self, Menu}, values::with_inputs}};
+
+    struct Real(Menu);
+
+    impl MenuRows for Real {
+        fn rows(&self, level: u64) -> Vec<MenuRow> {
+            self.0.rows(level)
+        }
+
+        fn show(&self, level: u64, work: &mut dyn FnMut(Input<'_>)) {
+            with_inputs(&[&self.0.shown(level)], |rows| {
+                work(rows[0]);
+                Ok(())
+            })
+            .unwrap();
+        }
+
+        fn picks(&self, level: u64, row: usize) -> bool {
+            self.0.picks(level, row)
+        }
+    }
+
+    type Rect = [f64; 4];
+
+    fn part(page: &Page, level: usize, row: usize) -> Option<Rect> {
+        let (page, [left, top]) = page.levels().get(level)?.clone();
+        let frame = page.element_frame(&format!("menu.{row}"))?;
+        Some([left + frame.x, top + frame.y, frame.width, frame.height])
+    }
+
+    fn whole_rows(page: &Page) -> Vec<usize> {
+        let (level, [_, top]) = page.levels()[0].clone();
+        let bottom = top + level.0.view.get().size[1] - 20.;
+        (0..40).filter(|&row| part(page, 0, row).is_some_and(|[_, y, _, height]| height > 25. && y >= top + 20. && y + height <= bottom)).collect()
+    }
+
+    struct Seen {
+        before: Rect,
+        after: Rect,
+        inner: Rect,
+        later: Vec<usize>,
+        row: usize,
+        beside: [Option<Rect>; 2],
+    }
+
+    fn hover(count: usize, scroll: f64, choose: fn(&[usize]) -> usize, keys: &[&'static str]) -> Seen {
+        let items = (0..count).map(|row| format!(r#"{{"title":"Row {row}","id":{row},"items":[{{"title":"Inner {row}","id":{}}}]}}"#, row + 100));
+        let items = format!("[{}]", items.collect::<Vec<_>>().join(","));
+        let rows = Rc::new(Real(Menu::read(json::parse(&items).unwrap().as_list().unwrap(), &|_| false)));
+        let menu = MenuPage { bytes: menus::chrome().unwrap().into(), environment: Rc::new(|_| menus::environment(&[])) };
+        let (mut row, mut spot) = (0, [0.; 2]);
+        let (mut before, mut after, mut inner, mut later) = ([0.; 4], [0.; 4], [0.; 4], Vec::new());
+        let mut beside = [None; 2];
+        film_with("Rect().frame(width: 40, height: 40)", [500., 300.], Some(menu), |index, page| {
+            match index {
+                0 => assert_eq!(page.open_menu(rows.clone(), None, false), Ok(true)),
+                1 if scroll < -1000. => press(page, "up"),
+                1 if scroll != 0. => {
+                    let (level, [x, y]) = page.levels()[0].clone();
+                    let [width, height] = level.0.view.get().size;
+                    page.wheel_by([x + width / 2., y + height / 2.], [0., scroll]);
+                }
+                1 => (),
+                2 => page.wait(2.),
+                3 => {
+                    row = choose(&whole_rows(page));
+                    before = part(page, 0, row).unwrap();
+                    spot = [(before[0] + before[2] / 2.) as f32, (before[1] + before[3] / 2.) as f32];
+                    mouse_at(page, spot[0], spot[1], false);
+                }
+                4 | 5 => page.wait(1.),
+                6 => {
+                    assert_eq!(page.levels().len(), 2);
+                    after = part(page, 0, row).unwrap();
+                    inner = part(page, 1, 0).unwrap();
+                }
+                step => {
+                    let key = step as usize - 7;
+                    if key < keys.len() {
+                        match keys[key] {
+                            "wait" => page.wait(1.),
+                            name => press(page, name),
+                        }
+                    } else {
+                        later = whole_rows(page);
+                        beside = [part(page, 0, row + 3), part(page, 1, 0)];
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+        Seen { before, after, inner, later, row, beside }
+    }
+
+    #[test]
+    fn a_hovered_row_of_a_scrolled_menu_stays_and_its_submenu_stands_beside_it() {
+        let middle = |rows: &[usize]| rows[3];
+        let first = |rows: &[usize]| rows[0];
+        let last = |rows: &[usize]| *rows.last().unwrap();
+        let cases: [(&str, usize, f64, fn(&[usize]) -> usize); 6] =
+            [("middle", 40, -76., middle), ("first", 40, -76., first), ("last", 40, -76., last), ("top", 40, 0., first), ("end", 40, -9000., |rows| rows[rows.len() - 3]), ("short", 4, 0., middle)];
+        let mut wrong = Vec::new();
+        for (name, count, scroll, choose) in cases {
+            let Seen { before, after, inner, .. } = hover(count, scroll, choose, &[]);
+            if (after[1] - before[1]).abs() >= 0.5 || (inner[1] - after[1]).abs() >= 1.5 {
+                wrong.push(name);
+            }
+        }
+        assert_eq!(wrong, [""; 0]);
+    }
+
+    #[test]
+    fn keys_still_bring_a_row_into_view_after_a_hover() {
+        let last = |rows: &[usize]| *rows.last().unwrap();
+        let Seen { row, later, beside: [selected, inner], .. } = hover(40, -76., last, &["left", "down", "down", "down", "wait", "right", "wait"]);
+        let selected = selected.unwrap();
+        assert!(later.contains(&(row + 3)), "{row} {later:?}");
+        assert!((inner.unwrap()[1] - selected[1]).abs() < 1.5, "{inner:?} {selected:?}");
+    }
 }
