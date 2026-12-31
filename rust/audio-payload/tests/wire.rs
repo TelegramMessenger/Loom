@@ -138,6 +138,18 @@ fn wave_checks_padding_budgets_and_planar_order() {
     ] {
         assert_eq!(decode_wave(&input, smaller), Err(Error::LimitExceeded));
     }
+    for other in [
+        Limits {
+            max_channels: 1,
+            ..limits
+        },
+        Limits {
+            min_sample_rate: 8001,
+            ..limits
+        },
+    ] {
+        assert_eq!(decode_wave(&input, other), Err(Error::BadFormat));
+    }
 }
 
 #[test]
