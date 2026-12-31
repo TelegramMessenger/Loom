@@ -32,4 +32,5 @@ pub use model::{
     Media, MediaKind, Paragraph, ParagraphFormat, Row, Run, Style, Table, VerticalAlignment,
 };
 pub use numbers::{Attribute, EmptyTexts, Numbers};
+pub use places::BlockPlacement;
 pub use positions::{Field, Region, length};

@@ -721,6 +721,30 @@ fn resizing_columns_keeps_their_proportions_and_clamps_the_scroll() {
 }
 
 #[test]
+fn the_column_under_the_pointer_accounts_for_the_stack_origin_and_scroll() {
+    use loom_runtime::controls::Point;
+
+    let blocks = [paragraph("lead", "Title"), table(["left", "right"]), table(["a", "b"])];
+    let mut spacing = [[0.; 7]; 7];
+    spacing[1][0] = 8.;
+    spacing[1][4] = 16.;
+    spacing[4][4] = 16.;
+    let origin = Point { x: 16., y: 30. };
+    let heights = [20., 70., 60.].into_iter();
+    let placed: Vec<_> = BlockPlacement::stack(&blocks, 10, origin, 180., &spacing, heights).unwrap().collect();
+    assert_eq!(placed[1].start, 18);
+    assert_eq!(placed[1].frame.y, 74.);
+    assert_eq!(placed[2].frame.y, 160.);
+    let (index, local) = BlockPlacement::hit(&placed, Point { x: 108., y: 185. }, None).unwrap();
+    assert_eq!(index, 2);
+    let Kind::Table(table) = &blocks[index].kind else { unreachable!() };
+    let mut columns = table.layout_columns(placed[index].frame.width, 0.);
+    assert_eq!(columns.column_at(local.x), Some(0));
+    assert!(columns.wheel(-30., 2.));
+    assert_eq!(columns.column_at(local.x), Some(1));
+}
+
+#[test]
 fn a_column_put_under_a_wide_cell_widens_it_and_goes_with_it() {
     let mut editor = editor(vec![spanning()], 0, 0);
     select_columns(&mut editor, 0, 0);
