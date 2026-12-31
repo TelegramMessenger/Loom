@@ -448,7 +448,7 @@ extension LoomAccessibilityRole {
     private static let nativeRoles: [NSAccessibility.Role] = [
         .button, .checkBox, .radioButton, .checkBox, .staticText, .link, .image, .slider,
         .levelIndicator, .progressIndicator, .group, .row, .menuItem, .tabGroup, .textField, .radioGroup,
-        .scrollBar, .textField, .group, .group, .scrollArea
+        .scrollBar, .textField, .group, .group, .scrollArea, .textArea
     ]
     var native: NSAccessibility.Role { Self.nativeRoles[Int(rawValue)] }
 }

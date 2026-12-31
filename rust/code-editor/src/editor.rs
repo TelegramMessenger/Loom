@@ -441,6 +441,36 @@ impl CodeEditor {
         self.follow(page);
     }
 
+    /// What a Mac calls the keys that a person may bind anew. False for a name that means nothing here.
+    pub fn perform(&mut self, selector: &str, page: &mut EditorAnswer) -> bool {
+        let base = selector.trim_end_matches(':');
+        let (name, shift) = base.strip_suffix("AndModifySelection").map_or((base, false), |name| (name, true));
+        let (key, far, word) = match name {
+            "moveUp" => ("up", false, false),
+            "moveDown" => ("down", false, false),
+            "moveLeft" | "moveBackward" => ("left", false, false),
+            "moveRight" | "moveForward" => ("right", false, false),
+            "moveWordLeft" | "moveWordBackward" => ("left", false, true),
+            "moveWordRight" | "moveWordForward" => ("right", false, true),
+            "moveToBeginningOfLine" | "moveToLeftEndOfLine" | "moveToBeginningOfParagraph" | "moveParagraphBackward" => ("left", true, false),
+            "moveToEndOfLine" | "moveToRightEndOfLine" | "moveToEndOfParagraph" | "moveParagraphForward" => ("right", true, false),
+            "moveToBeginningOfDocument" | "scrollToBeginningOfDocument" => ("up", true, false),
+            "moveToEndOfDocument" | "scrollToEndOfDocument" => ("down", true, false),
+            "pageUp" | "scrollPageUp" => ("pageUp", false, false),
+            "pageDown" | "scrollPageDown" => ("pageDown", false, false),
+            "deleteBackward" | "deleteBackwardByDecomposingPreviousCharacter" => ("delete", false, false),
+            "deleteForward" => ("forwardDelete", false, false),
+            "deleteWordBackward" => ("delete", false, true),
+            "deleteWordForward" => ("forwardDelete", false, true),
+            "deleteToBeginningOfLine" | "deleteToBeginningOfParagraph" => ("delete", true, false),
+            "deleteToEndOfLine" | "deleteToEndOfParagraph" => ("forwardDelete", true, false),
+            _ => return false,
+        };
+        self.key(key, &Keys { command: far, option: word, shift, ..Keys::default() }, page);
+        self.follow(page);
+        true
+    }
+
     pub fn turns_back(&self, is_undo: bool) -> bool {
         self.is_editable && (self.has_owner || if is_undo { self.buffer.can_undo() } else { self.buffer.can_redo() })
     }
@@ -899,7 +929,7 @@ impl CodeEditor {
     fn reveal_completion(&mut self, page: &mut EditorAnswer) {
         let Some(popup) = &self.popup else { return };
         let top = popup.selected as f64 * CompletionList::ROW_HEIGHT;
-        let height = popup.list.size().height.min(self.size.height) - 8.;
+        let height = self.completion_size(&popup.list).0.height - 8.;
         self.scroll_list(top.min(self.list_offset.max(top + CompletionList::ROW_HEIGHT - height)), page);
     }
 

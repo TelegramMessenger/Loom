@@ -287,12 +287,11 @@ fn a_short_editor_scrolls_to_the_selected_completion() {
     let mut page = Page::new("V", 1, "loom");
     page.send("resized", &[Value::Double(600.), Value::Double(128.), Value::Double(7.5)]);
     page.complete(0, 1, &["Va", "Vb", "Vc", "Vd", "Ve"]);
-    assert_eq!(field(&page.states["completionFrame"], "h"), &Value::Double(128.));
-    page.press("down", &[]);
+    assert_eq!(field(&page.states["completionFrame"], "h"), &Value::Double(88.));
     page.press("down", &[]);
     assert_eq!(page.told("scroll"), None);
     page.press("down", &[]);
-    assert_eq!(page.states["selected"], Value::Int(3));
+    assert_eq!(page.states["selected"], Value::Int(2));
     assert_eq!(page.told("scroll"), Some(&[word("completions"), Value::Double(40.)][..]));
 }
 
@@ -305,7 +304,7 @@ fn a_new_list_of_completions_starts_at_its_top() {
     for _ in 0..9 {
         page.press("down", &[]);
     }
-    assert_eq!(page.told, [("scroll", vec![word("completions"), Value::Double(120.)])]);
+    assert_eq!(page.told, [("scroll", vec![word("completions"), Value::Double(160.)])]);
     page.complete(0, 1, &labels);
     assert_eq!(page.told, []);
     page.press("escape", &[]);
@@ -785,4 +784,49 @@ fn a_known_picture_stands_after_its_line_and_an_unknown_one_is_asked_once() {
     page.send("drawable", &[Value::list(vec![word("star")])]);
     let names: Vec<_> = page.list("pictures").iter().map(|picture| field(picture, "name").clone()).collect();
     assert_eq!((names, page.told("pictures")), (vec![word("star")], None));
+}
+
+#[test]
+fn the_keys_of_a_mac_keep_their_meaning_in_code() {
+    let mut page = Page::new("one two\n    three four\nfive", 14, "plain");
+    let mut perform = |name: &str| {
+        let mut answer = EditorAnswer::default();
+        assert!(page.editor.perform(name, &mut answer), "{name}");
+        page.editor.typing().0
+    };
+    assert_eq!(perform("moveUp:"), 6..6);
+    assert_eq!(perform("moveDown:"), 14..14);
+    assert_eq!(perform("moveWordRight:"), 17..17);
+    assert_eq!(perform("moveWordLeftAndModifySelection:"), 12..17);
+    assert_eq!(perform("moveToEndOfParagraph:"), 22..22);
+    assert_eq!(perform("moveToBeginningOfDocument:"), 0..0);
+    perform("deleteToEndOfParagraph:");
+    perform("moveToEndOfDocument:");
+    perform("deleteWordBackward:");
+    assert_eq!(page.editor.part(0..90).unwrap().1, "\n    three four\n");
+    assert!(!page.editor.perform("complete:", &mut EditorAnswer::default()));
+}
+
+#[test]
+fn lists_in_a_small_editor_leave_the_line_under_the_caret_free() {
+    let mut page = Page::default();
+    page.send("resized", &[Value::Double(588.), Value::Double(399.), Value::Double(7.5)]);
+    page.send("opened", &[word(&format!("{}V", "\n".repeat(11))), Value::Bool(true), word("loom")]);
+    let row = |name: &str| record(&[("label", word(name)), ("kind", word("view")), ("doc", record(&[("name", word(name))]))]);
+    let names: Vec<_> = (0..9).map(|index| row(&format!("V{index}"))).collect();
+    let list = |page: &mut Page, width: f64, height: f64| {
+        page.send("resized", &[Value::Double(width), Value::Double(height), Value::Double(7.5)]);
+        page.select(12, 12);
+        page.send("completed", &[Value::Int(12), Value::Bool(false), Value::Int(11), Value::Int(1), Value::list(names.clone())]);
+    };
+    list(&mut page, 588., 399.);
+    let side = |page: &Page, name: &str| field(&page.states["completionFrame"], name).as_double().unwrap();
+    let (y, h) = (side(&page, "y"), side(&page, "h"));
+    let line = 8. + 11. * 19.;
+    assert!(y + h <= line || y >= line + 19., "{y} {h}");
+    assert_eq!((h, side(&page, "w"), side(&page, "list")), (208., 588., 318.));
+    list(&mut page, 500., 399.);
+    assert_eq!((side(&page, "w"), side(&page, "list")), (450., 450.));
+    list(&mut page, 1200., 900.);
+    assert_eq!((side(&page, "h"), side(&page, "w"), side(&page, "list")), (288., 811., 450.));
 }

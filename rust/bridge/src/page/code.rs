@@ -31,6 +31,7 @@ pub(super) fn takes(live: &mut LivePage, input: &Typed<'_>) -> Option<()> {
         Typed::Text(text) if editor.typing().1.is_some() => editor.compose(text, None, None, answer),
         Typed::Unmark => editor.keep_draft(answer),
         Typed::Key { letter: Some(name @ ("undo:" | "redo:")), .. } => editor.turn_back(name == "undo:", answer),
+        Typed::Key { letter: Some(name), .. } if name.ends_with(':') && editor.perform(name, answer) => {}
         _ => return None,
     }
     let EditorAnswer { states, events } = std::mem::take(answer);
@@ -39,6 +40,18 @@ pub(super) fn takes(live: &mut LivePage, input: &Typed<'_>) -> Option<()> {
     tell(&mut told, events, 128)?;
     live.code_told.1 = told.0;
     set(&mut live.page, states)
+}
+
+/// Which of the commands of the edit menu the code editor offers now.
+pub(super) fn offered(live: &mut LivePage, selectors: [&str; 7]) -> Option<[bool; 7]> {
+    live.code.as_ref()?;
+    live.page.entry_frame()?;
+    let rules = super::interaction::field_rules(super::interaction::TYPING.get());
+    Some(selectors.map(|name| match (name, live.code.as_deref()) {
+        ("undo:" | "redo:", Some(editor)) => editor.turns_back(name == "undo:"),
+        ("delete:", _) => false,
+        _ => live.page.entry_allows(name, &rules).ok().flatten() == Some(true),
+    }))
 }
 
 /// What the text system of a Mac asks about the text of the code editor.

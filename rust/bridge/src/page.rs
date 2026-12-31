@@ -3249,7 +3249,12 @@ pub(crate) fn recited_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f
             out.put(&instance.identity.0.to_le_bytes())?;
             out.u32(node.instance)?;
             out.u32(node.parent.unwrap_or(u32::MAX))?;
-            let role=if node.role==Role::Toggle {Role::CheckBox} else {node.role};
+            let is_code = live.code.is_some() && instance.kind == loom_runtime::layout::tree::Kind::KeyEntry as u8;
+            let role=match node.role {
+                Role::Toggle => Role::CheckBox,
+                Role::TextField if is_code => Role::TextArea,
+                role => role,
+            };
             out.byte(role as u8)?;
             out.byte(u8::from(node.enabled))?;
             out.byte(u8::from(node.focused))?;

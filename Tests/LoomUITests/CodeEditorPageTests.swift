@@ -82,6 +82,50 @@ final class CodeEditorPageTests: XCTestCase {
         XCTAssertEqual(editor.text, "ab\n    \nc")
     }
 
+    private func mouse(_ kind: NSEvent.EventType, _ character: Double, _ line: Double) throws {
+        let place = host.convert(NSPoint(x: 46 + character * LoomCodeEditorView.advance, y: 8 + (line - 0.5) * 19), to: nil)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        switch kind {
+        case .leftMouseDown: host.mouseDown(with: event)
+        case .leftMouseDragged: host.mouseDragged(with: event)
+        default: host.mouseUp(with: event)
+        }
+        host.updateNow()
+    }
+
+    func testADragSelectsInBothDirections() throws {
+        open("one two\nthree four", at: 0)
+        try mouse(.leftMouseDown, 4, 1)
+        try mouse(.leftMouseDragged, 5, 2)
+        XCTAssertEqual(host.selectedRange(), NSRange(location: 4, length: 9))
+        try mouse(.leftMouseDragged, 1, 1)
+        try mouse(.leftMouseUp, 1, 1)
+        XCTAssertEqual(host.selectedRange(), NSRange(location: 1, length: 3))
+        try mouse(.leftMouseDragged, 5, 2)
+        XCTAssertEqual(host.menu(for: NSEvent())?.items.compactMap(\.action).map(NSStringFromSelector), ["cut:", "copy:", "paste:", "selectAll:"])
+    }
+
+    func testVoiceOverReadsOneFocusedTextArea() throws {
+        open("one\ntwo", at: 2)
+        host.updateNow()
+        let children = try XCTUnwrap(host.accessibilityChildren() as? [LoomAccessibilityElement])
+        XCTAssertEqual(children.map { $0.accessibilityRole() }, [.textArea])
+        XCTAssertEqual(children.first?.accessibilityLabel(), "Loom code editor")
+        XCTAssertEqual(children.first?.accessibilityValue() as? String, "one\ntwo")
+        XCTAssertTrue(host.accessibilityFocusedUIElement as? LoomAccessibilityElement === children.first)
+    }
+
+    func testKeysThatAPersonMayBindMoveAndDelete() throws {
+        open("one two\nthree", at: 0)
+        for (selector, range) in [("moveWordRight:", 3), ("moveDown:", 11), ("moveUp:", 3), ("moveToEndOfParagraph:", 7)] {
+            host.doCommand(by: NSSelectorFromString(selector))
+            host.updateNow()
+            XCTAssertEqual(host.selectedRange(), NSRange(location: range, length: 0), selector)
+        }
+        host.doCommand(by: #selector(NSResponder.deleteWordBackward(_:)))
+        XCTAssertEqual(editor.text, "one \nthree")
+    }
+
     func testLettersOfShortcutsAreTypedAsText() throws {
         open("", at: 0)
         for (letter, code) in [("x", 7), ("c", 8), ("z", 6), ("v", 9), ("a", 0), ("b", 11)] as [(String, UInt16)] {

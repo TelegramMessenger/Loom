@@ -106,7 +106,7 @@ enum CodeEditorDocument {
     ZStack(alignment: .topLeading) {
         ScrollView(offset: $scrollY) {
             ZStack(alignment: .topLeading) {
-                Rect().fill(.gutter).frame(width: gutter - 1, height: contentHeight).onTap { emit("gutter", y) }.id("gutter")
+                Rect().fill(.gutter).frame(width: gutter - 1, height: contentHeight).onTap { emit("gutter", y) }.accessibility(role: "none").id("gutter")
                 Rect().fill(.separator).frame(width: 1, height: contentHeight).offset(x: gutter - 1)
                 for fill in fills key fill.id {
                     Rect().fill(fill.color).cornerRadius(fill.radius).frame(width: fill.w, height: fill.h).offset(x: fill.x, y: fill.y)
@@ -116,10 +116,10 @@ enum CodeEditorDocument {
                 }
                 for number in numbers key number.id {
                     Text(number.text).font(size: 10.5, weight: number.weight).monospaced("digits").color(number.color).textAlign(.trailing)
-                        .frame(width: gutter - 9, height: 19).offset(y: number.y)
+                        .frame(width: gutter - 9, height: 19).offset(y: number.y).accessibility(role: "none")
                 }
                 for row in rows key row.id {
-                    Text(spans: row.spans).font(size: 12.5).monospaced().lineLimit(1).frame(height: 19).offset(x: row.x, y: row.y)
+                    Text(spans: row.spans).font(size: 12.5).monospaced().lineLimit(1).frame(height: 19).offset(x: row.x, y: row.y).accessibility(role: "none")
                 }
                 for wave in waves key wave.id {
                     Path(wave.path).border(wave.color, 1.25).frame(width: wave.w, height: 3).offset(x: wave.x, y: wave.y)
@@ -140,7 +140,7 @@ enum CodeEditorDocument {
                         .keyframes(opacity: [1, 1, 0, 0], times: [0, 0.5, 0.5, 1], duration: 1.06, repeat: true, restart: caretMoves).id("caret")
                 }
                 KeyEntry(text: text, selection: selection).frame(width: max(0, width - gutter), height: contentHeight).offset(x: gutter)
-                    .cursor(linked ? "pointingHand" : "iBeam").accessibility(label: "Loom code editor")
+                    .cursor(linked ? "pointingHand" : "iBeam").accessibility(label: "Loom code editor").lineLimit(2)
                     .onChange { emit("edit", newValue) }
                     .onTap { emit("key", "return", []) }
                     .onHover { emit("hover", hovering, x, y) }

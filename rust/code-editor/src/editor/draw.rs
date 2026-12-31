@@ -356,12 +356,47 @@ impl CodeEditor {
         }
     }
 
+    fn caret_at(&self, offset: usize) -> Rect {
+        self.layout.caret(offset, self.buffer.lines().line(offset)).offset_by(ORIGIN.x, ORIGIN.y - self.offset)
+    }
+
     fn popup_frame(&self, popup: EditorPopupLayout, size: Size, offset: usize) -> Rect {
-        let caret =
-            self.layout.caret(offset, self.buffer.lines().line(offset)).offset_by(ORIGIN.x, ORIGIN.y - self.offset);
+        let caret = self.caret_at(offset);
         let flipped = |rect: Rect| Rect::new(rect.x, self.size.height - rect.max_y(), rect.width, rect.height);
         let window = Rect::new(0., 0., self.size.width, self.size.height);
         flipped(popup.frame(size, flipped(caret), Some(window), window))
+    }
+
+    /// The highest that a popup may be above or below the line it belongs to.
+    fn room(&self, offset: usize) -> f64 {
+        let caret = self.caret_at(offset);
+        (self.size.height - caret.max_y()).max(caret.min_y())
+    }
+
+    /// The size of the list with its documentation and the width of the rows alone. In a small editor both columns
+    /// get narrower and fewer rows show, so that the line under the caret stays free.
+    pub(super) fn completion_size(&self, list: &CompletionList) -> (Size, f64) {
+        const GAP: f64 = 3.;
+        const PADDING: f64 = 8.;
+        const NARROWEST: f64 = 540.;
+        let full = list.size();
+        let width = full.width.min(self.size.width);
+        let rows = if full.width <= width || width <= CompletionList::LIST_WIDTH {
+            CompletionList::LIST_WIDTH.min(width)
+        } else if width >= NARROWEST {
+            (width * 0.54).round()
+        } else {
+            CompletionList::LIST_WIDTH
+        };
+        let width = if full.width > width && width < NARROWEST { rows } else { width };
+        let room = self.room(list.range.location) - GAP;
+        let height = if full.height <= room {
+            full.height
+        } else {
+            let fitting = ((room - PADDING) / CompletionList::ROW_HEIGHT).floor().max(1.);
+            (fitting * CompletionList::ROW_HEIGHT + PADDING).min(self.size.height)
+        };
+        (Size::new(width, height), rows)
     }
 
     fn draw_completion(&mut self, page: &mut EditorAnswer) {
@@ -370,9 +405,7 @@ impl CodeEditor {
             page.set("completions", Value::list(Vec::new()));
             return page.set("detail", Value::list(Vec::new()));
         };
-        let (list, full) = (CompletionList::LIST_WIDTH.min(self.size.width), popup.list.size());
-        let size =
-            Size::new(if full.width <= self.size.width { full.width } else { list }, full.height.min(self.size.height));
+        let (size, list) = self.completion_size(&popup.list);
         page.set(
             "completionFrame",
             frame(self.popup_frame(EditorPopupLayout::Completion, size, popup.list.range.location), list),
@@ -396,7 +429,9 @@ impl CodeEditor {
             Some(_) => (EditorPopupLayout::Signature, EditorPopupLayout::signature_size(width, self.help_height)),
             None => (EditorPopupLayout::Documentation, EditorPopupLayout::documentation_size(self.help_height)),
         };
-        let size = Size::new(width, size.height.min(self.size.height));
+        const SMALLEST: f64 = 60.;
+        let room = (self.room(help.offset) - 6.).max(SMALLEST).min(self.size.height);
+        let size = Size::new(width, size.height.min(room));
         page.set("helpFrame", frame(self.popup_frame(popup, size, help.offset), 0.));
     }
 }

@@ -91,4 +91,8 @@ fn the_code_editor_of_a_direct_page_takes_drafts_and_the_undo_of_the_menu() {
     assert!(page.allows(&editor, "undo:"));
     page.command(&editor, "undo:");
     assert_eq!(page.log(), "é");
+    let menu = || String::from_utf8_lossy(&page.ask(&[string("selectionMenu")]).unwrap()).into_owned();
+    assert!(menu().contains("undo:") && menu().contains("redo:") && menu().contains("paste:") && !menu().contains("cut:"));
+    page.command(&editor, "moveToBeginningOfParagraph:");
+    assert_eq!(typing(), [0, 0, u32::MAX, u32::MAX]);
 }

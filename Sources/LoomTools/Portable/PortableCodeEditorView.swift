@@ -239,7 +239,8 @@ public final class LoomCodeEditorView: LoomHostView {
     }
 
     private func jump(at point: CGPoint, _ held: LoomModifierFlags) -> Bool {
-        guard let place = declaration(at: point, held)?.declaration else { return false }
+        guard let name = declaration(at: point, held) else { return false }
+        guard let place = name.declaration else { return true }
         page.handle("jump", [.int(place.location), .int(place.length)])
         focus()
         return true

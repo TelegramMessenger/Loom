@@ -62,7 +62,7 @@ pub struct TypingHost {
     pub room: fn(&PageLayout) -> Option<FieldRoom>,
 }
 
-static TYPING: OnceLock<TypingHost> = OnceLock::new();
+pub(super) static TYPING: OnceLock<TypingHost> = OnceLock::new();
 static WORDS: OnceLock<fn(&str) -> Vec<usize>> = OnceLock::new();
 
 pub fn set_typing_host(host: TypingHost) {
