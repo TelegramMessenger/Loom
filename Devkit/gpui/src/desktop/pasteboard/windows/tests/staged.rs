@@ -315,6 +315,7 @@ fn a_read_is_dropped_when_another_copy_arrives_between_two_formats() {
     let desk = desk(&board, &mut copy);
     assert_eq!(desk.data(PNG), None);
     assert_eq!(desk.bitmap(), Some(None));
+    another(&board, &[("CF_HDROP", &[1])]);
     assert_eq!(desk.items(), Default::default());
 }
 
