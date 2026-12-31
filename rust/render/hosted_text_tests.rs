@@ -6,6 +6,7 @@ const PAGE: [f64; 2] = [400., 900.];
 const TEXTS: [u32; 6] = [0, 8, 10, 14, 22, 23];
 
 static ASKED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static LETTERS: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 extern "C" fn changed() {}
 
@@ -18,6 +19,11 @@ extern "C" fn app(page: u64, kind: u32, request: u64, length: usize) {
             let packet = [b"LPI1".to_vec(), list(&[num(37.), num(18.)])].concat();
             assert!(loom_bridge::loom_page_answer(request, packet.as_ptr(), packet.len()));
         }
+        return;
+    }
+    if kind == 10 {
+        let packet = [&b"LPI1"[..], &LETTERS.lock().unwrap()].concat();
+        assert!(loom_bridge::loom_page_answer(request, packet.as_ptr(), packet.len()));
         return;
     }
     answer(page, kind, request, length);
@@ -250,22 +256,28 @@ fn a_double_click_takes_one_word_where_words_have_no_spaces_between_them() {
     ] {
         let mut page = opened(&format!(r#"VStack(alignment: .leading) {{ Text("{shown}").selectable() }}"#), vec![0]);
         let [x, y, width, height] = places(&page)[0];
+        let letter = width / shown.chars().count() as f64;
+        let parts = shown.char_indices().enumerate().map(|(index, (at, c))| {
+            let left = letter * index as f64;
+            list(&[int(at as i64), int((at + c.len_utf8()) as i64), num(left), num(left + letter), flag(false)])
+        });
+        let parts = list(&parts.collect::<Vec<_>>());
+        let line = [int(0), int(shown.len() as i64), num(0.), num(width), num(height / 2.), num(height * 0.8), num(height * 0.2), num(width), parts];
+        *LETTERS.lock().unwrap() = list(&[num(height), num(height), list(&[list(&line)])]);
         let mut found = Vec::new();
-        for step in 0..200 {
-            let at = [x + width * (f64::from(step) + 0.5) / 200., y + height / 2.];
+        for index in 0..shown.chars().count() {
+            let at = [x + letter * (index as f64 + 0.5), y + height / 2.];
             let place = [num(at[0]), num(at[1]), int(0), flag(true)];
             let reply = page.reply(&place, &[list(&[int(0), num(at[0]), num(at[1]), int(2)])]);
             let start = reply.windows(4).position(|mark| mark == b"LPT1").unwrap() + 4;
             let mut state = Reader(&reply[start..]);
             state.text();
             state.take(12);
-            let word = state.text();
-            if found.last() != Some(&word) {
-                found.push(word);
-            }
+            found.push(state.text());
             page.up(at);
         }
-        assert_eq!(found, words, "{shown}");
+        let wanted = words.iter().flat_map(|word| word.chars().map(move |_| *word)).collect::<Vec<_>>();
+        assert_eq!(found, wanted);
     }
 }
 
