@@ -388,7 +388,7 @@ pub(in crate::desktop) fn speech(resources: &dyn Bindings, layer: &DisplayLayer,
     let area = typed_area(resources, layer, frame, images, icons, shift)?;
     let rows = typed_rows(resources.layout()?, layer, rows);
     let lines = typed_lines(rows, area);
-    let mut speech = Shape::new(rows, &lines, &field.prefix, &field.edit).layout(area, align)?.speech(field.is_edited)?;
+    let mut speech = Shape::new(rows, &lines, &field.prefix, &field.edit).layout(area, align)?.speech(field.is_edited, words)?;
     for line in speech.lines.iter_mut().flatten() {
         line.frame.x -= layer.frame.x + shift;
         line.frame.y -= layer.frame.y;
@@ -413,7 +413,7 @@ pub(super) fn paint(
         },
         speech: |layout, id, field| Laid::find(layout, id, |laid| {
             let lines = typed_lines(&laid.rows, laid.area);
-            Shape::new(&laid.rows, &lines, &field.prefix, &field.edit).layout(laid.area, laid.align)?.speech(field.is_edited)
+            Shape::new(&laid.rows, &lines, &field.prefix, &field.edit).layout(laid.area, laid.align)?.speech(field.is_edited, words)
         }),
         spot: laid_spot,
         room: laid_room,
