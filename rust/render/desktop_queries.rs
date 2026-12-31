@@ -20,7 +20,7 @@ const TRUNCATION: u16 = 139;
 const KERN: u16 = 271;
 
 pub(crate) fn answer_pages() {
-    super::desktop_field::answer_typing();
+    loom_bridge::set_dictionary(super::desktop_field::words);
     loom_bridge::set_page_texts(super::desktop_measure::page_text, super::desktop_measure::page_title);
     loom_bridge::set_text_queries(|query| {
         let borrowed = text::loom_ink_begin();
