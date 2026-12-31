@@ -173,7 +173,7 @@ pub(super) fn travel(event: &MouseMoveEvent, window: &Window, cx: &mut App) -> b
 }
 
 fn eligible(shown: &Shown, window: &Window) -> bool {
-    shown.paint == super::PaintState::Current && shown.is_open() && shown.window == window.window_handle()
+    shown.takes_changes() && shown.window == window.window_handle()
         && shown.viewport == page_size(window) && shown.scale == window.scale_factor()
 }
 
@@ -308,6 +308,7 @@ pub(super) fn shift(at: Point<Pixels>, dx: f32, dy: f32, source: Source, window:
     HELD.set(Some(Change { at, dy: previous.map_or(dy, |p| p.dy + dy), source, pending: previous.is_some_and(|p| p.pending), last: cx.background_executor().now() }));
     super::gather_queued();
     shown.scene.accept_inline();
+    if shown.paint == super::PaintState::Changed { shown.paint = super::PaintState::Current; }
     NEXT.set(Some(shown));
     true
 }
@@ -725,8 +726,17 @@ fn a_page_with_an_empty_slot_keeps_its_child_bindings_through_refills() {
 }
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
+#[test]
+fn a_slot_that_shows_nothing_yet_lets_new_rows_enter_without_hosting_the_page_again() {
+    let expected = scroll_rows(Source::Drag, false, false, true, false, RowBinding::Vacant);
+    let actual = scroll_rows(Source::Drag, false, false, false, false, RowBinding::Vacant);
+    assert_eq!(actual.len(), 5);
+    assert!(expected == actual);
+}
+
+#[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[derive(Clone, Copy, PartialEq)]
-enum RowBinding { Plain, Linked, Reserved, Photo, Resized, Hosted, Icon, Vector, Button, Ring, Frames(bool), Cold, Redraw { night: bool, refresh: bool } }
+enum RowBinding { Plain, Linked, Reserved, Vacant, Photo, Resized, Hosted, Icon, Vector, Button, Ring, Sparks, Frames(bool), Cold, Redraw { night: bool, refresh: bool } }
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[test]
@@ -784,8 +794,8 @@ fn a_page_with_repeated_media_places_rows_without_requesting_the_image_again() {
 
 #[cfg(all(test, feature = "capture", feature = "desktop"))]
 #[test]
-fn vectors_buttons_and_progress_rings_enter_a_child_list_in_the_refill() {
-    for binding in [RowBinding::Vector, RowBinding::Button, RowBinding::Ring] {
+fn vectors_buttons_progress_rings_and_particles_enter_a_child_list_in_the_refill() {
+    for binding in [RowBinding::Vector, RowBinding::Button, RowBinding::Ring, RowBinding::Sparks] {
         let expected = scroll_rows(Source::Drag, false, false, true, false, binding);
         let actual = scroll_rows(Source::Drag, false, false, false, false, binding);
         assert_eq!(actual.len(), 5);
@@ -842,6 +852,7 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
     extern "C" fn version(_: char_p::Raw) -> RegisteredAsset { RegisteredAsset { version: 1, handle: 0 } }
     extern "C" fn answer(_: char_p::Raw, _: char_p::Raw, _: f64, _: f64, _: f64, _: u32, _: u64) -> HostPicture {
         LOOKUPS.set(LOOKUPS.get() + 1);
+        if BADGE.get() == 0 { return HostPicture { miss: 1, ..HostPicture::default() }; }
         HostPicture { id: BADGE.get(), registered: true, width: 24., height: 24., ..HostPicture::default() }
     }
     extern "C" fn called() { CALLS.set(CALLS.get() + 1); }
@@ -924,6 +935,10 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
         let width = if binding == RowBinding::Resized { "(i < 24 ? 24 : 20)" } else { "24" };
         let kind = if binding == RowBinding::Icon { "Image" } else { "Media" };
         source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40"##, &format!(r#"{kind}("reaction").frame(width: {width}"#))
+    } else if binding == RowBinding::Vacant {
+        loom_host_page_image_versions(Some(version));
+        loom_host_page_image_source(Some(answer));
+        source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40, height: 24)"##, r#"Media("slot.portrait").frame(width: 40, height: 24)"#)
     } else if let RowBinding::Frames(dark) = binding {
         let rows = source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40, height: 24)"##, &format!(r#"Media("frames:badge{full}{dark}:loop:rate=30:tint").frame(width: 40, height: 24)"#));
         if dark { rows.replace("#ffffff", "#101820").replace("#eeeeee", "#212933") } else { rows }
@@ -938,6 +953,9 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
     } else if binding == RowBinding::Ring {
         source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40, height: 24)"##,
             r##"if i == 22 { InfiniteProgress(nil, lineWidth: 4).color("#076d42").frame(width: 24, height: 24) }"##)
+    } else if binding == RowBinding::Sparks {
+        source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40, height: 24)"##,
+            r##"if i == 22 { Particles(birthRate: 60, lifetime: 2, velocity: 0, scale: 4, color: "#076d42", colors: ["#076d42", "#076d42"]).frame(width: 24, height: 24) }"##)
     } else if binding == RowBinding::Hosted {
         source_text.replace(r##"Rect().fill("#0000ff").frame(width: 40, height: 24)"##, r#"if i == 22 { Media("card").frame(width: 24, height: 24) }"#)
     } else if matches!(binding, RowBinding::Redraw { night: true, .. }) {
@@ -1168,7 +1186,7 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
                 }
                 assert_eq!(total(Work::Staged), total(Work::Refill));
                 assert_eq!(total(Work::Placed), total(Work::Refill));
-                assert_eq!(total(Work::Scene), match binding { RowBinding::Ring => 26, RowBinding::Frames(_) => 274, _ => 14 });
+                assert_eq!(total(Work::Scene), match binding { RowBinding::Ring => 26, RowBinding::Sparks => 21, RowBinding::Frames(_) => 274, _ => 14 });
                 assert_eq!(total(Work::Redraw), if echo { 7 } else { 0 });
                 assert_eq!(total(Work::Window), if echo { 7 } else { 0 });
                 assert_eq!(total(Work::Replaced), if echo && picture { 100 } else { 0 });
@@ -1200,9 +1218,11 @@ fn scroll_rows(source: Source, echo: bool, picture: bool, full: bool, busy: bool
     assert!(loom_bridge::loom_bridge_free(page.id) && loom_bridge::loom_bridge_free(root.id));
     if CHILD.get() != 0 { assert!(loom_bridge::loom_bridge_free(CHILD.take())); }
     if picture { media::loom_image_close(PHOTO.take()); }
-    if photo {
+    if photo || binding == RowBinding::Vacant {
         loom_host_page_image_source(None);
         loom_host_page_image_versions(None);
+    }
+    if photo {
         media::loom_image_close(BADGE.take());
         assert_eq!(LOOKUPS.take(), usize::from(binding == RowBinding::Resized));
     }

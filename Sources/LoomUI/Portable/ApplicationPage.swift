@@ -93,8 +93,8 @@ public extension LoomView {
             var base = context
             try base.bind(page, document: document, trust: trust)
             #if os(macOS) && !LOOM_PORTABLE
-            if #available(macOS 14.0, *), base.platform.directPage == id, trust != .app { throw PageFailure(.refused, .open) }
-            if #available(macOS 14.0, *), trust == .app, LoomMacPageView.self is Host.Type, base.platform.opensDirectly(document, id: id) {
+            if base.platform.directPage == id, trust != .app { throw PageFailure(.refused, .open) }
+            if trust == .app, LoomMacPageView.self is Host.Type, base.platform.opensDirectly(document, id: id) {
                 let view = LoomMacPageView(page: page, document: document, context: base.applying(environment), values: values, frame: frame,
                                            images: mediaVersion.map { PageImages(page, $0) })
                 guard let host = view as? Host else { throw PageFailure(.unavailable, .open) }
@@ -130,7 +130,7 @@ public extension LoomView {
     }
 }
 
-public protocol LoomPageView: LoomSplitPane, LoomHostFramedControl, LoomThemeReader where Self: LoomPlatformView {
+public protocol LoomPageView: LoomDocumentHost, LoomSplitPane, LoomHostFramedControl, LoomThemeReader where Self: LoomPlatformView {
     var images: LoomImageSource? { get set }
     var media: LoomNativeControlFactory? { get set }
     var mediaMeasure: LoomNativeControlMeasure? { get set }
@@ -177,6 +177,7 @@ public protocol LoomPageView: LoomSplitPane, LoomHostFramedControl, LoomThemeRea
     var dragThreshold: CGFloat { get set }
     var onHostLayout: (() -> Void)? { get set }
     var onHostScrollWheel: ((LoomPlatformEvent) -> Bool)? { get set }
+    var onUnconsumedScrollWheel: ((LoomPlatformEvent) -> Bool)? { get set }
     var onWindowWillChange: ((LoomPlatformWindow?) -> Void)? { get set }
     func measurePage(in size: CGSize) -> CGSize
     func revealWhenReady(id: String, flash: Bool)
@@ -189,8 +190,13 @@ public protocol LoomPageView: LoomSplitPane, LoomHostFramedControl, LoomThemeRea
     func updateNow()
     func pagerWheel(_ event: LoomInputEvent) -> Bool
     func invalidateMedia(_ matching: (String) -> Bool)
+    func nativeView(id: String) -> LoomPlatformView?
     func releaseNative(id: String) -> LoomPlatformView?
+    func setGradientSpace(_ name: String, offset: CGFloat, color: @escaping (CGFloat) -> LoomColor)
+    func removeGradientSpace(_ name: String)
     func interactiveRegion(at point: CGPoint) -> (id: String, frame: CGRect)?
+    func interactionView(id: String) -> LoomPlatformView?
+    func setInteractionHidden(_ hidden: Bool, id: String)
     func attachmentLayer(id: String) -> LoomPlatformLayer?
     func attachmentLayers(id: String) -> [LoomPlatformLayer]
     func snapshot(id: String, scale: CGFloat?) -> LoomPixelImage?
@@ -229,7 +235,7 @@ public final class LoomApplicationPage: PageEvents {
                 layers: LoomHostedLayerFactory? = nil, trust: LoomTrust, hostTextRegistry: LoomHostText? = nil, events: PageEvents? = nil, mountsPlatformView: Bool = true) {
         (self.id, requests, base) = (id ?? "embedded", events, context)
         #if os(macOS) && !LOOM_PORTABLE
-        if #available(macOS 14.0, *), mountsPlatformView, trust == .app, context.platform.opensDirectly(document, id: self.id) {
+        if mountsPlatformView, trust == .app, context.platform.opensDirectly(document, id: self.id) {
             let destination = Destination { [self] page, _, values, _ in
                 if requests != nil { try base.bind(page, document: document, trust: trust) }
                 let host = LoomMacPageView(page: page, document: document, context: base, values: values, frame: frame, images: delivery(page, document), media: media, mediaMeasure: mediaMeasure, layers: layers, source: images, texts: hostTextRegistry)

@@ -9,7 +9,7 @@ use loom_render::{
     },
 };
 use crate::desktop::text::{loom_ink_begin, loom_ink_end};
-use loom_bridge::PageText;
+use loom_bridge::{PageLetters, PageText};
 use std::{cell::RefCell, collections::HashMap};
 
 const KEPT: usize = 1 << 16;
@@ -141,6 +141,7 @@ fn at_spot<T>(spot: TextSpot, session: &Session<'_>, read: impl FnOnce(&TextRequ
         inner: spot.inner,
         color: spot.color,
         suffix: None,
+        hint: false,
         alignment: spot.align,
         natural: spot.natural,
         indents_from_right: spot.indents_from_right,
@@ -169,6 +170,10 @@ fn on_page<T>(
 
 pub(super) fn page_shown(host: &loom_bridge::Hosted, spot: TextSpot, session: &Session<'_>) -> Option<ShownText> {
     on_page(host, spot, session, |laid, request| Ok(ShownText { letters: laid.shown_letters(request)?, text: request.text.to_string() }))
+}
+
+pub(super) fn page_letters(host: &loom_bridge::Hosted, spot: TextSpot, session: &Session<'_>) -> Option<PageLetters> {
+    on_page(host, spot, session, |laid, request| laid.page_letters(request))
 }
 
 pub(super) fn page_press(host: &loom_bridge::Hosted, spot: TextSpot, session: &Session<'_>) -> Option<TextPress> {
@@ -298,6 +303,7 @@ pub(super) fn place(width: f64) -> TextPlace {
         },
         color: [0., 0., 0., 1.],
         suffix: None,
+        hint: false,
         alignment: Align::Start,
         natural: false,
         indents_from_right: false,
@@ -322,7 +328,7 @@ impl DesktopMeasurer {
         Some(clusters.iter().map(|c| f64::from(c.advance)).sum::<f64>().ceil())
     }
 
-    fn at_spot<T>(
+    pub(super) fn at_spot<T>(
         &mut self,
         spot: TextSpot,
         session: &Session<'_>,
