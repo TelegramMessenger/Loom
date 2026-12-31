@@ -5440,7 +5440,7 @@ impl<'doc> Page<'doc> {
         typing.follow(rules, &text).map_err(|_| Error::InvalidReference)?;
         typing.secret = secure || has_secret_name;
         typing.editor.edit.multiline = multiline;
-        typing.editor.edit.follow_limit(rules, limit, &text, has_secret_name).map_err(|_| Error::InvalidReference)?;
+        typing.editor.edit.follow_limit(limit, &text, has_secret_name);
         interaction.view.sync_field_allow(identity, &mut typing.editor.edit);
         let has_tokens = self.layout.has_tokens(&self.session, instance);
         if has_tokens
