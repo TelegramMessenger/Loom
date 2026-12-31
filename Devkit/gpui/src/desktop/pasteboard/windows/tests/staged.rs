@@ -1,6 +1,6 @@
 use super::{
     super::{
-        Board, System,
+        Board, System, Turn,
         bitmap::{self, MAXIMUM_PIXELS},
         files::encode_files,
         html::encode_html,
@@ -10,14 +10,13 @@ use super::{
     },
     Fake, board, held, hold,
 };
-use std::cell::Cell;
 
 const RICH: &str = "TelegramRichTextMessagePboardType";
 const MARKS: [&str; 3] = ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"];
 const SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 fn desk<'a>(board: &'a Board<Fake>, copy: &'a mut Copy) -> Desk<'a, Fake> {
-    Desk { board, waiting: Cell::new(false), copy }
+    Desk { board, copy }
 }
 
 fn another(board: &Board<Fake>, parts: &[(&str, &[u8])]) {
@@ -203,9 +202,40 @@ fn one_copy_is_one_change_with_all_its_formats_and_falls_back_to_plain_text() {
     assert_eq!(board.sequence(), count + 1);
     board.system.state().contention = usize::MAX;
     assert!(!desk.write(&parts));
+    assert_eq!(board.turn(true), Turn::Over);
     board.system.state().contention = 0;
     assert_eq!(desk.text(STRING).as_deref(), Some("next"));
     assert!(!names(&board).contains(&"HTML Format".into()));
+}
+
+#[test]
+fn a_repeated_set_after_a_busy_turn_and_another_program_keeps_the_marks_or_is_refused() {
+    let (board, mut copy) = (board(), Copy::default());
+    let mut desk = desk(&board, &mut copy);
+    desk.declare(&[STRING, CONCEALED]);
+    assert!(desk.set(STRING, Some(b"s3cr3t!")) && marked(&board));
+    board.turn(true);
+    assert_eq!(board.turn(false), Turn::Try);
+    board.system.state().contention = usize::MAX;
+    assert!(!desk.set(STRING, Some(b"n3w s3cr3t")));
+    theirs(&board);
+    board.system.state().contention = 0;
+    assert_eq!(board.turn(false), Turn::Try);
+    assert!(desk.set(STRING, Some(b"n3w s3cr3t")));
+    assert_eq!(board.turn(false), Turn::Done);
+    assert_eq!(desk.text(STRING).as_deref(), Some("n3w s3cr3t"));
+    assert!(marked(&board));
+    board.turn(true);
+    assert_eq!(board.turn(false), Turn::Try);
+    board.system.state().contention = usize::MAX;
+    assert!(!desk.set(HTML, Some(b"<b>late</b>")));
+    theirs(&board);
+    board.system.state().contention = 0;
+    assert_eq!(board.turn(false), Turn::Try);
+    assert!(!desk.set(HTML, Some(b"<b>late</b>")));
+    assert_eq!(board.turn(false), Turn::Over);
+    assert_eq!(names(&board), ["CF_UNICODETEXT"]);
+    assert_eq!(desk.text(STRING).as_deref(), Some("theirs"));
 }
 
 #[test]
@@ -481,6 +511,7 @@ fn reads(board: &Board<Fake>) -> usize {
 
 fn refuses(board: &Board<Fake>, refused: bool) {
     board.system.state().contention = if refused { usize::MAX } else { 0 };
+    board.turn(true);
 }
 
 #[test]

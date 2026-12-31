@@ -6,7 +6,7 @@ use super::{
     types::{self, BITMAPS, CLOUD, CONCEALED, EXCLUDED, FILE_URL, FILES, HISTORY, HTML, JPEG, NARROW, PNG, STRING, UNICODE, URL},
 };
 use crate::desktop::clipboard::file_path;
-use std::{cell::Cell, sync::Arc};
+use std::sync::Arc;
 
 type Pieces = Vec<(String, Arc<[u8]>)>;
 
@@ -15,6 +15,7 @@ pub(super) struct Copy {
     owned: Option<u32>,
     pieces: Pieces,
     concealed: bool,
+    asked: bool,
 }
 
 pub(super) struct Picture<'a> {
@@ -25,7 +26,6 @@ pub(super) struct Picture<'a> {
 
 pub(super) struct Desk<'a, S: System> {
     pub(super) board: &'a Board<S>,
-    pub(super) waiting: Cell<bool>,
     pub(super) copy: &'a mut Copy,
 }
 
@@ -80,12 +80,7 @@ fn file_address(path: &str) -> Option<String> {
 
 impl<S: System> Desk<'_, S> {
     fn finish<T>(&self, attempt: impl FnOnce() -> Option<T>) -> Option<T> {
-        if self.waiting.get() {
-            return None;
-        }
-        let result = self.board.once(attempt);
-        self.waiting.set(self.board.waits());
-        result
+        self.board.once(attempt)
     }
 
     fn read(&self, format: &str) -> Option<Vec<u8>> {
@@ -150,6 +145,7 @@ impl<S: System> Desk<'_, S> {
     }
 
     fn publish(&mut self, pieces: Pieces, concealed: bool) -> bool {
+        self.copy.asked = false;
         let offered = if concealed { [pieces.clone(), marks()].concat() } else { pieces.clone() };
         let wrote = self.put(offered, None);
         self.copy.owned = wrote.then(|| self.board.sequence());
@@ -186,6 +182,7 @@ impl<S: System> Desk<'_, S> {
             return before;
         }
         let marked = self.board.formats().iter().any(|format| format == EXCLUDED);
+        self.copy.asked = false;
         self.forget(before);
         self.copy.concealed = true;
         if self.copy.owned.is_some() && !marked && self.put([self.copy.pieces.clone(), marks()].concat(), Some(before)) {
@@ -202,6 +199,7 @@ impl<S: System> Desk<'_, S> {
     }
 
     fn commit(&mut self, format: &str, data: Option<Arc<[u8]>>, marks_concealed: bool) -> bool {
+        let asked = std::mem::take(&mut self.copy.asked);
         let before = self.board.sequence();
         let only = self.copy.pieces.len() == 1 && self.copy.pieces[0].0 == format;
         let part = !self.copy.pieces.is_empty() && (data.is_none() || !only);
@@ -209,7 +207,7 @@ impl<S: System> Desk<'_, S> {
         if marks_concealed || !late {
             self.forget(before);
         }
-        let concealed = self.copy.concealed || marks_concealed;
+        let concealed = self.copy.concealed || marks_concealed || asked;
         self.copy.concealed = concealed;
         if late {
             return false;
@@ -223,6 +221,7 @@ impl<S: System> Desk<'_, S> {
         }
         let offered = if concealed { [next.clone(), marks()].concat() } else { next.clone() };
         if !self.put(offered, part.then_some(before)) {
+            self.copy.asked = concealed && self.board.waits();
             return false;
         }
         self.copy.owned = Some(self.board.sequence());

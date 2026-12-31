@@ -107,7 +107,11 @@ impl<S: System> Board<S> {
 
     pub(super) fn once<T>(&self, attempt: impl FnOnce() -> Option<T>) -> Option<T> {
         let end = match self.stage.replace(Stage::Over) {
-            Stage::Trying(end) | Stage::Busy(end) => end,
+            Stage::Busy(end) => {
+                self.stage.set(Stage::Busy(end));
+                return None;
+            }
+            Stage::Trying(end) => end,
             _ => Instant::now() + PATIENCE,
         };
         self.stage.set(Stage::Trying(end));
@@ -654,7 +658,7 @@ mod tests {
         assert_eq!(board.once(|| board.publish(contents(&[(UTF8, b"held")]), None).then_some(())), None);
         assert!(board.waits());
         assert_eq!(board.once(|| board.read(PLAIN, usize::MAX)), None);
-        assert_eq!(counts(&board).0, opens + 2);
+        assert_eq!(counts(&board).0, opens + 1);
         assert_eq!(board.turn(false), Turn::Try);
         board.system.state().busy_until = None;
         assert_eq!(board.once(|| board.read(PLAIN, usize::MAX)), Some(encoded("live")));
