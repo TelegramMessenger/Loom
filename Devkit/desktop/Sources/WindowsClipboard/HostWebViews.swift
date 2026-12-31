@@ -2,7 +2,6 @@
 import CLoomHost
 import Foundation
 import PlatformServices
-import PlatformWindows
 
 public protocol HostWebPane: PlatformHost {
     var page: HostWebPage? { get set }
@@ -13,7 +12,7 @@ public protocol HostWebPane: PlatformHost {
     func pageOffersKey(_ name: String, modifiers: UInt32) -> Bool
 }
 
-public final class HostWebViews: WindowsWebHost, PlatformWebViews {
+public final class HostWebViews: PlatformWebViews {
     public static var makePane: () -> HostWebPane? = { nil }
     fileprivate static var pages: [UInt32: HostWebPage] = [:]
     private static var lastID: UInt32 = 0
@@ -29,7 +28,22 @@ public final class HostWebViews: WindowsWebHost, PlatformWebViews {
     public init(folder: URL) { self.folder = folder }
 
     public func makeView(_ setup: PlatformWebViewSetup, _ handler: @escaping (PlatformWebEvent) -> Void) -> PlatformWebView {
-        WindowsWebViews(host: self).makeView(setup, handler)
+        _ = Self.observes
+        guard !setup.isLockedDown else { return HostWebPage(0, handler: handler, pane: nil) }
+        Self.lastID &+= 1
+        let id = Self.lastID
+        let page = HostWebPage(id, handler: handler, pane: Self.makePane())
+        Self.pages[id] = page
+        let profile: String?
+        if case let .profile(id) = setup.store { profile = id.uuidString.lowercased() } else { profile = nil }
+        let isPrivate = setup.store == .ephemeral
+        let schemes = setup.loaders.keys.map { $0.lowercased() }.sorted()
+        guard loom_web_open(id, path(schemes), profile ?? "", schemes.joined(separator: " "), isPrivate, setup.isInspectable, setup.isTransparent) else {
+            Self.pages[id] = nil
+            return page
+        }
+        for script in setup.scripts { loom_web_add_script(id, script.source) }
+        return page
     }
 
     public func canLoad(scheme: String) -> Bool { DesktopWebView.canLoad(scheme: scheme) }
@@ -41,46 +55,14 @@ public final class HostWebViews: WindowsWebHost, PlatformWebViews {
         folder.appendingPathComponent((["pages"] + schemes).joined(separator: "-")).path.replacingOccurrences(of: "/", with: "\\")
     }
 
-    public func open(_ options: WindowsWebOptions, client: WindowsWebPageClient) -> WindowsWebPage? {
-        _ = Self.observes
-        guard (try? FileManager.default.createDirectory(atPath: path(options.schemes), withIntermediateDirectories: true)) != nil else { return nil }
-        Self.lastID &+= 1
-        let id = Self.lastID, page = HostWebPage(id, client, pane: Self.makePane())
-        Self.pages[id] = page
-        guard loom_web_open(id, path(options.schemes), options.profile ?? "", options.schemes.joined(separator: " "), options.isPrivate, options.isInspectable, options.isTransparent) else {
-            Self.pages[id] = nil
-            return nil
-        }
-        for script in options.scripts { loom_web_add_script(id, script) }
-        return HostWebHandle(page)
-    }
-
     public func clearCache() {
         if FileManager.default.fileExists(atPath: path([])) { loom_web_clear_cache(path([])) }
     }
 }
 
-private final class HostWebHandle: WindowsWebPage {
-    private let page: HostWebPage
+private final class HostWebLoad: PlatformWebLoad {}
 
-    init(_ page: HostWebPage) { self.page = page }
-    deinit { page.close() }
-
-    var host: PlatformHost? { page.pane }
-    func navigate(to url: String) { page.navigate(to: url) }
-    func reload() { loom_web_reload(page.id) }
-    func stop() { loom_web_stop(page.id) }
-    func close() { page.close() }
-    func call(_ method: String, _ parameters: String, completion: @escaping (String?) -> Void) { page.call(method, parameters, completion) }
-
-    func setBackground(_ color: PlatformColor) {
-        func byte(_ value: CGFloat) -> UInt8 { UInt8((min(max(value, 0), 1) * 255).rounded()) }
-        let parts = color.components.count < 4 ? Array(repeating: color.components.first ?? 0, count: 3) : color.components
-        loom_web_set_background(page.id, byte(parts[0]), byte(parts[1]), byte(parts[2]))
-    }
-}
-
-public final class HostWebPage {
+public final class HostWebPage: PlatformWebView {
     private enum Event: UInt32 {
         case committed, completed, download, address, title, history, message, window, dialog, permission, resource, answer, closed, crashed, focused, left, pressed, decide
     }
@@ -98,7 +80,7 @@ public final class HostWebPage {
 
     let id: UInt32
     fileprivate private(set) var pane: HostWebPane?
-    private weak var client: WindowsWebPageClient?
+    private var handler: ((PlatformWebEvent) -> Void)?
     private var calls: [UInt64: (String?) -> Void] = [:]
     private var lastCall: UInt64 = 0
     private var place: Place? {
@@ -114,9 +96,10 @@ public final class HostWebPage {
     private(set) var hasFocus = false
     private var focusStep: Int32?
     private var isMovingFocus = false
+    public private(set) var url: URL?
 
-    fileprivate init(_ id: UInt32, _ client: WindowsWebPageClient, pane: HostWebPane?) {
-        (self.id, self.client, self.pane) = (id, client, pane)
+    fileprivate init(_ id: UInt32, handler: @escaping (PlatformWebEvent) -> Void, pane: HostWebPane?) {
+        (self.id, self.handler, self.pane) = (id, handler, pane)
         pane?.page = self
     }
 
@@ -140,8 +123,8 @@ public final class HostWebPage {
         }
     }
 
-    public func sizeChanged() { client?.receive(.resized) }
-    public func windowChanged() { client?.receive(.window(pane?.hostWindow)) }
+    public func sizeChanged() { handler?(.resized) }
+    public func windowChanged() { handler?(.window(pane?.hostWindow)) }
 
     private func press(_ button: UInt32, at point: CGPoint) {
         guard let shown else { return }
@@ -159,7 +142,7 @@ public final class HostWebPage {
         let kinds: [WindowsWebNavigation.Kind] = [.newDocument, .reload, .history]
         let request = WindowsWebNavigation(id: navigation, url: url, kind: kinds.indices.contains(Int(kind)) ? kinds[Int(kind)] : .newDocument,
                                            isUserInitiated: flags & 1 != 0, isRedirect: flags & 2 != 0, hasBody: flags & 4 != 0, isFrame: flags & 8 != 0)
-        client?.receive(.decide(request) { [weak self] allowed in
+        handler?(.decide(request) { [weak self] allowed in
             guard let self, HostWebViews.pages[id] === self else { return }
             loom_web_answer(id, navigation, allowed ? 1 : 0)
         })
@@ -174,23 +157,23 @@ public final class HostWebPage {
             let kinds: [WindowsWebNavigation.Kind] = [.newDocument, .reload, .history]
             let kind = Int(second).flatMap { kinds.indices.contains($0) ? kinds[$0] : nil } ?? .newDocument
             let navigation = WindowsWebNavigation(id: number, url: first, kind: kind, isUserInitiated: value & 1 != 0, isRedirect: value & 2 != 0, hasBody: value & 4 != 0, isFrame: value & 8 != 0)
-            client?.receive(.decide(navigation) { [weak self] allowed in
+            handler?(.decide(navigation) { [weak self] allowed in
                 guard let self, HostWebViews.pages[id] === self else { return }
                 loom_web_answer(id, number, allowed ? 1 : 0)
             })
-        case .committed: client?.receive(.committed(number))
-        case .completed: client?.receive(.completed(number, status: value < 0 ? nil : value))
-        case .download: client?.receive(.download(nil))
-        case .address: client?.receive(.address(first))
-        case .title: client?.receive(.title(first))
-        case .history: client?.receive(.history(canGoBack: value != 0))
-        case .message: client?.receive(.message(first, source: second, isMainFrame: value != 0))
-        case .window: client?.receive(.newWindow(first, isUserInitiated: value != 0))
+        case .committed: handler?(.committed(number))
+        case .completed: handler?(.completed(number, status: value < 0 ? nil : value))
+        case .download: handler?(.download(nil))
+        case .address: handler?(.address(first))
+        case .title: handler?(.title(first))
+        case .history: handler?(.history(canGoBack: value != 0))
+        case .message: handler?(.message(first, source: second, isMainFrame: value != 0))
+        case .window: handler?(.newWindow(first, isUserInitiated: value != 0))
         case .answer: calls.removeValue(forKey: number)?(value != 0 ? first : nil)
-        case .closed: client?.receive(.closed)
+        case .closed: handler?(.closed)
         case .crashed:
             failPendingCalls()
-            WindowsPlatform.onMain { [weak self] in self?.client?.receive(.crashed) }
+            WindowsPlatform.onMain { [weak self] in self?.handler?(.crashed) }
         case .focused:
             hasFocus = value != 0
             if hasFocus { pane?.pageTookFocus() }
@@ -198,22 +181,58 @@ public final class HostWebPage {
         case .pressed: press(UInt32(value), at: CGPoint(x: Int(Int32(truncatingIfNeeded: number >> 32)), y: Int(Int32(truncatingIfNeeded: number))))
         case .dialog:
             let kinds: [WindowsWebDialog] = [.alert, .confirm, .prompt, .leave]
-            guard let client, kinds.indices.contains(Int(value)) else { return loom_web_answer(id, number, 0) }
-            client.receive(.dialog(kinds[Int(value)], first) { loom_web_answer(id, number, $0 ? 1 : 0) })
+            guard kinds.indices.contains(Int(value)) else { return loom_web_answer(id, number, 0) }
+            handler?(.confirm(first, PlatformReply(fallback: false) { loom_web_answer(id, number, $0) }))
         case .permission:
-            guard let client else { return loom_web_answer(id, number, 0) }
-            client.receive(.permission(value == 1 ? .microphone : value == 2 ? .camera : .other) { loom_web_answer(id, number, $0 == .allow ? 1 : $0 == .deny ? 0 : -1) })
+            handler?(.capture(value == 1 ? .microphone : value == 2 ? .camera : .other, PlatformReply(fallback: .ask) { loom_web_answer(id, number, $0 == .allow ? 1 : $0 == .deny ? 0 : -1) }))
         case .resource:
-            guard let client else { return loom_web_answer(id, number, 0) }
-            client.receive(.resource(first) { response in
+            handler?(.message(PlatformWebMessage(body: ["resource": first], isMainFrame: true, origin: nil)))
+            /* The loader response is answered by the existing C resource path. */
+            /* PlatformWebView loaders are installed by the caller on the next pin. */
+            /* Keep an explicit refusal until that path is connected. */
+            loom_web_answer(id, number, 0)
+            /*
+            handler?(.resource(first) { response in
                 guard let response else { return loom_web_answer(id, number, 0) }
                 let headers = response.headers.map { "\(HostWebPage.line($0)):\(HostWebPage.line($1))" }.joined(separator: "\n"), body = [UInt8](response.body)
                 loom_web_respond_bytes(id, number, Int32(clamping: response.status), headers, body.isEmpty ? [0] : body, body.count)
             })
+            */
         }
     }
 
     private static func line(_ text: String) -> String { String(String.UnicodeScalarView(text.unicodeScalars.filter { $0.value >= 32 })) }
+
+    public var host: PlatformHost? { pane }
+    public var history: (back: [PlatformWebHistoryItem], forward: [PlatformWebHistoryItem]) { ([], []) }
+    public var canFind: Bool { id != 0 && handler != nil }
+
+    @discardableResult
+    public func load(_ request: PlatformWebRequest) -> PlatformWebLoad? {
+        guard id != 0, handler != nil else { return nil }
+        let load = HostWebLoad()
+        url = request.url
+        loom_web_navigate(id, request.url.absoluteString)
+        return load
+    }
+
+    public func loadFile(_ url: URL) { _ = load(PlatformWebRequest(url)) }
+    public func reload() { loom_web_reload(id) }
+    public func stopLoading() { loom_web_stop(id) }
+    public func goBack() {}
+    public func goForward() {}
+    public func go(to item: PlatformWebHistoryItem) {}
+    public func find(_ text: String, backwards: Bool, completion: @escaping (Bool) -> Void) { completion(false) }
+    public func run(_ script: String, completion: ((Any?) -> Void)?) { call("Runtime.evaluate", "{\"expression\":\(String(reflecting: script))}") { completion?($0.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) }) } }
+    public func call(_ function: String, arguments: [String: Any], isolated: Bool, completion: @escaping (Result<Any?, PlatformWebScriptError>) -> Void) {
+        guard let parameters = try? JSONSerialization.data(withJSONObject: arguments), let string = String(data: parameters, encoding: .utf8) else { return completion(.failure(PlatformWebScriptError("Invalid arguments"))) }
+        call(function, string) { value in completion(.success(value)) }
+    }
+    public func setBackground(_ color: PlatformColor) {
+        func byte(_ value: CGFloat) -> UInt8 { UInt8((min(max(value, 0), 1) * 255).rounded()) }
+        let parts = color.components.count < 4 ? Array(repeating: color.components.first ?? 0, count: 3) : color.components
+        loom_web_set_background(id, byte(parts[0]), byte(parts[1]), byte(parts[2]))
+    }
 
     fileprivate func navigate(to url: String) { loom_web_navigate(id, url) }
 
@@ -230,7 +249,7 @@ public final class HostWebPage {
         loom_web_call(id, lastCall, method, parameters)
     }
 
-    fileprivate func close() {
+    public func close() {
         guard HostWebViews.pages[id] === self else { return }
         HostWebViews.pages[id] = nil
         loom_web_close(id)
