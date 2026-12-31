@@ -1,7 +1,7 @@
 use crate::blocks::{Colors, LANES, Levels, colors, in_blocks, over as over_block, padded, put_over, rounded, same};
 use crate::grid::{Color, Level, color, levels, mix, times};
 use crate::runs::{Run, Runs};
-use crate::strips::{share, workers};
+use crate::strips::{AREA_PER_WORKER, share, workers};
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,7 +81,10 @@ impl Canvas {
     }
 
     pub fn is_clear(&self) -> bool {
-        self.used.rows.clone().all(|row| self.line(row, &self.used.columns).iter().all(|level| *level == [0; 4]))
+        self.used.rows.clone().all(|row| {
+            let (blocks, tail) = self.line(row, &self.used.columns).as_chunks::<LANES>();
+            blocks.iter().all(block_is_clear) && tail.iter().all(|level| *level == [0; 4])
+        })
     }
 
     fn width(&self) -> usize {
@@ -199,7 +202,31 @@ impl Canvas {
         if !coverage.is_sound() {
             return;
         }
-        self.change(&self.used.clone(), |row, first, line| {
+        let Area { columns, rows } = &self.used;
+        let width = (columns.end - columns.start) as usize;
+        let mut effort = 1;
+        if width * (rows.end - rows.start) as usize >= 2 * AREA_PER_WORKER {
+            let mut changed = 0;
+            for row in rows.clone() {
+                let kept = match coverage.row(row) {
+                    [run] if run.value == 1.0 => {
+                        let first = run.start.max(columns.start);
+                        let last = run.end.min(columns.end);
+                        (last.max(first) - first) as usize
+                    }
+                    _ => 0,
+                };
+                changed += width - kept;
+                if changed >= AREA_PER_WORKER {
+                    break;
+                }
+            }
+            if changed == 0 {
+                return;
+            }
+            effort = usize::from(changed >= AREA_PER_WORKER);
+        }
+        self.change_with(&self.used.clone(), effort, |(), row, first, line| {
             let (last, mut next) = (first + line.len() as i64, 0);
             for run in coverage.row(row) {
                 let columns = run.start.max(first)..run.end.min(last);
@@ -239,8 +266,29 @@ impl Canvas {
     pub fn cross(&mut self, old: &Self, part: f32) {
         self.change(&self.used.joined(&old.used), |row, first, line| {
             let old = old.line(row, &(first..first + line.len() as i64));
-            for (level, &old) in line.iter_mut().zip(old) {
-                *level = levels(times(mix(color(old), color(*level), part), 255.0));
+            if part == 1.0 || ((0.0..=1.0).contains(&part) && line == old) {
+                return;
+            }
+            if part == 0.0 {
+                return line.copy_from_slice(old);
+            }
+            if part == 0.5 {
+                for (to, &from) in line.as_flattened_mut().iter_mut().zip(old.as_flattened()) {
+                    *to = (u16::from(*to) + u16::from(from)).div_ceil(2) as u8;
+                }
+                return;
+            }
+            let blend = |a, b| levels(times(mix(color(a), color(b), part), 255.0));
+            for (out, input) in line.chunks_mut(LANES).zip(old.chunks(LANES)) {
+                if out.first_chunk().is_some_and(block_is_uniform) && input.first_chunk().is_some_and(block_is_uniform)
+                {
+                    let value = blend(input[0], out[0]);
+                    out.fill(value);
+                } else {
+                    for (level, &old) in out.iter_mut().zip(input) {
+                        *level = blend(old, *level);
+                    }
+                }
             }
         });
     }
@@ -674,6 +722,52 @@ mod tests {
             if source[3] > 0.0 {
                 *pixel = over(source, *pixel);
             }
+        }
+    }
+
+    #[test]
+    fn transitions_match_the_scalar_mix_for_every_byte_pair_and_flat_runs() {
+        use super::Canvas;
+        use crate::grid::{color, mix};
+
+        let mut old = Canvas::new(-3, 5, 273, 257).unwrap();
+        let mut new = old.empty();
+        for y in 0..257 {
+            for x in 0..273 {
+                let (a, b) = (y as u8, x.min(255) as u8);
+                old.pixels[y * 273 + x] = [a, a, 255 - a, a / 2];
+                new.pixels[y * 273 + x] = if y == 256 { old.pixels[y * 273 + x] } else { [b, 255 - b, a, b] };
+            }
+        }
+        old.used = old.whole.clone();
+        new.used = new.whole.clone();
+        for part in [0.0, 0.37, 0.5, 0.875, 1.0, 1.2, f32::NAN] {
+            let mut shown = new.clone();
+            shown.cross(&old, part);
+            for ((&a, &b), &actual) in old.pixels.iter().zip(&new.pixels).zip(&shown.pixels) {
+                assert_eq!(actual, levels(times(mix(color(a), color(b), part), 255.0)));
+            }
+        }
+    }
+
+    #[test]
+    fn clear_tiles_check_every_channel_in_blocks_and_short_rows() {
+        use super::{Area, Canvas, LANES};
+
+        for width in [1, LANES - 1, LANES, LANES + 1, LANES * 3 + 7] {
+            let mut canvas = Canvas::new(-13, 5, width + 12, 7).unwrap();
+            let area = Area { columns: -8..-8 + width as i64, rows: 6..10 };
+            let mut bytes = vec![0; width * 4 * 4];
+            canvas.replace_rect(&area, &bytes, width);
+            assert!(canvas.is_clear());
+            for i in 0..bytes.len() {
+                bytes[i] = 1;
+                canvas.replace_rect(&area, &bytes, width);
+                assert!(!canvas.is_clear(), "width {width}, byte {i}");
+                bytes[i] = 0;
+            }
+            canvas.replace_rect(&area, &bytes, width);
+            assert!(canvas.is_clear());
         }
     }
 

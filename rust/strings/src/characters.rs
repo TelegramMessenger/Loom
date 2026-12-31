@@ -50,6 +50,8 @@ static PLAIN: [u64; 0x800] = {
     bits = without(bits, 0x1100, 0x1200);
     bits = without(bits, 0xa960, 0xa980);
     bits = without(bits, 0xd7b0, 0xd800);
+    bits = without(bits, 0x16d63, 0x16d64);
+    bits = without(bits, 0x16d67, 0x16d6b);
     without(bits, 0x1f1e6, 0x1f200)
 };
 
@@ -129,7 +131,9 @@ fn class(c: char) -> Class {
 
 fn joins_syllable(before: char, after: char) -> bool {
     let is_leading = |c| matches!(c, '\u{1100}'..='\u{115f}' | '\u{a960}'..='\u{a97c}');
-    let is_vowel = |c| matches!(c, '\u{1160}'..='\u{11a7}' | '\u{d7b0}'..='\u{d7c6}');
+    let is_vowel = |c| {
+        matches!(c, '\u{1160}'..='\u{11a7}' | '\u{d7b0}'..='\u{d7c6}' | '\u{16d63}' | '\u{16d67}'..='\u{16d6a}')
+    };
     let is_trailing = |c| matches!(c, '\u{11a8}'..='\u{11ff}' | '\u{d7cb}'..='\u{d7fb}');
     let is_whole = |c| matches!(c, '\u{ac00}'..='\u{d7a3}');
     let is_open = |c| is_whole(c) && (u32::from(c) - 0xac00).is_multiple_of(28);
@@ -249,5 +253,60 @@ mod tests {
             }
             assert!(rest.is_empty());
         }
+    }
+}
+
+// Differences between the bundled grapheme classes and Unicode 15.1 Grapheme_Extend.
+pub(crate) fn grapheme_extend(c: char) -> bool {
+    match c as u32 {
+        0x897 => false,
+        0xcc0 => false,
+        0xcc7..=0xcc8 => false,
+        0xcca..=0xccb => false,
+        0x1715 => false,
+        0x1734 => false,
+        0x1acf..=0x1add => false,
+        0x1ae0..=0x1aeb => false,
+        0x1b3b => false,
+        0x1b3d => false,
+        0x1b43..=0x1b44 => false,
+        0x1baa => false,
+        0x1bf2..=0x1bf3 => false,
+        0x200d => false,
+        0xa953 => false,
+        0xa9c0 => false,
+        0x10d69..=0x10d6d => false,
+        0x10efa..=0x10efc => false,
+        0x111c0 => false,
+        0x11235 => false,
+        0x1134d => false,
+        0x113b8 => false,
+        0x113bb..=0x113c0 => false,
+        0x113c2 => false,
+        0x113c5 => false,
+        0x113c7..=0x113c9 => false,
+        0x113ce..=0x113d0 => false,
+        0x113d2 => false,
+        0x113e1..=0x113e2 => false,
+        0x116b6 => false,
+        0x1193d => false,
+        0x11b60 => false,
+        0x11b62..=0x11b64 => false,
+        0x11b66 => false,
+        0x11f41 => false,
+        0x11f5a => false,
+        0x1611e..=0x16129 => false,
+        0x1612d..=0x1612f => false,
+        0x16ff0..=0x16ff1 => false,
+        0x1d166 => false,
+        0x1d16d => false,
+        0x1e5ee..=0x1e5ef => false,
+        0x1e6e3 => false,
+        0x1e6e6 => false,
+        0x1e6ee..=0x1e6ef => false,
+        0x1e6f5 => false,
+        0x1f3fb..=0x1f3ff => false,
+        0x1171e => true,
+        _ => class(c) == Class::Mark,
     }
 }

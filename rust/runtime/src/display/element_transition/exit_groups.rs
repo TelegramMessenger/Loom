@@ -59,6 +59,7 @@ pub struct Source {
     parent: Host,
     carrier: Host,
     carrier_origin: [f64; 2],
+    over: Option<((u32, u64), [f64; 2])>,
     pub scales: Vec<(Range<usize>, ExitScale)>,
     pub fades: Vec<(Range<usize>, ExitOpacity)>,
     pub colors: Vec<(Range<usize>, ExitColor)>,
@@ -590,6 +591,18 @@ impl PageLayout {
         None
     }
 
+    fn drawing_around(&self, parent: u32) -> Option<u32> {
+        let tree = &self.layout.tree;
+        let (mut at, mut row) = (parent, false);
+        while !self.entrances.has_style(at) && !self.watches_leaving(at) && !self.element_needs_layer(at) && let Some(up) = tree.host(at) {
+            row |= std::iter::successors(Some(tree.n(at).parent), |&e| Some(tree.n(e).parent))
+                .take_while(|&e| e != up && e != NIL)
+                .any(|e| tree.n(e).kind == Kind::ForEach);
+            at = up;
+        }
+        row.then_some(at)
+    }
+
     #[inline(always)]
     fn owns_exit(&self, e: u32) -> bool {
         self.entrances.has_style(e) || self.leaves_alone(e) || self.watches_leaving(e)
@@ -1023,6 +1036,15 @@ impl ExitGroups {
         let lifted = if changed { self.lift(page) } else { Vec::new() };
         for source in self.memory.former.iter_mut().filter(|_| changed) {
             let moved = page.row_moves.leaving(source.id);
+            if let Some(((over, id), origin)) = source.over
+                && source.parent.is_some_and(|(parent, key)| !page.present(parent, key) && !self.active.iter().any(|entry| entry.exit.id() == key))
+                && page.present(over, id)
+            {
+                source.parent = Some((over, id));
+                if !self.is_hosted {
+                    (source.carrier, source.carrier_origin) = (source.parent, origin);
+                }
+            }
             if self.active.len() >= LIMIT
                 || moved.is_none() && page.present(source.element, source.id)
                 || self.active.iter().any(|entry| entry.exit.id() == source.id)
@@ -1974,6 +1996,7 @@ impl ExitGroups {
         let instance = page.instance(element)? as usize;
         let index = self.sources.len();
         let departure = self.memory.departure(page, element, instance, index)?;
+        let over = parent.and_then(|parent| page.drawing_around(parent)).map(|e| ((e, page.identity(e).0), self.origin(page, e)));
         let parent = parent.map(|e| (e, page.identity(e).0));
         let parent_origin = parent.map_or([0.; 2], |(parent, _)| self.origin(page, parent));
         let shown_pose = page.movers.shown_pose(element);
@@ -2033,6 +2056,7 @@ impl ExitGroups {
             parent,
             carrier,
             carrier_origin,
+            over,
             scales: Vec::new(),
             fades: Vec::new(),
             colors: Vec::new(),

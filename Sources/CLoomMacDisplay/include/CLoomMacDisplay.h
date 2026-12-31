@@ -1,6 +1,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import "LoomRustCalls.h"
 #import "LoomSceneLayer.h"
+#import "loom_text_tools.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -26,6 +27,19 @@ id LoomMacTextMedia(id ink, CGSize measured, BOOL smooth, LoomMacInlineBinding m
 id _Nullable LoomMacKeptPaint(CALayer *layer);
 id _Nullable LoomMacKeptMedia(CALayer *layer);
 id LoomMacPaintGrown(CGFloat scale, CALayerContentsGravity gravity, BOOL clips, LoomMacLayerPaint paint);
+
+// The animation of the view for a morph of a text, passed once. kind: 0 none, 1 a timing curve with the control points
+// x1, y1, x2, y2, 2 a spring, whose settle is 0 when the spring decides its own length.
+typedef struct {
+    int kind;
+    float x1, y1, x2, y2;
+    double duration, delay, mass, stiffness, damping, settle;
+} LoomMacMorphCurve;
+// Builds a morph of a text inside its container: the groups of leaving, moving and entering layers, their blur, the
+// reveal of a height that changes from revealFrom, and every layer of the plan with its animations.
+void LoomMacPlayMorph(CALayer *container, const LoomTextMorphLayer *layers, LoomTextMorphPlan plan, CGFloat revealFrom,
+                      CGImageRef _Nullable oldLetters, CGImageRef _Nullable newLetters, CGImageRef _Nullable oldText, CGImageRef _Nullable newText,
+                      NSArray *fills, LoomMacMorphCurve curve);
 
 typedef struct { double distance, bounce; uint32_t scroll; bool missing, vertical; } LoomMacSlideMove;
 typedef struct { double distance; uint32_t scroll; bool slid, render, due; } LoomMacSlideTurn;
@@ -61,7 +75,6 @@ typedef struct { double distance; uint32_t scroll; bool slid, render, due; } Loo
 - (nullable CALayer *)lastLayerOnPage:(uint64_t)page scroll:(uint32_t)scroll NS_SWIFT_NAME(lastLayer(page:scroll:));
 - (void)routePage:(uint64_t)page index:(NSUInteger)index node:(uint32_t)node ordinal:(uint32_t)ordinal NS_SWIFT_NAME(route(page:index:node:ordinal:));
 @property (nonatomic) BOOL requiresResolvedPictures;
-@property (nonatomic) BOOL providesSearchFields;
 @property (nonatomic) BOOL providesTextFields;
 @property (nonatomic, copy, nullable) CALayer *_Nullable (^resourceLayer)(LoomMacResource resource, uint64_t identity, uint32_t instance, NSString *name, CGRect frame);
 @property (nonatomic, copy, nullable) void (^glassPress)(CALayer *layer, CGFloat scale, CGFloat dx, CGFloat dy);

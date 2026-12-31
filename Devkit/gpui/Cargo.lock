@@ -3218,6 +3218,7 @@ dependencies = [
  "gpui_renderer_wgpu",
  "icu_properties",
  "icu_segmenter",
+ "idna",
  "image",
  "jiff",
  "linuxvideo",
@@ -3228,6 +3229,7 @@ dependencies = [
  "loom-compiler",
  "loom-render",
  "loom-runtime",
+ "loom-strings",
  "loom-tools",
  "loom-wire-bytes",
  "loom_media",
@@ -3407,6 +3409,9 @@ version = "0.1.0"
 [[package]]
 name = "loom-spelling"
 version = "0.1.0"
+dependencies = [
+ "loom-strings",
+]
 
 [[package]]
 name = "loom-strings"

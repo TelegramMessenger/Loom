@@ -130,6 +130,25 @@ fn a_gesture_keeps_its_part() {
 }
 
 #[test]
+fn padding_keeps_the_color_under_the_pointer_on_press_and_drag() {
+    let colors = |modifier: &str, x: f64| {
+        let source = format!(r##"
+            ZStack(alignment: .topLeading) {{
+                Rect().frame(width: 260, height: 400).onTap {{ emit("back") }}
+                ColorPicker(color: "#2481cc"){modifier}.onChange {{ emit("color", newValue) }}
+            }}"##);
+        let mut screen = Screen::open(&source, surface(260., 400.));
+        screen.down(x + 50., 30.);
+        screen.drag_to(x + 90., 20.);
+        screen.up(x + 90., 20.);
+        screen.take()
+    };
+    let plain = colors(".frame(width: 200, height: 122)", 0.);
+    assert_eq!(plain.iter().collect::<std::collections::BTreeSet<_>>().len(), 2);
+    assert_eq!(colors(".frame(width: 240, height: 122).padding(leading: 40)", 40.), plain);
+}
+
+#[test]
 fn a_drag_outside_is_clamped() {
     let mut screen = open(BLUE);
     let brightness = screen.color().brightness;
@@ -240,4 +259,28 @@ fn tiny_pickers_stay_safe() {
         assert!(seen.iter().all(|color| color.len() == 7 && color.starts_with('#')), "{seen:?}");
         assert!(seen.len() >= 2, "{seen:?}");
     }
+}
+
+#[test]
+fn a_framed_color_picker_keeps_its_disc_inside_the_hue_plane() {
+    for (width, height) in [(350., 122.), (350., 60.), (30., 122.), (84., 41.)] {
+        for color in ["#ff0000", "#2481cc", "#ffffff"] {
+            let screen = picker(color, true, width, height);
+            let [_, (disc, _)] = &screen.fills()[..] else { panic!("no picker disc") };
+            let disc = disc.frame;
+            assert!(disc.width > 0. && disc.height > 0. && disc.x >= 0. && disc.y >= 0.
+                && disc.x + disc.width <= width && disc.y + disc.height <= height - 40.,
+                "{width}x{height} {color}: {disc:?}");
+            if width == 350. && height == 122. {
+                assert_eq!((disc.width, disc.height), (39., 39.));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_short_color_picker_does_not_paint_its_disc_over_the_brightness_row() {
+    let mut screen = picker("#ff0000", true, 350., 60.);
+    let picture = screen.picture();
+    assert_eq!(picture.pixels[30 * picture.width + 19], [255, 255, 255, 255]);
 }

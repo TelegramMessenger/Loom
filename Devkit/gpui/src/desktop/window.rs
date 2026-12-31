@@ -88,9 +88,15 @@ const SOON: f64 = 0.02;
 const SOFTWARE_PACE: f64 = 1. / 30.;
 const UNDRAWN: Duration = Duration::from_secs(2);
 
+static IDENTITY: Mutex<Option<String>> = Mutex::new(None);
+
+#[cfg(target_os = "linux")]
+pub(super) fn identity() -> Option<String> {
+    IDENTITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
 thread_local! {
     static ATTEND: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
-    static IDENTITY: RefCell<Option<String>> = const { RefCell::new(None) };
     #[cfg(target_os = "windows")]
     static SHADERS: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     #[cfg(target_os = "windows")]
@@ -2564,7 +2570,7 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     wm::apply(pane, window);
     surface::opened();
     surface::set_visible(window.is_visible());
-    if let Some(id) = IDENTITY.with_borrow(Option::clone) {
+    if let Some(id) = IDENTITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone() {
         window.set_app_id(&id);
     }
     let focus = cx.focus_handle();
@@ -2664,13 +2670,15 @@ fn attend() {
     if let Some(work) = ATTEND.get() {
         panes::enter_front();
         work();
+        #[cfg(target_os = "linux")]
+        super::search::attend();
         panes::share_requests();
     }
 }
 
 #[ffi_export]
 pub fn loom_host_identify(id: char_p::Ref<'_>) {
-    IDENTITY.set(Some(id.to_str().to_owned()));
+    *IDENTITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id.to_str().to_owned());
 }
 
 #[cfg(target_os = "windows")]
@@ -3359,7 +3367,6 @@ pub fn loom_host_low_memory(low: extern "C" fn()) {
     LOW_MEMORY.with_borrow_mut(|heard| heard.push(low));
 }
 
-#[ffi_export]
 pub fn loom_host_activate() {
     activate(stay::comes_back(panes::current() == stay::MAIN));
 }
@@ -3434,7 +3441,6 @@ pub fn loom_host_link(seconds: f64) {
 }
 
 #[cfg(feature = "capture")]
-#[ffi_export]
 pub fn loom_host_on_tick(tick: extern "C" fn() -> f64) {
     TICK.set(Some(tick));
 }

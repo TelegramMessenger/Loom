@@ -148,8 +148,8 @@ public final class LoomClusterLine: LoomLineGeometry {
             var levels = [Int](repeating: 0, count: readings.isEmpty ? 0 : room)
             var moved = tabs ? Array(clusters.prefix(room)) : []
             var placed = [LoomPlacedGlyph](repeating: LoomPlacedGlyph(), count: draws ? room : 0)
-            let found = loom_label_line(clusters, clusters.count, nil, 0, -1, readings, readings.count, NSMaxRange(range), range.location, 0, false,
-                                        range.length, 0, &levels, levels.count, &moved, moved.count, &placed, placed.count)
+            let found = loom_label_line(clusters, clusters.count, nil, 0, readings, readings.count, NSMaxRange(range), LoomLineQuestion(start: range.location, width: 0, count: range.length, covered: 0, limit: 0, wraps: false, exact: true, reshaped: false),
+                                        &levels, levels.count, &moved, moved.count, &placed, placed.count)
             LoomClusterLine.trim(&levels, to: found.count)
             LoomClusterLine.trim(&moved, to: found.count)
             LoomClusterLine.trim(&placed, to: found.count)
@@ -256,11 +256,9 @@ public final class LoomClusterLine: LoomLineGeometry {
 
     func fitted(in width: CGFloat, reserve: CGFloat = 0, truncation: LoomTextTruncation, measuring: Bool = false, token: () -> LoomClusterLine,
                 unfitted: (LoomClusterLine) -> LoomClusterLine?) -> LoomClusterLine? {
-        let ink = Double(metrics.inkWidth), room = width - reserve
-        guard loom_label_last(ink, Double(width), Double(room), 0) != LOOM_LABEL_FITS else { return self }
-        let mark = token()
-        guard loom_label_last(ink, Double(width), Double(room), Double(mark.metrics.width)) != LOOM_LABEL_MARK_ONLY else { return unfitted(mark) }
-        return cut(to: room, truncation: truncation, mark: mark, measuring: measuring)
+        guard metrics.inkWidth > width else { return self }
+        let mark = token(), room = width - reserve
+        return mark.metrics.width > room ? unfitted(mark) : cut(to: room, truncation: truncation, mark: mark, measuring: measuring)
     }
 
     func truncated(maxWidth: CGFloat, reserve: CGFloat, truncation: LoomTextTruncation, token: () -> LoomClusterLine) -> (line: LoomClusterLine, truncated: Bool) {
@@ -420,19 +418,24 @@ public struct LoomClusterBreaker {
     }
 
     private func breakLine(at start: Int, width: CGFloat, wraps: Bool) -> LoomLabelLine {
-        var shaped: [LoomClusterLine.Cluster] = [], covered = -1, limit = clusters.count
+        var question = LoomLineQuestion(start: start, width: width, count: 0, covered: 0, limit: 0, wraps: wraps, exact: false, reshaped: false)
+        var shaped: [LoomClusterLine.Cluster] = []
         while true {
-            let found = loom_label_line(clusters, clusters.count, shaped, shaped.count, covered, parts, parts.count, length, start, width, wraps,
-                                        -1, limit, nil, 0, nil, 0, nil, 0)
+            let found = loom_label_line(clusters, clusters.count, shaped, shaped.count, parts, parts.count, length, question, nil, 0, nil, 0, nil, 0)
             guard found.reshape else { return found }
             shaped = text.clusters(in: NSRange(location: start, length: found.length), source: source)
-            (covered, limit) = (found.length, found.end)
+            (question.reshaped, question.covered, question.limit) = (true, found.length, found.end)
         }
     }
 
     public func widths(keeping lines: [NSRange], at width: CGFloat) -> Range<CGFloat>? {
-        let bounds = loom_cluster_widths(clusters, clusters.count, lines.first?.location ?? 0, lines.map(NSMaxRange), lines.count, Double(width))
-        return bounds.lower < bounds.upper ? CGFloat(bounds.lower)..<CGFloat(bounds.upper) : nil
+        var lower = Double.leastNonzeroMagnitude, upper = Double.infinity
+        for line in lines {
+            let question = LoomLineQuestion(start: line.location, width: width == 0 ? .leastNonzeroMagnitude : width, count: line.length, covered: 0, limit: 0, wraps: false, exact: true, reshaped: false)
+            let kept = loom_label_line(clusters, clusters.count, nil, 0, parts, parts.count, length, question, nil, 0, nil, 0, nil, 0).keeps
+            (lower, upper) = (max(lower, kept.lower), min(upper, kept.upper))
+        }
+        return lower < upper ? CGFloat(lower)..<CGFloat(upper) : nil
     }
 
     public func size(_ size: CGFloat, width: CGFloat, keeping lines: [(range: NSRange, inset: CGFloat, room: CGFloat?)]) -> CGFloat {

@@ -144,7 +144,7 @@ fn wait(time: f64) -> f64 {
 extern "C" fn mark_again(part: u32, elapsed: f64) -> f64 {
     let (_, x, y) = MARKS.with_borrow(|marks| *marks.iter().find(|mark| mark.0 == part).unwrap());
     let time = LAST.get() + elapsed;
-    assert!(!loom_path_cycle(COLORS.as_slice().into(), time, EVERY));
+    assert!(!path_cycle_at(&COLORS, time, EVERY));
     mark(x, y, time);
     wait(time)
 }
@@ -167,7 +167,7 @@ fn wheel(x: f32, y: f32, time: f64, every: f64, colors: &[u32]) {
         loom_path_begin();
         loom_path_move(x + 7. * first as f32, y);
         loom_path_line(x + 7. * first as f32 + 3., y + 14.);
-        PLAYED.set(PLAYED.get() & loom_path_cycle(ring[first..][..colors.len()].into(), time, every));
+        PLAYED.set(PLAYED.get() & path_cycle_at(&ring[first..][..colors.len()], time, every));
         loom_path_stroke(ring[first + turn], 3.3, 1, 1);
     }
 }
@@ -413,7 +413,7 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
             loom_path_begin();
             loom_path_move(10., 10.);
             loom_path_line(30., 30.);
-            PLAYED.set(loom_path_cycle(COLORS.as_slice().into(), time, EVERY));
+            PLAYED.set(path_cycle_at(&COLORS, time, EVERY));
             let turn = (time / EVERY).floor().rem_euclid(COLORS.len() as f64) as usize;
             loom_path_stroke(COLORS[turn] & 0xffffff00 | 0x40, 3.3, 1, 1);
         }
@@ -2716,7 +2716,7 @@ fn a_turning_part_leaves_the_pictures_of_its_page_and_none_of_its_own() {
         assert!(!still.is_empty() && still.iter().all(|picture| !fresh.contains(picture)), "{look:?}: {fresh:?}, {still:?}");
         stand.change(&page(20.));
         let staged = STAGED.get();
-        let mut most = [0; 34];
+        let mut most = [0; 32];
         for step in 1..=1000 {
             stand.pass(moment(step));
             let things = cached_things();
@@ -3448,6 +3448,36 @@ fn a_loop_in_a_row_prepared_below_the_view_starts_when_it_comes_in() {
             assert_eq!(shows_loop(stand), is_in_view, "after {distance}");
         }
     });
+}
+
+#[test]
+fn stationary_strips_pause_offscreen_arcs_and_particles_until_they_return() {
+    use loom_render::presentation::Motion;
+    let _guard = exclusive();
+    for document in [ARC, SMALL_DOTS] {
+        let mut stand = PageStand::new(Page { document, ..PAGE }, 1.);
+        for tick in 1..=90 { emoji_tick(&mut stand, tick); }
+        let last = SHOWN.with_borrow(|s| s.as_ref().unwrap().scene.len() as usize);
+        let hold = |position| release_scroll(ScrollBand {
+            generation: 7, items: 2..last, viewport: rect(0., 0., 120., 90.), prepared: 0. ..=180.,
+            origin: 0., motion: Motion::hold(10., position).unwrap(),
+        });
+        assert!(next_turn().or_else(next_look).is_some());
+        assert!(hold(160.));
+        assert!(scroll_sample(7).unwrap().finished);
+        assert_eq!((next_turn(), next_look()), (None, None));
+        assert_eq!(paints_in_a_second(&mut stand.0, 91), (0, 0));
+        assert!(hold(0.));
+        assert!(next_turn().or_else(next_look).is_some_and(|at| at <= 12.));
+        stand.0.cx.update_window(stand.0.window, |_, window, cx| settle(window, cx)).unwrap();
+        let before = stand.0.painted();
+        emoji_tick(&mut stand, 181);
+        assert_eq!(stand.0.painted(), (before.0, before.1 + 1));
+        let revealed = stand.0.pixels();
+        assert!(next_turn().or_else(next_look).is_some_and(|at| at > 12.));
+        stand.0.repaint();
+        assert!(stand.0.pixels() == revealed);
+    }
 }
 
 #[test]
