@@ -9,7 +9,6 @@ use loom_tools::{
         models::read_models,
         options::{self, Button, Options, Step, USAGE},
     },
-    json,
     protocol::Fields,
     runner::{
         answers::{self, Cursors, Reply},
