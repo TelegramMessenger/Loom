@@ -517,7 +517,8 @@ fn a_picture_is_read_from_its_own_copy_and_only_in_its_first_format() {
     assert!(desk.has_picture() && !desk.has_text());
     assert_eq!(desk.bitmap(), None);
     assert_eq!(desk.data(PNG), Some(vec![1]));
-    assert_eq!(board.system.state().asked, [board.format("PNG").unwrap()]);
+    let png = board.format("PNG").unwrap();
+    assert_eq!(board.system.state().asked, [png]);
     let before = reads(&board);
     board.system.state().changes_when_read = true;
     assert_eq!(desk.data(PNG), None);
