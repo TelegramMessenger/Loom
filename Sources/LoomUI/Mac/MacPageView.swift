@@ -1287,7 +1287,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
     @objc private func ignoreSpelling(_ item: NSMenuItem) { keep(item) { NSSpellChecker.shared.ignoreWord($0, inSpellDocumentWithTag: Self.spellDocument) } }
     @objc private func learnSpelling(_ item: NSMenuItem) { keep(item) { NSSpellChecker.shared.learnWord($0) } }
     private func switchItems() -> [NSMenuItem] {
-        guard let switches = LoomPageChecking.app?.read(), shownText(around: NSRange(location: 0, length: 0)) != nil else { return [] }
+        guard shownText(around: NSRange(location: 0, length: 0)) != nil, let switches = LoomPageChecking.app?.read() else { return [] }
         return LoomPageChecking.menu.enumerated().map { index, entry in
             let item = NSMenuItem(title: LoomTextKitEditor.stockTitle(entry.action, entry.title), action: #selector(toggleChecking(_:)), keyEquivalent: "")
             (item.target, item.tag, item.state) = (self, index, switches[keyPath: entry.isOn] ? .on : .off)
