@@ -1725,7 +1725,7 @@ impl Codegen<'_> {
         }
         let inner = self.action_scope(key, scope);
         let base = inner.local_count();
-        let inner = if key == PropKey::OnHover { inner } else { scope.child() };
+        let inner = if matches!(key, PropKey::OnHover | PropKey::OnDrag) { inner } else { scope.child() };
         for (i, name) in point_names.iter().enumerate() {
             if free.contains(*name) {
                 inner.set_local(name, base + i as i32);
@@ -1737,6 +1737,8 @@ impl Codegen<'_> {
                     super::modifiers::modifiers_type()
                 } else if *name == "segment" {
                     LoomType::Named("int".into())
+                } else if *name == "button" {
+                    LoomType::Named("string".into())
                 } else {
                     LoomType::Named("double".into())
                 };
@@ -1749,6 +1751,7 @@ impl Codegen<'_> {
         let point = match key {
             PropKey::OnMenu => PropKey::MenuPoint,
             PropKey::OnHover => PropKey::HoverPoint,
+            PropKey::OnDrag => PropKey::DragButton,
             _ => PropKey::TapPoint,
         };
         props.push(Prop::new(point, PropValue::Constant(Value::Bool(true))));

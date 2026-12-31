@@ -4983,6 +4983,8 @@ mod chart_tests;
 #[cfg(test)]
 mod pager_tests;
 #[cfg(test)]
+mod gesture_tests;
+#[cfg(test)]
 mod slanted_views;
 #[cfg(test)]
 mod waves_and_shakes;

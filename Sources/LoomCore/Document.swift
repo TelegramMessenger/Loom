@@ -58,7 +58,6 @@ public enum NodeKind: UInt8, CaseIterable {
 
     private static let kinds = (UInt8.min...UInt8.max).map(loom_style_kind_flags)
     var traits: UInt16 { Self.kinds[Int(rawValue)] }
-    var hasCursor: Bool { traits & 4096 != 0 }
     var mirrorsControl: Bool { traits & 128 != 0 }
     public var isTransparent: Bool { traits & 1 != 0 }
     public var isFieldInput: Bool { traits & 2 != 0 }
@@ -375,6 +374,7 @@ public enum PropKey: UInt16, CaseIterable {
     case contentType = 291
     case rowPin = 292
     case scrollPath = 293
+    case dragButton = 294
 
     public static func named(_ name: String) -> PropKey? {
         PropKey(rawValue: loom_style_property(name, name.utf8.count))

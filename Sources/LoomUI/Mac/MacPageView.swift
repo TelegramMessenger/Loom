@@ -1117,6 +1117,9 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         defer { menuEvent = nil }
         if !opensTextMenu(event), !pointer(15, event, []) { super.rightMouseDown(with: event) }
     }
+    package override func rightMouseDragged(with event: NSEvent) { if !rightDrag(18, event) { super.rightMouseDragged(with: event) } }
+    package override func rightMouseUp(with event: NSEvent) { if !rightDrag(19, event) { super.rightMouseUp(with: event) } }
+    private func rightDrag(_ kind: Int, _ event: NSEvent) -> Bool { pointer(kind, event, [.double(dragThreshold), .int(Int(event.modifierFlags.rawValue))]) }
     private func shownText(_ instance: Int) -> TextBox? {
         var unused: UInt8 = 0, style = Style()
         guard let page = session.handle, let bytes = try? loom_page_element_into(page.id, UInt32(instance), &unused, 0).bytes() else { return nil }

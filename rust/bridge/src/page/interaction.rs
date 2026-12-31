@@ -1161,6 +1161,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
             amount: scalar(amount)?,
         },
         &[Input::Int(control::DRAG_BEGIN), x, y] => Control::DragBegin { point: point(x, y)? },
+        &[Input::Int(control::DRAG_BEGIN), x, y, Input::Bool(true)] => Control::RightDragBegin { point: point(x, y)? },
         &[Input::Int(control::DRAG_MOVE), x, y, threshold, modifiers] => Control::DragMove {
             point: point(x, y)?,
             threshold: scalar(threshold)?,
