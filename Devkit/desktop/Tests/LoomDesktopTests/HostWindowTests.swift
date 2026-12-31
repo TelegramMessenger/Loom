@@ -1,4 +1,5 @@
 import LoomCompiler
+import LoomCore
 import XCTest
 @testable import LoomDesktop
 @testable import LoomRenderer
@@ -165,17 +166,17 @@ final class HostWindowTests: DocumentsCase {
             for m in slice(rows, 0, 20) key m.id {
                 Rect().frame(width: m.w, height: 32).margin(leading: 200, top: 100).flightTarget("send", hold: 0.3).onFlight { arrival = mergeRecord(landing, ["k": m.id]) }
             }
-            Rect().frame(width: 120, height: 40).cornerRadius(8).margin(leading: 20, top: 500).flightSource("send")
+            Rect().frame(width: 120, height: 40).cornerRadius(8).margin(leading: 20, top: 200).flightSource("send")
                 .onTap { emit("launchFlight", "send", ["parks": true]); rows = rows + [["id": 7, "w": 140]] }.id("send")
-            Rect().frame(width: 40, height: 40).margin(leading: 20, top: 560).onTap { emit("launchFlight", "send", ["timeout": 5]) }.id("wait")
-            Rect().frame(width: 40, height: 40).margin(leading: 80, top: 560).onTap { emit("launchFlight", "missing") }.id("miss")
+            Rect().frame(width: 40, height: 40).margin(leading: 20, top: 250).onTap { emit("launchFlight", "send", ["timeout": 5]) }.id("wait")
+            Rect().frame(width: 40, height: 40).margin(leading: 80, top: 250).onTap { emit("launchFlight", "missing") }.id("miss")
         }.fillWidth().fillHeight()
         """)
         try start()
         try tap("miss")
         XCTAssertNil(page?.flights)
         try tap("send")
-        XCTAssertEqual(landing(page, "k", "x", "y", "w", "h", "r"), [7, -180, 400, 120, 40, 8])
+        XCTAssertEqual(landing(page, "k", "x", "y", "w", "h", "r"), [7, -180, 100, 120, 40, 8])
         XCTAssertEqual(page?.isFlightLanding("send"), true)
         draw(after: 0.4)
         XCTAssertEqual(page?.isFlightLanding("send"), false)
