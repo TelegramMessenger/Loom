@@ -77,8 +77,7 @@ public class LoomTextEditor: NSObject {
     var anchor = 0
     var head = 0
     var verticalGoal: CGPoint?
-    var openGroup: EditKind?
-    var lastEditLocation: Int?
+    var openGroup: LoomEditRun?
     var composition: Composition?
     var focused = false
     var isInKeyWindow = true {
@@ -131,7 +130,7 @@ public class LoomTextEditor: NSObject {
         blinkTimer?.invalidate()
         bounceTimer?.invalidate()
         history.removeActions(of: self)
-        closeUndoGroup()
+        breakUndoCoalescing()
         for stack in sharedHistories.live { stack.removeActions(of: self) }
     }
 
@@ -239,7 +238,7 @@ public class LoomTextEditor: NSObject {
             _ = edit(.other, replacing: NSRange(location: 0, length: length), with: text, checks: false)
             return
         }
-        closeUndoGroup()
+        breakUndoCoalescing()
         history.removeAllActions()
         mutateText { lines.setText(text) }
         setSelection(NSRange(location: length, length: 0), user: false)
@@ -304,19 +303,23 @@ public class LoomTextEditor: NSObject {
         select(range)
     }
 
-    func allowsAction(_ name: String) -> Bool? {
-        switch name {
-        case "copy:": return selection.length > 0
-        case "cut:", "delete:": return isEditable && selection.length > 0
-        case "paste:", "pasteAsPlainText:": return isEditable && canPaste
-        case "undo:": return isEditable && history.canUndo
-        case "redo:": return isEditable && history.canRedo
-        case "selectAll:": return length > 0
-        case "toggleBoldface:", "toggleItalics:", "toggleUnderline:": return false
-        default:
-            return TextCheckingCommand(name)?.isAllowed(isEditable: isEditable, textLength: length)
-                ?? TextEditorMenuPolicy.allowsCommand(name, isEditable: isEditable, textLength: length, isSpeaking: isSpeaking)
+    func command(_ name: String) -> LoomEditorDecision {
+        loom_editor_decide(name, name.utf8.count, isEditable, length, anchor != head)
+    }
+
+    func validation(_ name: String) -> (allowed: Bool?, toggle: Bool?) {
+        let decision = command(name)
+        let allowed: Bool?
+        switch decision.permission {
+        case LOOM_EDITOR_ALLOW: allowed = true
+        case LOOM_EDITOR_DENY: allowed = false
+        case LOOM_EDITOR_PASTE: allowed = canPaste
+        case LOOM_EDITOR_UNDO: allowed = history.canUndo
+        case LOOM_EDITOR_REDO: allowed = history.canRedo
+        case LOOM_EDITOR_SPEAKING: allowed = isSpeaking
+        default: allowed = nil
         }
+        return (allowed, Self.setting(decision.checking).map { self[keyPath: $0] })
     }
 
     func performAction(_ name: String, sender: Any?) -> Bool {
@@ -338,7 +341,7 @@ public class LoomTextEditor: NSObject {
         case "undo:", "redo:":
             guard isEditable else { return false }
             unmark()
-            closeUndoGroup()
+            breakUndoCoalescing()
             let undoes = name == "undo:"
             guard undoes ? history.canUndo : history.canRedo else { return false }
             if undoes { history.undo() } else { history.redo() }
@@ -373,8 +376,8 @@ public class LoomTextEditor: NSObject {
         var range = selection
         if range.length == 0 {
             guard !selectionOnly else { return wasMarked }
-            guard let erased = lines.erased(name, from: pose), erased.length > 0 else { return true }
-            range = erased
+            guard let erased = lines.target(name, from: pose), erased.head > erased.anchor else { return true }
+            range = NSRange(erased.anchor..<erased.head)
         }
         let before = editState, empty = NSAttributedString(string: "")
         guard shouldChangeText?(range, empty) != false, isEditable, editState == before else { return true }
@@ -386,15 +389,15 @@ public class LoomTextEditor: NSObject {
     func edit(_ kind: EditKind, replacing range: NSRange, with text: NSAttributedString, checks: Bool) -> Bool {
         guard isEditable else { return false }
         if checks, let shouldChangeText, !shouldChangeText(range, text) { return false }
-        if !groupsEdits, !loom_history_continues(kind.rawValue, openGroup?.rawValue ?? 0, lastEditLocation ?? -1, range.location, range.length, text.length == 0) {
-            closeUndoGroup()
+        let step = groupsEdits ? nil : loom_history_edit(openGroup ?? .init(), kind.rawValue, range.location, range.length, text.length)
+        if step?.begin == true {
+            breakUndoCoalescing()
             history.beginUndoGrouping()
-            openGroup = kind
         }
+        openGroup = step?.run
         change(range, to: text)
-        lastEditLocation = range.location + text.length
         upstreamIndex = nil
-        if kind == .other, !groupsEdits { closeUndoGroup() }
+        if step?.finish == true { breakUndoCoalescing() }
         anchor = range.location + text.length
         head = anchor
         verticalGoal = nil
@@ -417,7 +420,6 @@ public class LoomTextEditor: NSObject {
     func applyHistory(range: NSRange, text: NSAttributedString, selection: NSRange) {
         change(range, to: text)
         openGroup = nil
-        lastEditLocation = nil
         anchor = selection.location
         head = NSMaxRange(selection)
         verticalGoal = nil
@@ -426,17 +428,14 @@ public class LoomTextEditor: NSObject {
         selectionDidChange()
     }
 
-    public func breakUndoCoalescing() { closeUndoGroup() }
-
-    func closeUndoGroup() {
-        let wasOpen = openGroup != nil
+    public func breakUndoCoalescing() {
+        guard openGroup != nil else { return }
         openGroup = nil
-        lastEditLocation = nil
-        if wasOpen, history.groupingLevel > 0 { history.endUndoGrouping() }
+        if history.groupingLevel > 0 { history.endUndoGrouping() }
     }
 
     func editAsOneStep(_ body: () -> Bool) -> Bool {
-        closeUndoGroup()
+        breakUndoCoalescing()
         history.beginUndoGrouping()
         groupsEdits = true
         let result = body()

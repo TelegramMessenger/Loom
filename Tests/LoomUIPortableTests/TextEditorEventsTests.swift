@@ -1,6 +1,7 @@
 #if canImport(AppKit) && !LOOM_PORTABLE
 import AppKit
 #endif
+import CLoomBridge
 import Foundation
 import LoomCore
 @testable import LoomUI
@@ -13,11 +14,11 @@ final class TextEditorEventsTests: XCTestCase {
         var history: Int
         var scroll: CGFloat
         var changes: [(range: NSRange, text: String)]
-        var selection: TextEditorPose
+        var selection: LoomEditorPose
         var caret: CGRect?
         var line: CGRect
         var used: CGRect
-        var hits: [(point: CGPoint, hit: TextEditorHit)]
+        var hits: [(point: CGPoint, hit: LoomEditorHit)]
     }
 
     private struct Round {
@@ -35,21 +36,20 @@ final class TextEditorEventsTests: XCTestCase {
             turnsWithLines.contains(where: name.hasPrefix) || (name.hasPrefix("moveLeft") || name.hasPrefix("moveRight")) && text.string.unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript)
         }
 
-        override func moved(_ name: String, from pose: TextEditorPose, height: CGFloat) -> TextEditorPose? {
-            guard let own = super.moved(name, from: pose, height: height) else { return nil }
+        override func target(_ name: String, from pose: LoomEditorPose, height: CGFloat?) -> LoomEditorPose? {
+            if height == nil, isRecorded(name) {
+                let length = step?.changes.reduce(0) { $0 + $1.range.length - $1.text.utf16.count } ?? 0
+                guard length > 0 else { return nil }
+                return .init(anchor: pose.head, head: pose.head + length, isUpstream: false, hasGoal: false, x: 0, y: 0)
+            }
+            guard let own = super.target(name, from: pose, height: height) else { return nil }
             return isRecorded(name) ? step?.selection : own
         }
 
-        override func erased(_ name: String, from pose: TextEditorPose) -> NSRange? {
-            guard isRecorded(name) else { return super.erased(name, from: pose) }
-            let length = step?.changes.reduce(0) { $0 + $1.range.length - $1.text.utf16.count } ?? 0
-            return length > 0 ? NSRange(location: pose.head, length: length) : nil
-        }
-
-        override func hit(_ point: CGPoint) -> TextEditorHit {
+        override func hit(_ point: CGPoint) -> LoomEditorHit {
             if let known = step?.hits.first(where: { abs($0.point.x - point.x) < 0.01 && abs($0.point.y - point.y) < 0.01 }) { return known.hit }
             wrong.append("nothing was asked at \(point)")
-            return TextEditorHit()
+            return LoomEditorHit()
         }
 
         override var used: CGRect { step?.used ?? super.used }
@@ -114,14 +114,14 @@ final class TextEditorEventsTests: XCTestCase {
                 let span = NSRange(location: Int(parts[at]) ?? 0, length: Int(parts[at + 1]) ?? 0)
                 changes.append((span, parts[at + 2] == "\\e" ? "" : plain(parts[at + 2])))
             }
-            let pose = TextEditorPose(anchor: Int(to[0]), head: Int(to[1]), isUpstream: to[2] != 0)
+            let pose = LoomEditorPose(anchor: Int(to[0]), head: Int(to[1]), isUpstream: to[2] != 0, hasGoal: false, x: 0, y: 0)
             let line = CGRect(x: 0, y: caret[caret.count - 2], width: 0, height: caret[caret.count - 1])
             var step = Step(event: [event[0], plain(event[1])], history: Int(event[3]) ?? 0, scroll: numbers(event[4])[0], changes: changes, selection: pose, line: line, used: used, hits: [])
             if caret.count == 3 { step.caret = CGRect(x: caret[0], y: caret[1], width: 1, height: caret[2]) }
             if !event[2].isEmpty { step.marked = range(numbers(event[2])) }
             for press in place.dropFirst(8).map(numbers) where press.count == 5 {
                 let index = Int(press[2]), character = Int(press[4])
-                step.hits.append((CGPoint(x: press[0], y: press[1]), TextEditorHit(index: index, character: character, letter: character, nearest: index, isUpstream: press[3] != 0)))
+                step.hits.append((CGPoint(x: press[0], y: press[1]), LoomEditorHit(index: index, character: character, letter: character, nearest: index, isUpstream: press[3] != 0)))
             }
             rounds[rounds.count - 1].steps.append(step)
         }

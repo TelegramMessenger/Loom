@@ -20,18 +20,16 @@ typedef struct {
     size_t destination, source, start, length;
     bool grouped, erase, restore, finished, accepted;
 } LoomDropTransfer;
-LoomDropOffer loom_drop_local(uint32_t flags);
 LoomDragOffer loom_drag_offer(bool within, bool editable);
-uint8_t loom_drop_action(bool copy, bool move, bool generic, bool same);
-bool loom_drop_inside(size_t index, intptr_t start, size_t count);
-intptr_t loom_drop_target(size_t index, intptr_t start, size_t count, bool same);
+typedef struct { bool caret; uint8_t action; } LoomDropHover;
+LoomDropHover loom_drop_hover(size_t index, intptr_t start, size_t count, bool same, LoomDropOffer offer, bool local, uint32_t flags);
 bool loom_drop_removed(intptr_t start, size_t count, bool moved, size_t length);
 typedef struct {
     intptr_t anchor, head, caret, press;
     LoomCheckingRange marked, saved, dragged, pending, replacement;
 } LoomEditorPositions;
 LoomEditorPositions loom_editor_follow(LoomEditorPositions positions, intptr_t delta, intptr_t length, intptr_t original, bool external);
-LoomDropTransfer loom_drop_begin(size_t index, intptr_t start, size_t count, bool moving, size_t length);
+LoomDropTransfer loom_drop_begin(size_t index, intptr_t start, size_t count, bool same, bool moving, size_t length);
 LoomDropTransfer loom_drop_reply(LoomDropTransfer step, bool accepted);
 bool loom_text_service(bool sends, bool send_ok, bool returns, bool return_ok, bool selected, bool editable);
 
@@ -229,7 +227,9 @@ typedef struct {
     uint64_t text;
     size_t bytes;
 } LoomHistoryState;
-bool loom_history_continues(uint8_t kind, uint8_t prior, intptr_t end, size_t start, size_t length, bool empty);
+typedef struct { size_t end; bool typing, deleting; } LoomEditRun;
+typedef struct { LoomEditRun run; bool begin, finish; } LoomEditStep;
+LoomEditStep loom_history_edit(LoomEditRun run, uint8_t kind, size_t start, size_t length, size_t inserted);
 LoomHistoryState loom_history_group(uint64_t id, size_t limit, bool begin);
 LoomHistoryState loom_history_add(uint64_t id, size_t limit, uint64_t owner, uint64_t action, LoomHistoryEdit edit,
                                   const char *_Nullable text, size_t bytes, const size_t *_Nonnull runs, size_t count);
@@ -282,7 +282,16 @@ LoomBridgeAnswer loom_field_text_runs(const uint8_t *_Nullable text, size_t leng
 typedef struct { size_t start, end; bool updateTyping; } LoomEditorSelection;
 size_t loom_editor_guess_count(size_t count);
 size_t loom_editor_run_end(size_t start, size_t prefix);
-int8_t loom_editor_allows(const uint8_t *_Nullable name, size_t length, bool editable, size_t textLength, bool speaking);
+typedef enum {
+    LOOM_EDITOR_PASS, LOOM_EDITOR_DENY, LOOM_EDITOR_ALLOW, LOOM_EDITOR_PASTE, LOOM_EDITOR_UNDO, LOOM_EDITOR_REDO, LOOM_EDITOR_SPEAKING
+} LoomEditorPermission;
+typedef enum {
+    LOOM_CHECK_OTHER, LOOM_CHECK_NEXT, LOOM_CHECK_PANEL, LOOM_CHECK_IGNORE, LOOM_CHECK_LEARN, LOOM_CHECK_CHANGE,
+    LOOM_CHECK_SPELLING, LOOM_CHECK_GRAMMAR, LOOM_CHECK_CORRECTION, LOOM_CHECK_QUOTES, LOOM_CHECK_DASHES,
+    LOOM_CHECK_REPLACEMENT, LOOM_CHECK_SMART, LOOM_CHECK_LINKS, LOOM_CHECK_DETECTORS
+} LoomEditorChecking;
+typedef struct { LoomEditorPermission permission; LoomEditorChecking checking; } LoomEditorDecision;
+LoomEditorDecision loom_editor_decide(const char *_Nonnull name, size_t length, bool editable, size_t textLength, bool selected);
 bool loom_editor_valid_lookup(const uint8_t *_Nullable text, size_t length);
 size_t loom_editor_replacement_order(const size_t *_Nullable pairs, size_t count, size_t scopeStart, size_t scopeLength, uint32_t *_Nullable out);
 LoomEditorSelection loom_editor_selection(size_t initialStart, size_t initialLength, size_t scopeStart, size_t scopeLength, const size_t *_Nullable edits, size_t count);

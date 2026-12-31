@@ -1,6 +1,8 @@
 mod access;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod address;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod answer;
 #[cfg(target_os = "linux")]
 mod activation;
 #[cfg(target_os = "linux")]
@@ -50,6 +52,8 @@ mod files;
 mod icon_theme;
 #[cfg(all(test, target_os = "linux"))]
 mod test_folder;
+#[cfg(target_os = "linux")]
+mod entries;
 #[cfg(target_os = "linux")]
 mod fprint;
 mod glass;

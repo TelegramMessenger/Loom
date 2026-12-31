@@ -69,6 +69,7 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var loomCallOrigin: AnyObject { self }
     func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [LoomApp.Value]) { page?.emit(name, args) }
     func loomRuntimeNeedsFlush(_ runtime: LoomRustSession) { needsLayout = true }
@@ -98,13 +99,17 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
     override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); needsLayout = true }
     override func layout() { super.layout(); present() }
 
+    var scrollInsets: (top: CGFloat, bottom: CGFloat)? { didSet { needsLayout = true } }
+
     private var surface: [LoomApp.Value] {
         var flags = 16 | 16777216 | (1 << 25) | LoomView.buttonFeedbackFlags
         if text.theme.isDark { flags |= 1 }
         if userInterfaceLayoutDirection == .rightToLeft { flags |= 2 }
         if reducedMotion { flags |= 4 }
-        return [.double(bounds.width), .double(bounds.height), .double(CACurrentMediaTime()), .int(1),
-                .double(text.scale), .int(flags), .null, .int(text.theme.identity & Int.max)]
+        var values: [LoomApp.Value] = [.double(bounds.width), .double(bounds.height), .double(CACurrentMediaTime()), .int(1),
+                                       .double(text.scale), .int(flags), .null, .int(text.theme.identity & Int.max)]
+        if let scrollInsets { values += [.double(scrollInsets.top), .double(scrollInsets.bottom)] }
+        return values
     }
 
     private func present(appearance: Bool = false) {
@@ -211,7 +216,19 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
     }
 
     override func mouseDown(with event: NSEvent) { pointer(0, event, [.int(event.clickCount)]) }
-    override func rightMouseDown(with event: NSEvent) { pointer(15, event, []) }
+    override func rightMouseDown(with event: NSEvent) {
+        if !pointer(15, event, []) { super.rightMouseDown(with: event) }
+    }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard var reply = session.handle?.observe([.string("selectionMenu")]), let count = reply.count(), count > 0 else { return nil }
+        let menu = NSMenu()
+        for index in 0..<count {
+            guard let group = reply.byte(), let label = reply.text(), let action = reply.text() else { return nil }
+            if index > 0 && group != 0 { menu.addItem(.separator()) }
+            menu.addItem(withTitle: label, action: NSSelectorFromString(action), keyEquivalent: "").target = self
+        }
+        return menu
+    }
     override func mouseUp(with event: NSEvent) { pointer(1, event, [.null, .bool(false)]) }
     override func mouseDragged(with event: NSEvent) { pointer(6, event, [.double(LoomPressTravel.dragThreshold)]) }
     override func mouseMoved(with event: NSEvent) { pointer(2, event, [.null, .bool(false)]) }
@@ -283,7 +300,12 @@ extension LoomMacPageView: NSTextInputClient, WindowTextEditor, NSUserInterfaceV
     }
 
     @discardableResult private func command(_ selector: Selector) -> Bool {
-        guard let edit = editing else { return false }
+        guard let edit = editing else {
+            guard selector == #selector(copy(_:)), var reply = session.handle?.observe([.string("selectionCopy")]),
+                  let text = reply.text() else { return false }
+            LoomHostPasteboard.copy(text)
+            return true
+        }
         let name = NSStringFromSelector(selector)
         switch name {
         case "insertTab:", "insertBacktab:": return send([.int(5), .bool(name == "insertTab:")])
@@ -302,7 +324,10 @@ extension LoomMacPageView: NSTextInputClient, WindowTextEditor, NSUserInterfaceV
         command(action) || super.tryToPerform(action, with: object)
     }
     func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        guard let selector = item.action, let id = editing?.id else { return false }
+        guard let selector = item.action else { return false }
+        guard let id = editing?.id else {
+            return selector == #selector(copy(_:)) && session.handle?.observe([.string("selectionMenu")]) != nil
+        }
         var reply = session.handle?.observe([.string("editing"), id, .string(NSStringFromSelector(selector))])
         return reply?.byte() == 1
     }

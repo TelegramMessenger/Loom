@@ -1760,6 +1760,27 @@ fn a_hosted_list_requests_more_when_loading_ends_without_a_scroll() {
 }
 
 #[test]
+fn the_direct_mac_host_paints_the_bound_search_in_place_of_the_hint() {
+    for query in ["", "language"] {
+        let page = PointerPage::at_size(&format!(r#"
+            state query = "{query}"
+            SearchField("Find", text: $query).id("target").frame(width: 240, height: 30)
+        "#), 0, [240, 30], 1., 1 << 25);
+        let handle = crate::find::<super::PageHandle>(page.0).unwrap();
+        let at = handle.lock().unwrap().as_mut().unwrap().page.named_instance("target").unwrap();
+        let parts = crate::mac_display::shown(page.0, 2., at);
+        assert!(!parts.iter().any(|node| node.kind == 13));
+        let mut nodes = parts;
+        let mut labels = Vec::new();
+        while let Some(node) = nodes.pop() {
+            if node.kind == 9 { labels.push(node.text); }
+            nodes.extend(node.parts);
+        }
+        assert_eq!(labels, [if query.is_empty() { "Find" } else { query }]);
+    }
+}
+
+#[test]
 fn the_direct_mac_host_keeps_a_wheel_step_that_moved_its_list() {
     let page = PointerPage::at_size(r#"
         ScrollView { Rect().frame(width: 100, height: 300) }.fillWidth().fillHeight().id("target")
@@ -3394,6 +3415,39 @@ fn flight_projects_the_field_and_an_album_into_each_receivers_own_space() {
                                 10., 10. - offset, 180., 2., i as f64]);
         }
     }).unwrap();
+    assert!(crate::free(page));
+}
+
+#[test]
+fn a_flight_lands_in_every_row_when_the_first_landing_adds_views() {
+    let page = motion_tests::test_page(r#"
+        state landed = [:]
+        VStack(spacing: 0) {
+            for k in [1, 2, 3] key k {
+                ZStack {
+                    Rect().frame(width: 300, height: 50)
+                    if landed["\(k)"] { Rect().frame(width: 20, height: 20) }
+                }.frame(width: 300, height: 50)
+                    .flightTarget("media", hold: 0.5)
+                    .onFlight { landed["\(k)"] = landing.index + 1 }
+            }
+        }
+    "#);
+    let rect = |r: [usize; 4]| list(&r.map(int));
+    let surface = list(&[300, 150, 1, 1, 2, 0, 1, 1].map(int));
+    ask(page, &[text("render"), surface, list(&[])]).unwrap();
+    let launch = [text("flight"), text("media"), num(1.), rect([10, 200, 280, 100]), rect([10, 200, 280, 100]),
+                  int(0), vec![0], list(&[]), rect([0, 0, 300, 150]), list(&[]), num(2.)];
+    let answer = ask(page, &launch);
+    let landed = crate::with_page_snapshot(page, |s| {
+        let values = s.session.values();
+        let super::Value::Record(rows) = s.session.state()[0] else { panic!() };
+        values.record(rows).unwrap().1.len()
+    }).unwrap();
+    assert_eq!(landed, 3);
+    let answer = answer.expect("the flight must reach every row");
+    assert_eq!(answer[answer.len() - 53], 3);
+    assert_eq!(answer[answer.len() - 52..answer.len() - 48], 3u32.to_le_bytes());
     assert!(crate::free(page));
 }
 

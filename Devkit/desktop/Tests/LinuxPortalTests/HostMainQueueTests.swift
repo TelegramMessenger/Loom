@@ -26,15 +26,19 @@ final class HostMainQueueTests: XCTestCase {
     }
 
     func testAnswersOfThePortalAndOfNotificationsWakeTheWindow() {
-        let portal = ClosedPortal()
-        let platform = LinuxPlatform(portal: portal, notifications: HostNotifications(connection: 0, state: .unavailable), monitors: nil, idle: LinuxPlatform.systemIdleTime(), filePanelsHost: HostFilePanels.make(bus: HostPortalBus(connected: false)), locationHost: HostLocation(bus: HostPortalBus(connected: false)))
-        let camera = PortalCapturePermissions(bus: ClosedPortal())
+        let disconnected = HostPortalBus(connected: false)
+        var appearanceState = LoomPortalAppearance(red: 0, green: 0, blue: 0, color_scheme: 2, has_accent: false, reduced_motion: false, high_contrast: false)
+        let appearance = HostAppearance(read: { appearanceState }, observe: disconnected.observeAppearance)
+        let platform = LinuxPlatform(portal: disconnected, notifications: HostNotifications(connection: 0, state: .unavailable), monitors: nil, idle: LinuxPlatform.systemIdleTime(), appearance: appearance)
         assertWakes("file panel") { kept.append(platform.filePanels.open(PlatformOpenPanelRequest(), host: .modal) { _ in }) }
         assertWakes("location") { kept.append(platform.location.requestFix(accuracy: .street) { _ in }) }
-        assertWakes("camera") { camera.request(.video) { _ in } }
-        assertWakes("known permission") { camera.request(.audio) { _ in } }
+        assertWakes("camera") { platform.capturePermissions.request(.video) { _ in } }
+        assertWakes("known permission") { platform.capturePermissions.request(.audio) { _ in } }
         kept.append(platform.application.observeAppearance {})
-        assertWakes("appearance") { portal.turnDark() }
+        var changed = LoomPortalEvent()
+        changed.kind = .appearanceChanged
+        appearanceState.color_scheme = 1
+        assertWakes("appearance") { disconnected.receive(changed) }
         assertWakes("notifications") { platform.notifications.requestAuthorization { _ in } }
     }
 
@@ -56,6 +60,7 @@ final class HostMainQueueTests: XCTestCase {
         let bus = HostPortalBus(connected: true) { sent.append($0) }
         let filePanels = HostFilePanels.make(bus: bus, deliver: { $0() }, cancel: { _ in })
         let location = HostLocation(bus: bus, deliver: { $0() }, cancel: { _ in })
+        let camera = HostCapturePermissions(bus: bus, deliver: { $0() })
         let answers = Collector()
         kept.append(filePanels.open(PlatformOpenPanelRequest(), host: .modal) {
             if case .failed = $0 { answers.append("chooser:failed") } else { answers.append("chooser:other") }
@@ -63,7 +68,7 @@ final class HostMainQueueTests: XCTestCase {
         kept.append(location.requestFix(accuracy: .street) {
             answers.append($0 == .failure(.unavailable) ? "loc:unavailable" : "loc:other")
         })
-        bus.accessCamera(token: "cam") { answers.append($0 == nil ? "cam:nil" : "cam:ok") }
+        camera.request(.video) { answers.append($0 ? "cam:ok" : "cam:nil") }
         bus.availableSourceTypes { answers.append($0 == nil ? "cast:nil" : "cast:ok") }
         bus.lookUpProxies(for: "https://example.org") {
             if case .failed = $0 { answers.append("proxy:failed") } else { answers.append("proxy:other") }
@@ -84,8 +89,12 @@ final class HostMainQueueTests: XCTestCase {
             "cam:nil", "cast:nil", "chooser:failed",
             "loc:unavailable", "proxy:failed",
         ])
+        XCTAssertEqual(camera.status(of: .video), .undetermined)
         XCTAssertGreaterThan(wakes, 0)
 
+        var lateCamera = true
+        camera.request(.video) { lateCamera = $0 }
+        XCTAssertFalse(lateCamera)
         var lateAnswered = false
         kept.append(bus.watchNetwork {
             XCTAssertNil($0)
@@ -372,39 +381,52 @@ final class HostMainQueueTests: XCTestCase {
         XCTAssertEqual(results.sorted(), ["access", "post", "sounds", "status"])
     }
 
+    func testHostCapturePermissionsCachesGrantHandlesAudioAndDelegatesWithoutPortal() throws {
+        var sent: [UInt32] = []
+        let bus = HostPortalBus(connected: true) { sent.append($0) }
+        let permissions = HostCapturePermissions(bus: bus, deliver: { $0() })
+        var answers: [Bool] = []
+
+        XCTAssertEqual(permissions.status(of: .audio), .granted)
+        XCTAssertEqual(permissions.status(of: .video), .undetermined)
+        permissions.request(.audio) { answers.append($0) }
+        XCTAssertEqual(answers, [true])
+        XCTAssertTrue(sent.isEmpty)
+
+        permissions.request(.video) { answers.append($0) }
+        var denied = LoomPortalEvent()
+        denied.kind = .replied
+        denied.id = try XCTUnwrap(sent.last)
+        denied.code = 1
+        bus.receive(denied)
+        XCTAssertEqual(permissions.status(of: .video), .denied)
+        XCTAssertEqual(answers, [true, false])
+
+        permissions.request(.video) { answers.append($0) }
+        var granted = LoomPortalEvent()
+        granted.kind = .replied
+        granted.id = try XCTUnwrap(sent.last)
+        granted.code = 0
+        bus.receive(granted)
+        XCTAssertEqual(permissions.status(of: .video), .granted)
+        XCTAssertEqual(answers, [true, false, true])
+
+        permissions.request(.video) { answers.append($0) }
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(answers, [true, false, true, true])
+
+        let withoutPortal = HostCapturePermissions(bus: nil, base: HeadlessCapturePermissions(statuses: [.video: .denied]), deliver: { $0() })
+        XCTAssertEqual(withoutPortal.status(of: .audio), .granted)
+        XCTAssertEqual(withoutPortal.status(of: .video), .denied)
+        var audioGranted = false
+        withoutPortal.request(.audio) { audioGranted = $0 }
+        XCTAssertTrue(audioGranted)
+    }
+
     private func assertWakes(_ name: String, _ ask: () -> Void) {
         let woken = expectation(description: name)
         HostMainQueue.wake = { woken.fulfill() }
         ask()
         wait(for: [woken], timeout: 5)
     }
-}
-
-private final class ClosedPortal: PortalBus, PortalWorkspaceBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus, PortalProxyBus, @unchecked Sendable {
-    let uniqueName = ":1.1"
-    private var isDark = false
-    private var changed: ((PortalAppearanceSignal) -> Void)?
-
-    func turnDark() {
-        isDark = true
-        changed?(.changed)
-    }
-    func read(_ reply: @escaping (PortalAppearanceSnapshot?) -> Void) { reply(isDark ? PortalAppearanceSnapshot(colorScheme: 1) : nil) }
-    func observe(_ handler: @escaping (PortalAppearanceSignal) -> Void) -> PlatformObservation {
-        changed = handler
-        return PlatformBlockObservation {}
-    }
-
-    func send(_ request: PortalFileChooserRequest, reply: @escaping (String?) -> Void) { reply(nil) }
-    func accessCamera(token: String, reply: @escaping (String?) -> Void) { reply(nil) }
-    func onResponse(handle: String, _ handler: @escaping (PortalFileChooserResponse) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
-    func onResponse(handle: String, _ handler: @escaping (UInt32) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
-    func onServiceLoss(_ handler: @escaping () -> Void) -> PlatformObservation { PlatformBlockObservation {} }
-    func close(handle: String) {}
-    func onLowMemoryWarning(_ handler: @escaping (UInt8) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
-    func lookUpProxies(for uri: String, _ reply: @escaping @Sendable (PortalProxyReply) -> Void) { reply(.failed) }
-    func openURI(_ uri: String) -> Bool { false }
-    func openFile(_ path: String) -> Bool { false }
-    func openDirectory(containing path: String) {}
-    func showItems(_ uris: [String]) -> Bool { false }
 }

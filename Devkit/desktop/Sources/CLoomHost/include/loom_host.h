@@ -142,13 +142,6 @@ typedef struct {
     float opacity;
 } LoomConic;
 bool loom_conic(float x, float y, float w, float h, LoomConic fill);
-void loom_blend(uint32_t mode, bool linear);
-typedef struct { float x, y, w, h; uint32_t color; } LoomSpeck;
-typedef struct { const LoomSpeck *_Nonnull data; size_t length; } LoomSpecks;
-void loom_specks(LoomSpecks specks);
-static inline void loom_specks_paint(const LoomSpeck *_Nonnull specks, size_t count) {
-    loom_specks((LoomSpecks){specks, count});
-}
 void loom_quad(float x, float y, float w, float h, float tl, float tr, float br, float bl, uint32_t color, float border, uint32_t border_color);
 void loom_shadow(float x, float y, float w, float h, float tl, float tr, float br, float bl, float dx, float dy, float blur, float spread, bool inset, uint32_t color);
 void loom_path_begin(void);
@@ -156,55 +149,12 @@ void loom_path_move(float x, float y);
 void loom_path_line(float x, float y);
 void loom_path_cubic(float ax, float ay, float bx, float by, float x, float y);
 void loom_path_close(void);
-typedef struct { double a, b, c, d, tx, ty; } LoomPathPlace;
-typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomVerbs;
-typedef struct { const float *_Nonnull data; size_t length; } LoomPoints;
-void loom_path_trace(LoomVerbs verbs, LoomPoints points, LoomPathPlace place);
-static inline void loom_path_trace_part(const uint8_t *_Nonnull verbs, size_t verb, size_t verb_count, const float *_Nonnull points, size_t point, size_t point_count, LoomPathPlace place) {
-    loom_path_trace((LoomVerbs){verbs + verb, verb_count}, (LoomPoints){points + point, point_count}, place);
-}
-typedef struct { const double *_Nonnull data; size_t length; } LoomPathDash;
-bool loom_path_cut(LoomVerbs verbs, LoomPoints points, LoomPathDash dash, size_t verb, size_t count, size_t point, double start, double end, double phase, double scale, LoomPathPlace place);
-static inline bool loom_path_trim(const uint8_t *_Nonnull verbs, size_t n, const float *_Nonnull points, size_t m, const double *_Nonnull dash, size_t d, size_t verb, size_t count, size_t point, double start, double end, double phase, double scale, LoomPathPlace place) {
-    return loom_path_cut((LoomVerbs){verbs, n}, (LoomPoints){points, m}, (LoomPathDash){dash, d}, verb, count, point, start, end, phase, scale, place);
-}
 void loom_path_dash(float length);
 void loom_path_miter(float limit);
 void loom_path_fill(uint32_t color, bool even_odd);
 void loom_path_stroke(uint32_t color, float width, uint32_t cap, uint32_t join);
-void loom_path_name(uint64_t name);
-void loom_part_begin(void);
-uint32_t loom_part_end(double wait, double (*_Nonnull draw)(uint32_t part, double elapsed));
-bool loom_path_again(uint64_t kept, uint32_t color);
-typedef struct { float a, b, c, d, tx, ty; } LoomMatrix;
-typedef struct {
-    LoomMatrix matrix;
-    float from_x, from_y, from_radius, to_x, to_y, to_radius;
-    uint32_t spread;
-    bool radial;
-} LoomShade;
-typedef struct { float width, miter, offset; uint32_t cap, join; } LoomStroke;
 typedef struct { uint8_t *_Nonnull data; size_t length; } LoomMaskBuffer;
 typedef struct { double *_Nonnull data; size_t length; } LoomSeconds;
-bool loom_drawing_begin(uint32_t width, uint32_t height);
-void loom_drawing_place(LoomMatrix matrix);
-void loom_drawing_shade(LoomShade shade);
-void loom_drawing_clip(bool even_odd);
-void loom_drawing_open_group(float opacity, bool clipped);
-void loom_drawing_close_group(void);
-void loom_drawing_fill(uint32_t color, bool even_odd);
-void loom_drawing_stroke(uint32_t color, LoomStroke stroke);
-bool loom_drawing_end(uint64_t key, uint32_t tint);
-typedef struct { uint32_t x, y, width, height; } LoomDrawingArea;
-bool loom_drawing_group_read(LoomDrawingArea area, LoomMaskBuffer bgra);
-bool loom_drawing_group_write(LoomDrawingArea area, LoomMaskBuffer bgra);
-static inline bool loom_drawing_group_copy(LoomDrawingArea area, uint8_t *_Nonnull data, size_t length) {
-    return length > 0 && loom_drawing_group_read(area, (LoomMaskBuffer){data, length});
-}
-static inline bool loom_drawing_group_put(LoomDrawingArea area, uint8_t *_Nonnull data, size_t length) {
-    return length > 0 && loom_drawing_group_write(area, (LoomMaskBuffer){data, length});
-}
-bool loom_drawing_paint(uint64_t key, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity);
 void loom_cursor(uint32_t kind);
 void loom_cursor_hold(uint32_t kind);
 void loom_cursor_release(void);
@@ -328,7 +278,6 @@ static inline bool loom_image_copy(uint32_t id, uint8_t *_Nonnull data, size_t l
 }
 typedef struct { double scale, duration, fade, elapsed; bool spring, dropping; } LoomImagePose;
 bool loom_image_paint(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, uint32_t tint, float opacity, float grows, const LoomImagePose *_Nullable pose);
-bool loom_image_blur(uint32_t id, double time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float vx, float vy, float vw, float vh, float tl, float tr, float br, float bl, float sigma, uint32_t tint, float opacity);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomPixels;
 typedef struct { uint32_t id; uint64_t ticket; } LoomDerivedImage;
 LoomDerivedImage loom_image_derive(LoomPixels bgra, uint32_t width);
@@ -355,8 +304,6 @@ bool loom_shade_end(float dx, float dy, float sigma, uint32_t color);
 void loom_snapshot_begin(void);
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h);
 bool loom_turn_begin(void);
-void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl);
-void loom_turn_depth(float p, float q, float r);
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);
 typedef struct { uint32_t state, width, height; } LoomPanel;
 void loom_panel_begin(float width, float height);
@@ -449,12 +396,6 @@ void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint3
 void loom_host_redraw(uint32_t reason);
 void loom_host_drawing(void);
 void loom_host_page_fallback(const char *_Nonnull page, const char *_Nonnull reason);
-typedef struct LoomImageSamples LoomImageSamples;
-LoomImageSamples *_Nullable loom_samples_open(void);
-void loom_samples_close(LoomImageSamples *_Nonnull cache);
-void loom_samples_begin(LoomImageSamples *_Nonnull cache);
-void loom_samples_discard(LoomImageSamples *_Nonnull cache, uint32_t id);
-uint32_t loom_samples_get(LoomImageSamples *_Nonnull cache, uint32_t id, bool nearest, double width, double height, uint64_t ticket);
 typedef enum { LoomPicturePending = 0, LoomPictureAbsent = 1, LoomPictureFailed = 2, LoomPictureReserved = 3 } LoomPictureMiss;
 typedef struct { uint32_t id; uint8_t miss; bool registered; double width, height; uint64_t ticket; bool is_template; bool has_tint; bool is_hosted; bool is_lent; uint32_t fallback_tint, fallback_end, leaving; double leaving_width, leaving_height, arrival; } LoomPageImage;
 static inline LoomPageImage loom_page_image_miss(LoomPictureMiss miss) { return (LoomPageImage){.miss = (uint8_t)miss}; }
@@ -618,15 +559,20 @@ static inline void loom_window_icon(uint32_t width, uint32_t height, const uint8
 typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomVideoPixels;
 typedef struct { uint32_t width, height, turn; bool bt601, full; int64_t time; } LoomCameraFrame;
 void loom_camera_start(uint32_t id, const char *_Nonnull device, void (*_Nonnull frame)(uint32_t, LoomCameraFrame, LoomVideoPixels), void (*_Nonnull finish)(uint32_t, uint32_t));
-#ifdef _WIN32
 typedef struct {
     uint64_t window;
     uint32_t device, width, height;
     double frames_per_second;
     bool cursor;
 } LoomScreenShare;
-bool loom_screen_share_answers(uint64_t window, uint32_t milliseconds);
 bool loom_screen_share_start(uint32_t id, LoomScreenShare share, void (*_Nonnull frame)(uint32_t, LoomCameraFrame, LoomVideoPixels), void (*_Nonnull finish)(uint32_t, uint32_t));
+#ifdef _WIN32
+bool loom_screen_share_answers(uint64_t window, uint32_t milliseconds);
+#else
+ptrdiff_t loom_screen_share_sources(LoomMaskBuffer out);
+static inline ptrdiff_t loom_screen_share_copy(uint8_t *_Nonnull data, size_t length) {
+    return loom_screen_share_sources((LoomMaskBuffer){data, length});
+}
 #endif
 void loom_camera_stop(uint32_t id);
 typedef struct { uint32_t width, height, turn, sound_rate, bit_rate; bool bt601, full_range; } LoomMovieFormat;
@@ -654,8 +600,13 @@ static inline ptrdiff_t loom_microphone_copy(uint32_t id, uint8_t *_Nonnull data
     return length > 0 ? loom_microphone_read(id, (LoomMaskBuffer){data, length}) : 0;
 }
 void loom_microphone_close(uint32_t id);
-size_t loom_sound_open(const char *_Nonnull name, const char *_Nonnull data_folders);
 #endif
+size_t loom_sound_open(const char *_Nonnull name, const char *_Nonnull data_folders);
+typedef struct { uint8_t *_Nonnull data; size_t length; } LoomFileBuffer;
+bool loom_file_picture_read(LoomFileBuffer buffer);
+static inline bool loom_file_picture_copy(uint8_t *_Nonnull data, size_t length) {
+    return length > 0 && loom_file_picture_read((LoomFileBuffer){data, length});
+}
 #endif
 
 void loom_host_attend(void (*_Nonnull work)(void));
@@ -898,11 +849,8 @@ static inline uint32_t loom_movie_add_sound(uint32_t id, const uint8_t *_Nonnull
     return length > 0 ? loom_movie_sound(id, (LoomVideoPixels){data, length}) : 2;
 }
 bool loom_film_open(uint32_t id, const char *_Nonnull path, void (*_Nonnull picture)(uint32_t id, uint32_t width, uint32_t height), void (*_Nonnull event)(uint32_t id, uint32_t kind, double value));
-void loom_film_play(uint32_t id);
-void loom_film_pause(uint32_t id);
-void loom_film_seek(uint32_t id, double time);
-void loom_film_volume(uint32_t id, float volume);
-double loom_film_time(uint32_t id);
+typedef enum : uint32_t { LoomFilmPlay, LoomFilmPause, LoomFilmSeek, LoomFilmVolume, LoomFilmTime } __attribute__((enum_extensibility(closed))) LoomFilmAsk;
+double loom_film_ask(uint32_t id, LoomFilmAsk kind, double value);
 bool loom_film_read(uint32_t id, LoomMaskBuffer planes);
 void loom_film_close(uint32_t id);
 static inline bool loom_film_copy(uint32_t id, uint8_t *_Nonnull planes, size_t length) {
@@ -993,7 +941,7 @@ void loom_portal_dialog(uint32_t id, bool save, bool modal, bool multiple, bool 
 void loom_portal_location(uint32_t id, uint32_t accuracy);
 void loom_portal_cancel(uint32_t id);
 void loom_portal_inhibit(const char *_Nonnull token, const char *_Nonnull reason);
-void loom_portal_access_camera(uint32_t id, const char *_Nonnull token);
+void loom_portal_access_camera(uint32_t id);
 LoomPortalAppearance loom_portal_appearance(void);
 void loom_portal_network(uint32_t id);
 void loom_portal_screencast(uint32_t id);
@@ -1123,12 +1071,7 @@ void loom_tray_withdraw(uint32_t connection);
 bool loom_launcher_connect(void (*_Nonnull restarted)(void));
 bool loom_launcher_update(const char *_Nonnull uri, int64_t count);
 typedef struct { uint32_t width, height, uri, modified; } LoomFilePicture;
-typedef struct { uint8_t *_Nonnull data; size_t length; } LoomFileBuffer;
 LoomFilePicture loom_file_picture(const char *_Nonnull path, uint32_t pixels);
-bool loom_file_picture_read(LoomFileBuffer buffer);
-static inline bool loom_file_picture_copy(uint8_t *_Nonnull data, size_t length) {
-    return length > 0 && loom_file_picture_read((LoomFileBuffer){data, length});
-}
 size_t loom_file_type(const char *_Nonnull file_name, const char *_Nonnull data_folders);
 LoomFilePicture loom_file_icon(const char *_Nonnull icon_name, uint32_t pixels, const char *_Nonnull data_folders, const char *_Nonnull home);
 size_t loom_device_model(void);
@@ -1148,13 +1091,27 @@ bool loom_monitors_observe(void (*_Nonnull changed)(void));
 LoomArea loom_monitors_front(void);
 void loom_monitors_list(void (*_Nonnull monitor)(const char *_Nonnull name, LoomMonitor monitor));
 void loom_input_observe(void (*_Nonnull received)(void));
-int64_t loom_idle_mutter(void);
-int64_t loom_idle_screen_saver(void);
+double loom_idle_time(bool wayland);
 void loom_power_observe(uint64_t id, void (*_Nonnull changed)(uint64_t id, bool present, double percentage));
 void loom_power_stop(uint64_t id);
 void loom_session_observe(uint64_t id, void (*_Nonnull event)(uint32_t signal, uint64_t id, int32_t on, uint64_t delay));
 void loom_session_stop(uint64_t id);
 void loom_session_allow_sleep(uint64_t delay);
+typedef struct {
+    const char *_Nonnull executable;
+    const char *_Nonnull home;
+    const char *_Nonnull scheme;
+    const char *_Nonnull handler_file;
+    const char *_Nonnull installed_file;
+    const char *_Nonnull handler_title;
+    const char *_Nonnull share_file;
+    const char *_Nonnull share_title;
+    const char *_Nonnull share_option;
+    const char *_Nonnull share_marker;
+    const char *_Nullable share_icon;
+} LoomDesktopProgram;
+void loom_desktop_register(const LoomDesktopProgram *_Nonnull program);
+bool loom_desktop_autostart(const char *_Nonnull executable, const char *_Nonnull home, const char *_Nonnull file, const char *_Nonnull title, const bool *_Nullable on);
 bool loom_programs_connect(void);
 int32_t loom_programs_frontmost(void);
 uint32_t loom_programs_window(int32_t process);

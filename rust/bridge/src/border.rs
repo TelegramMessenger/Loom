@@ -1,6 +1,6 @@
 #![allow(unsafe_code)]
 
-use crate::audio::{self, LoomAudioBounds, LoomAudioResult};
+use crate::audio;
 use crate::mac_display::fits::{self, BitmapInfo, Placement};
 use crate::vectors::LoomVectorPoint;
 use loom_vectors::geometry::Rect as LoomVectorRect;
@@ -331,9 +331,6 @@ fn compiler_call(
 crate::border! {
     answer loom_editor_open = crate::text_editor::open;
     answer loom_editor_lay = crate::text_editor::lay;
-    answer loom_editor_move = crate::text_editor::moved;
-    answer loom_editor_delete = crate::text_editor::erased;
-    answer loom_editor_hit = crate::text_editor::hit;
     answer loom_editor_frames = crate::text_editor::frames;
 }
 
@@ -390,31 +387,9 @@ extern "C" fn loom_wire_sha256_hmac(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_audio_decode_file(
-    input: *const u8,
-    length: usize,
-    limits: LoomAudioBounds,
-    wave_only: bool,
-) -> LoomAudioResult {
-    guard(LoomAudioResult::FAILED, || {
-        lend(input, length, |bytes| {
-            bytes.map_or(LoomAudioResult::FAILED, |bytes| audio::decode(bytes, limits, wave_only))
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_audio_copy_samples(id: u64, output: *mut f32, count: usize) -> bool {
-    guard(false, || {
-        let Some(samples) = find::<Vec<f32>>(id).filter(|s| s.len() == count) else {
-            return false;
-        };
-        lend_written(output, count, |out| {
-            out.is_some_and(|out| {
-                out.copy_from_slice(&samples);
-                true
-            })
-        })
+extern "C" fn loom_audio_decode_file(input: *const u8, length: usize, room: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(input, length, |bytes| bytes.map_or(REFUSED_ANSWER, |bytes| audio::decode(bytes, room)))
     })
 }
 
@@ -534,20 +509,6 @@ extern "C" fn loom_mixer_render(source: usize, samples: *mut f32, count: usize) 
     guard(false, || {
         lend_mut(samples, count, |samples| {
             samples.is_some_and(|samples| crate::sounds::render(source, samples))
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_spelling_open(
-    affixes: *const u8,
-    affixes_length: usize,
-    words: *const u8,
-    words_length: usize,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(affixes, affixes_length, |affixes| {
-            lend(words, words_length, |words| spelling::open(affixes, words))
         })
     })
 }
@@ -1938,18 +1899,6 @@ mod tests {
         text.push(' ');
         assert_eq!(parse(&text).length, 0);
         assert_eq!(values, [0., 1., 1.]);
-    }
-
-    #[test]
-    fn vector_bounds_use_the_selected_points_and_stop_before_a_broken_curve() {
-        let verbs = [1, 0, 2, 0, 3];
-        let points = [80., 90., 0., 0., 2., 4., 4., 0., 7., 8., 99., 100.];
-        let part = VectorPathPart { verb: 1, count: 4, point: 2, a: 0., b: 1., c: -1., d: 0., tx: 5., ty: 6. };
-        let bounds = |part, moves| loom_vector_path_bounds(part, verbs.as_ptr(), verbs.len(), points.as_ptr(), points.len(), moves);
-        assert_eq!(bounds(part, false), LoomVectorRect { x: 3., y: 6., width: 2., height: 4. });
-        assert_eq!(bounds(part, true), LoomVectorRect { x: -3., y: 6., width: 8., height: 7. });
-        assert_eq!(bounds(VectorPathPart { count: 1, ..part }, false), NO_PATH_BOUNDS);
-        assert_eq!(bounds(VectorPathPart { point: -1, ..part }, true), NO_PATH_BOUNDS);
     }
 
     #[test]
@@ -3991,9 +3940,7 @@ mod spelling_tests {
     #[test]
     fn spelling_c_entry_points_refuse_null_and_round_trip() {
         let (aff, dic) = (b"SET UTF-8\nTRY aehlorstw\n", b"2\nhello\nworld\n");
-        assert_eq!(loom_spelling_open(null(), 0, dic.as_ptr(), dic.len()).state, REFUSED);
-        assert_eq!(loom_spelling_open(aff.as_ptr(), aff.len(), null(), 0).state, REFUSED);
-        let opened = loom_spelling_open(aff.as_ptr(), aff.len(), dic.as_ptr(), dic.len());
+        let opened = spelling::given(aff, dic);
         assert_eq!(opened.state, DONE);
 
         let word: Vec<u16> = "wrold".encode_utf16().collect();
@@ -4174,36 +4121,6 @@ control_calls! {
     };
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct VectorPathPart {
-    verb: i32,
-    count: i32,
-    point: i32,
-    a: f64,
-    b: f64,
-    c: f64,
-    d: f64,
-    tx: f64,
-    ty: f64,
-}
-
-const NO_PATH_BOUNDS: LoomVectorRect = LoomVectorRect { x: 0., y: 0., width: -1., height: 0. };
-
-control_calls! {
-    fn loom_vector_path_bounds(part:VectorPathPart,verbs:*const u8,n:usize,points:*const f32,m:usize,moves:bool) -> LoomVectorRect = NO_PATH_BOUNDS, {
-        lend(verbs, n, |verbs| lend(points, m, |points| {
-            let verbs = verbs?.get(part.verb as usize..)?;
-            let verbs = &verbs[..verbs.len().min(usize::try_from(part.count).ok()?)];
-            let points = points?.get(part.point as usize..)?.chunks_exact(2).map(|p| {
-                let (x, y) = (f64::from(p[0]), f64::from(p[1]));
-                [part.a * x + part.c * y + part.tx, part.b * x + part.d * y + part.ty]
-            });
-            loom_vectors::extent::prefix_bounds(verbs, points, moves)
-        })).unwrap_or(NO_PATH_BOUNDS)
-    };
-}
-
 control_calls! {
     fn loom_compiler_build(call:Option<crate::page::host::Call>) -> LoomBridgeAnswer = FAILED_ANSWER,
         compiler_call(call, crate::compiler::screens::build);
@@ -4368,13 +4285,6 @@ use crate::clock::ParsedCurve;
 
 control_calls! {
     fn loom_overlay_path(flight:crate::overlay::LoomOverlayFlight) -> crate::overlay::LoomOverlayPath = Default::default(), crate::overlay::path(flight);
-    fn loom_mask_sample(name:*const u8,count:usize,width:f64,time:f64,band:f64,alpha:f64,period:f64) -> loom_runtime::display::MaskBand = Default::default(), {
-        code_text(name, count, Default::default(), |name| {
-            loom_runtime::display::MaskOperand::moving(name, Some(band), Some(alpha), Some(period))
-                .and_then(|mask| mask.at(width, time)).unwrap_or_default()
-        })
-    };
-    fn loom_mask_alpha(band:loom_runtime::display::MaskBand,x:f64) -> f64 = 0., band.alpha(x);
     fn loom_dust_clock(state:dust_native::Clock,now:f64,frozen:bool) -> dust_native::Clock = state, state.sample(now,frozen);
     fn loom_dust_emitter(width:f64,height:f64) -> crate::dust::Emitter = Default::default(), crate::dust::emitter(width,height);
     fn loom_dust_births(width:f64,height:f64,density:f64,cap:f64,lifetime:f64) -> f64 = 0., dust_native::births(width,height,density,cap,lifetime);
@@ -5347,18 +5257,17 @@ use loom_motion::pages::StageGeometry;
 use loom_runtime::controls::text_drop::{self, Transfer};
 
 control_calls! {
-    fn loom_drop_local(flags:u32) -> text_drop::Offer = Default::default(), text_drop::Offer::local(flags);
     fn loom_drag_offer(within:bool,editable:bool) -> text_drop::DragOffer = Default::default(), text_drop::offer(within,editable);
-    fn loom_drop_action(copy:bool,movable:bool,generic:bool,same:bool) -> u8 = 0, text_drop::Offer{copy,movable,generic}.action(same) as u8;
-    fn loom_drop_inside(index:usize,start:isize,count:usize) -> bool = false, text_drop::inside(index,text_tools::dragged(start,count).as_ref());
-    fn loom_drop_target(index:usize,start:isize,count:usize,same:bool) -> isize = -1,
-        text_drop::target(index,text_tools::dragged(start,count).as_ref(),same).map_or(-1, |i| i as isize);
+    fn loom_drop_hover(index:usize,start:isize,count:usize,same:bool,offer:text_drop::Offer,local:bool,flags:u32) -> text_drop::Hover = Default::default(), {
+        let offer = if local { text_drop::Offer::local(flags) } else { offer };
+        offer.hover(index, text_tools::dragged(start,count).as_ref(), same)
+    };
     fn loom_drop_removed(start:isize,count:usize,moved:bool,length:usize) -> bool = false,
         text_drop::removed(text_tools::dragged(start,count),moved,length).is_some();
     fn loom_editor_follow(positions:text_tools::EditorPositions,delta:isize,length:isize,original:isize,external:bool) -> text_tools::EditorPositions = positions,
         positions.follow(delta,length,original,external);
-    fn loom_drop_begin(index:usize,start:isize,count:usize,moving:bool,length:usize) -> Transfer = Transfer{finished:true,..Default::default()},
-        Transfer::new(index,text_drop::removed(text_tools::dragged(start,count),moving,length));
+    fn loom_drop_begin(index:usize,start:isize,count:usize,same:bool,moving:bool,length:usize) -> Transfer = Transfer{finished:true,..Default::default()},
+        Transfer::new(index,text_tools::dragged(start,count),same,moving,length);
     fn loom_drop_reply(step:Transfer,accepted:bool) -> Transfer = Transfer{finished:true,..Default::default()}, step.reply(accepted);
     fn loom_text_service(sends:bool,send_ok:bool,returns:bool,return_ok:bool,selected:bool,editable:bool) -> bool = false,
         text_drop::service(sends.then_some(send_ok),returns.then_some(return_ok),selected,editable);
@@ -5559,6 +5468,18 @@ control_calls! {
 }
 
 control_calls! {
+    fn loom_editor_target(id:u64,name:*const c_char,length:usize,pose:crate::text_editor::Pose,moving:bool,height:f64,
+        windows:bool,mac:bool,cuts:*const usize,count:usize,start:isize,span:usize) -> crate::text_editor::Pose = Default::default(),
+        shown_string(name.cast(), length, |name| lend_optional(cuts, count, |cuts| {
+            let words = if start < 0 {
+                loom_render::text::editor::Words::Cuts(cuts?)
+            } else {
+                let start = start as usize;
+                loom_render::text::editor::Words::Edges(start..start.checked_add(span)?)
+            };
+            crate::text_editor::target(id, name, pose, moving.then_some(height), windows, mac, words)
+        })).unwrap_or_default();
+    fn loom_editor_hit(id:u64,x:f64,y:f64) -> loom_render::text::editor::Hit = Default::default(), crate::text_editor::hit(id,x,y);
     fn loom_editor_wheel(id:u64,offset:f64,limit:f64,delta:f64,phase:u64,momentum:u64,bouncing:bool) -> scroll::EditorScroll = Default::default(),
         crate::text_editor::edit(id, |editor| editor.wheel.turn(offset,limit,delta,phase,momentum,bouncing));
     fn loom_scroll_placed(over:f64,old:f64,offset:f64,placed:f64) -> bool = false, (over-old).abs()<0.5 && (over!=0. || offset==placed);
@@ -5628,10 +5549,11 @@ control_calls! {
 }
 
 use crate::editor_history::{self, State as HistoryState};
+use loom_runtime::controls::field::{EditRun, EditStep};
 
 control_calls! {
-    fn loom_history_continues(kind:u8,prior:u8,end:isize,start:usize,length:usize,empty:bool) -> bool = false,
-        editor_history::continues(kind,prior,end,start,length,empty);
+    fn loom_history_edit(run:EditRun,kind:u8,start:usize,length:usize,inserted:usize) -> EditStep = EditStep::default(),
+        editor_history::edit(run,kind,start,length,inserted);
     fn loom_history_group(id:u64,limit:usize,begin:bool) -> HistoryState = HistoryState::default(), editor_history::update(editor_history::opened(id,limit), |s| s.group(begin));
     fn loom_history_add(id:u64,limit:usize,owner:u64,action:u64,edit:editor_history::Edit,text:*const u8,bytes:usize,runs:*const usize,count:usize)
         -> HistoryState = HistoryState::default(), lend_optional(text, bytes, |text| lend_optional(runs, count, |runs| {
@@ -5883,8 +5805,8 @@ control_calls! {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_editor_allows(name: *const u8, length: usize, editable: bool, text_length: usize, speaking: bool) -> i8 {
-    guard(-1, || shown_string(name, length, |s| Some(editor_menu::allows(s, editable, text_length, speaking).map_or(-1, i8::from))).unwrap_or(-1))
+extern "C" fn loom_editor_decide(name: *const c_char, length: usize, editable: bool, text_length: usize, selected: bool) -> editor_menu::Decision {
+    guard(editor_menu::Decision::default(), || shown_string(name.cast(), length, |s| Some(editor_menu::decide(s, editable, text_length, selected))).unwrap_or_default())
 }
 
 #[unsafe(no_mangle)]
