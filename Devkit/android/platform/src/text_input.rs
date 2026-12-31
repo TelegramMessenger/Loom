@@ -7,6 +7,9 @@ use gpui::{FocusId, PlatformInputHandler};
 use safer_ffi::prelude::*;
 use std::{cell::RefCell, ops::Range};
 
+#[path = "commit_cursor.rs"]
+mod commit_cursor;
+
 thread_local! {
     static KEYBOARD: RefCell<Keyboard> = const { RefCell::new(Keyboard::new()) };
 }
@@ -175,7 +178,7 @@ impl TextInput {
         }
         match command {
             ImeCommand::Compose { text, cursor, .. } => compose(handler, &text, cursor),
-            ImeCommand::Commit { text, .. } => handler.replace_text_in_range(None, &text),
+            ImeCommand::Commit { text, cursor, .. } => commit_cursor::commit(handler, None, &text, cursor),
             ImeCommand::ComposeRegion { start, end, .. } => compose_region(handler, start, end),
             ImeCommand::FinishCompose { .. } => {
                 if handler.marked_text_range().is_some() {
@@ -186,9 +189,9 @@ impl TextInput {
                 let [start, end] = [start.min(end), start.max(end)].map(|at| at.max(0) as usize);
                 handler.set_selected_text_range(start..end);
             }
-            ImeCommand::Replace { start, end, text, .. } => {
+            ImeCommand::Replace { start, end, text, cursor, .. } => {
                 let [start, end] = [start.min(end), start.max(end)].map(|at| at.max(0) as usize);
-                handler.replace_text_in_range(Some(start..end), &text);
+                commit_cursor::commit(handler, Some(start..end), &text, cursor);
             }
             ImeCommand::Delete { before, after, code_points, .. } => delete(handler, before.max(0) as usize, after.max(0) as usize, code_points),
             ImeCommand::Batch { .. } | ImeCommand::Action { .. } | ImeCommand::Dismiss { .. } => {}
