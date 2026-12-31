@@ -682,7 +682,7 @@ static inline bool loom_copy_picture(uint8_t *_Nonnull data, size_t length) {
 }
 double loom_idle_time(void);
 void loom_keyboard_observe(void (*_Nonnull changed)(void));
-void loom_keyboard_layouts(void (*_Nonnull found)(uint64_t handle, const char *_Nonnull language, bool active));
+void loom_keyboard_languages(void (*_Nonnull found)(const char *_Nonnull language, bool selected));
 void loom_displays_reset(void);
 void loom_displays_place(int32_t left, int32_t top, float scale, LoomWindowPlace frame, LoomWindowPlace work);
 void loom_displays_observe(void (*_Nonnull changed)(void));

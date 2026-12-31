@@ -76,7 +76,7 @@ public final class WindowsPlatform: HostServices {
     #endif
 
     init(_ pasteboard: PlatformPasteboard, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, window: HostWindowControl? = nil,
-         secrets: PlatformSecrets? = nil, webViews: PlatformWebViews? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: WindowsAssistiveSource? = nil,
+         secrets: PlatformSecrets? = nil, webViews: PlatformWebViews? = nil, keyboard: (() -> (all: [String], selected: String?)?)? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: WindowsAssistiveSource? = nil,
          filePreviews: WindowsFilePreviewBus? = nil, links: WindowsLinkHandler? = nil, microphone: WindowsMicrophoneHost? = nil, callSound: WindowsCallSoundHost? = nil, address: @escaping () -> Data? = { nil },
          base: PlatformServicing = Platform.current, isolatedHelpers: IsolatedBackend? = nil) {
         self.base = base
@@ -85,8 +85,8 @@ public final class WindowsPlatform: HostServices {
         self.webViews = webViews ?? base.webViews
         self.notifications = notifications ?? base.notifications
         input = idle.map { [base] in
-            HostInput(base: base.input, idle: $0, languages: { keyboard.map { ($0.keyboardLanguages, $0.keyboardLanguage) } },
-                      selectionDidChange: keyboard?.keyboardSelectionDidChange, shortcuts: shortcuts)
+            HostInput(base: base.input, idle: $0, languages: keyboard ?? { nil },
+                      selectionDidChange: keyboard.map { _ in HostKeyboard.selectionDidChange }, shortcuts: shortcuts)
         } ?? base.input
         let items = tray.map { StatusItems(owner: $0, title: ProcessInfo.processInfo.processName) }
         let appHost = items == nil && appearance == nil && window == nil ? nil
