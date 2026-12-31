@@ -773,6 +773,14 @@ impl<'doc> Page<'doc> {
         self.layout.set_native_loops(true);
     }
 
+    /// A page under an effect budget leaves its emitters to the host, which holds them to it.
+    pub fn set_hosts_emitters(&mut self, hosts: bool) {
+        if self.layout.hosts_emitters != hosts {
+            self.layout.hosts_emitters = hosts;
+            self.invalidate_host_layout();
+        }
+    }
+
     pub fn scene_pointer(&mut self, identity: u64, phase: u32, point: [f64; 2]) -> Option<(&'static str, String, [f64; 4])> {
         if !matches!(phase, 0..=3 | 8 | 9) || !point.iter().all(|v| v.is_finite()) { return None; }
         let mode = if phase == 0 && !self.session.has_handler("tap3d") { 9 } else { phase };
@@ -5367,6 +5375,16 @@ impl<'doc> Page<'doc> {
                 let time = (!surface.reduces_motion).then_some(surface.now);
                 if inputs.iter().any(|input| crate::controls::token_input::follows(input.event)) {
                     self.layout.measure_tokens(session, host)?;
+                }
+                if matches!(inputs.last().map(|input| input.event), Some(crate::controls::batch::Input::Release { cancelled: true, .. }))
+                    && !self.layout.native_loops
+                    && let Some(at) = interaction.controls.press_look().map(|instance| instance as usize)
+                    && interaction.view.targets().get(at).is_some_and(|target| target.control.tap_on_press)
+                    && let Some(element) = self.layout.element(at)
+                {
+                    self.layout.answers.forget(element);
+                    self.layout.layout.tree.forget_reach(element);
+                    self.layout.answers.is_due = true;
                 }
                 interaction.view.step_with(
                     &mut interaction.controls,

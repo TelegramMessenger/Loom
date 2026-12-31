@@ -119,14 +119,7 @@ typedef struct {
     uint32_t count;
 } LoomTextPiece;
 
-typedef struct {
-    uint32_t line;
-    float left;
-    float right;
-} LoomTextPass;
-
 LoomTextPiece loom_text_piece(uint32_t id, uint32_t start, uint32_t end, bool token);
-LoomTextPass loom_text_pass(uint32_t id, uint32_t index);
 bool loom_text_right_to_left(uint32_t id, uint32_t line);
 uint32_t loom_text_extents(uint32_t id, uint32_t line, uint32_t from, uint32_t to);
 float loom_text_extent_edge(uint32_t id, uint32_t line, uint32_t from, uint32_t to, uint32_t index, bool end);
@@ -717,6 +710,11 @@ static inline bool loom_inherited_take(size_t index, uint8_t *_Nonnull data, siz
 }
 uint64_t loom_host_speller(void);
 int32_t loom_host_spell(const char *_Nonnull text, bool verbose);
+typedef struct {
+    uint32_t depth, command;
+    size_t start, end;
+    bool separator, checked, enabled;
+} LoomNotifyIconEntry;
 #ifdef _WIN32
 #include <stddef.h>
 void loom_host_run_main_queue(void);
@@ -751,11 +749,6 @@ typedef struct {
     bool enabled, visible, cloaked, tool, topmost, top_level, minimized, last_active, owned, app;
 } LoomProcessWindow;
 bool loom_notify_icon_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code));
-typedef struct {
-    uint32_t depth, command;
-    size_t start, end;
-    bool separator, checked, enabled;
-} LoomNotifyIconEntry;
 typedef struct { const LoomNotifyIconEntry *_Nonnull data; size_t length; } LoomNotifyIconEntries;
 bool loom_notify_icon_add(uint32_t id, const char *_Nonnull icon, const char *_Nonnull tooltip, LoomNotifyIconEntries entries, LoomClipboardBytes text);
 bool loom_notify_icon_modify(uint32_t id, const char *_Nonnull icon, const char *_Nonnull tooltip, LoomNotifyIconEntries entries, LoomClipboardBytes text);

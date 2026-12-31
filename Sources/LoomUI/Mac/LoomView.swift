@@ -133,7 +133,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard effectBudget != oldValue else { return }
             renderer.effectBudget = effectBudget
             if runtime.document.uses(.physics, .game) { updatePhysicsBudget() }
-            if !canPresentSceneEffects, let page = rustPage { page.stop(); rustPage = nil; restRows(false) }
+            if runtime.document.uses(.particles) || runtime.document.has(.particles), let page = rustPage { page.stop(); rustPage = nil; restRows(false) }
             if committed { redrawAll() }
         }
     }
@@ -1080,7 +1080,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    private func forgetTextWidths() { textSystem.forgetWidths(); textSystem.dropSizedBoxes(); forgetWarmRanges() }
+    private func forgetTextWidths() { textSystem.dropSizedBoxes(); forgetWarmRanges() }
 
     public override func setFrameSize(_ newSize: NSSize) {
         let previous = frame.size
@@ -1323,7 +1323,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func syncRustPage(_ reason: LoomRustTimes.Reason, swift: Double = 0) {
-        guard LoomRustPage.isOn, canPresentSceneEffects else { return }
+        guard LoomRustPage.isOn else { return }
         if effectBudget != nil, runtime.document.uses(.physics, .game), !updatePhysicsBudget() { return }
         if rustPage == nil { rustPage = LoomRustPage(self) }
         rustPage?.sync(reason, swift: swift)
