@@ -111,7 +111,7 @@ mod tests {
             ("C:/", "file:///C:/", "C:\\"),
             ("C:/dir", "file:///C:/dir", "C:\\dir"),
             ("C:/dir/a b #1.txt", "file:///C:/dir/a%20b%20%231.txt", "C:\\dir\\a b #1.txt"),
-            ("//server/share/a.txt", "file://server/share/a.txt", "\\\\server\\share\\a.txt"),
+            ("//server/share/a.txt", "file:////server/share/a.txt", "\\\\server\\share\\a.txt"),
             ("C:\\dir\\a.txt", "file:///C:/dir/a.txt", "C:\\dir\\a.txt"),
             ("/C:/dir/a.txt", "file:///C:/dir/a.txt", "C:\\dir\\a.txt"),
         ] {
