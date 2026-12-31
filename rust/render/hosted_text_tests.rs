@@ -145,6 +145,38 @@ fn the_titles_of_segments_are_measured_where_they_are_drawn() {
     assert_eq!(asked_texts(), 0);
 }
 
+#[test]
+fn a_double_click_takes_one_word_where_words_have_no_spaces_between_them() {
+    let _guard = exclusive();
+    for (shown, words) in [
+        ("我们明天去北京大学图书馆看书", &["我们", "明天", "去", "北京", "大学", "图书", "馆", "看书"][..]),
+        ("新しい写真を送ってください", &["新しい", "写真", "を", "送", "って", "ください"]),
+        ("ภาษาไทยง่าย", &["ภาษา", "ไทย", "ง่าย"]),
+        ("ordinary words", &["ordinary", " ", "words"]),
+    ] {
+        let mut page = opened(&format!(r#"VStack(alignment: .leading) {{ Text("{shown}").selectable() }}"#), vec![0]);
+        let [x, y, width, height] = places(&page)[0];
+        let mut found = Vec::new();
+        for step in 0..200 {
+            let at = [x + width * (f64::from(step) + 0.5) / 200., y + height / 2.];
+            let place = [num(at[0]), num(at[1]), int(0), flag(true)];
+            let reply = page.reply(&place, &[list(&[int(0), num(at[0]), num(at[1]), int(2)])]);
+            let mut state = Reader(&reply);
+            state.take(5);
+            let changes = state.count();
+            state.take(5 * changes + 4);
+            state.text();
+            state.take(12);
+            let word = state.text();
+            if found.last() != Some(&word) {
+                found.push(word);
+            }
+            page.up(at);
+        }
+        assert_eq!(found, words, "{shown}");
+    }
+}
+
 fn lines_at_width_30(words: &str) -> (f64, f64) {
     let page = opened(&format!(r#"VStack {{ Text("a") VStack {{ Text("{words}") }}.frame(width: 30) }}"#), vec![0]);
     let found = places(&page);

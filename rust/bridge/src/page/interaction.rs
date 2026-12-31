@@ -12,6 +12,7 @@ use loom_runtime::{
         actions::Tap,
         batch::{Change, Input as Control, Pinch, TimedInput},
         keyboard::SHIFT,
+        shown_text,
         wheel::Phase,
     },
     display::Sign,
@@ -77,6 +78,10 @@ fn character_ends(text: &str) -> Vec<usize> {
 
 pub(crate) fn field_rules(host: Option<&TypingHost>) -> Segmented {
     Segmented { clusters: host.map_or(character_ends, |host| host.clusters), words: host.map_or(|_| vec![], |host| host.words) }
+}
+
+pub(crate) fn shown_word(text: &str, at: usize, utf16: bool) -> Option<std::ops::Range<usize>> {
+    shown_text::dictionary_word(text, at, utf16, field_rules(TYPING.get()).words)
 }
 
 pub(super) fn field_room(page: &loom_runtime::page::Page<'_>) -> Option<FieldRoom> {

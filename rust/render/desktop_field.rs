@@ -396,15 +396,7 @@ pub(in crate::desktop) fn speech(resources: &dyn Bindings, layer: &DisplayLayer,
     Some(speech)
 }
 
-pub(super) fn paint(
-    layout: &PageLayout,
-    layer: &DisplayLayer,
-    area: Frame,
-    glyphs: Op,
-    rows: &[TextLine],
-) -> Option<(Vec<Op>, Option<(Op, f64)>)> {
-    let active = layout.active_field(layer.instance);
-    let rows = typed_rows(layout, layer, rows);
+pub(in crate::desktop) fn answer_typing() {
     loom_bridge::set_typing_host(TypingHost {
         clusters,
         words,
@@ -419,6 +411,17 @@ pub(super) fn paint(
         spot: laid_spot,
         room: laid_room,
     });
+}
+
+pub(super) fn paint(
+    layout: &PageLayout,
+    layer: &DisplayLayer,
+    area: Frame,
+    glyphs: Op,
+    rows: &[TextLine],
+) -> Option<(Vec<Op>, Option<(Op, f64)>)> {
+    let active = layout.active_field(layer.instance);
+    let rows = typed_rows(layout, layer, rows);
     let typed = active.map(|active| (active.prefix.clone() + active.edit.text(), active.prefix.len()));
     let field = layout.identity(layer.element);
     let room = ROOM.get().filter(|(shown, _)| active.is_some() && *shown == field).map(|(_, room)| room);
