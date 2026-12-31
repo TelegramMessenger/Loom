@@ -49,7 +49,7 @@ fn bounded(address: &[u8]) -> Option<&str> {
     std::str::from_utf8(address).ok()
 }
 
-fn file_path(address: &[u8]) -> Option<String> {
+pub(super) fn file_path(address: &[u8]) -> Option<String> {
     let address = bounded(address)?;
     let scheme = address.get(..FILE.len())?;
     if !scheme.eq_ignore_ascii_case(FILE) || address.contains(['?', '#']) {

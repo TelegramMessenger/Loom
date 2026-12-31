@@ -5,6 +5,10 @@ use super::{
 use clipboard_win::raw;
 use loom_win32_shell::clipboard::{Owner, register, updated_formats};
 use std::ptr;
+use windows_registry::LOCAL_MACHINE;
+use winsafe::{GetACP, MultiByteToWideChar, co};
+
+const PAGES: &str = r"SYSTEM\CurrentControlSet\Control\Nls\CodePage";
 
 const REGISTERED: u32 = 0xc000;
 
@@ -94,6 +98,13 @@ impl System for Native {
 
     fn write(&self, format: u32, bytes: &[u8]) -> bool {
         raw::set_without_clear(format, bytes).is_ok()
+    }
+
+    fn wide(&self, narrow: &[u8]) -> Option<String> {
+        let named = LOCAL_MACHINE.open(PAGES).and_then(|pages| pages.get_string("ACP")).ok();
+        let page = named.and_then(|page| page.parse().ok()).map_or_else(GetACP, |page: u16| unsafe { co::CP::from_raw(page) });
+        let units = MultiByteToWideChar(page, co::MBC::ERR_INVALID_CHARS, narrow).ok()?;
+        String::from_utf16(&units).ok()
     }
 }
 

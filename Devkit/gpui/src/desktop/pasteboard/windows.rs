@@ -6,6 +6,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod bitmap;
+#[cfg(test)]
+mod checks;
+mod files;
+mod html;
+mod staged;
+mod text;
+mod types;
+
 const DEVICE_BITMAP: u32 = 2;
 const BITMAP: u32 = 8;
 const TEXT: u32 = 13;
@@ -39,6 +48,7 @@ pub(super) trait System: Send + Sync {
     fn size(&self, format: u32) -> usize;
     fn read(&self, format: u32, size: usize, bytes: &mut [u8]) -> bool;
     fn write(&self, format: u32, bytes: &[u8]) -> bool;
+    fn wide(&self, narrow: &[u8]) -> Option<String>;
 }
 
 type Offers = Vec<(u32, Arc<[u8]>)>;
@@ -274,6 +284,8 @@ fn wire(text: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    mod staged;
+
     use super::{
         BITMAP, BITMAP_LIMIT, BITMAP_V5, Board, Contents, DEVICE_BITMAP, FILES, LIMIT, LINK, MARKS, PLAIN, System, TERMINATED, TEXT, Turn, UTF8,
         fits, limit, synthesized, wire,
@@ -303,6 +315,7 @@ mod tests {
         cancelled: bool,
         cancels_when_opened: Option<usize>,
         cancels_when_read: bool,
+        page: bool,
     }
 
     #[derive(Default)]
@@ -389,6 +402,10 @@ mod tests {
                 state.offers.push((format, bytes.into()));
             }
             taken
+        }
+
+        fn wide(&self, narrow: &[u8]) -> Option<String> {
+            self.state().page.then(|| narrow.iter().map(|byte| char::from(*byte)).collect())
         }
     }
 
