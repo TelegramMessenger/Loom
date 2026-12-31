@@ -564,4 +564,31 @@ mod tests {
             &[7 << 8, 0, 2, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 | 1 << 5, 0, 1 << 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, u32::MAX, 8, 10, 11]
         );
     }
+
+    #[test]
+    fn a_negative_vector_budget_refuses_the_first_vector_and_only_a_vector() {
+        let mut empty = b"LOOM\x05\0\x01\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\x07\0".to_vec();
+        let mut picture = vec![0];
+        for value in [1f32, 1., 0., 0., 1., 1.] {
+            picture.extend(value.to_le_bytes());
+        }
+        picture.extend([0; 10]);
+        let single = [&empty[..], &[1], &picture].concat();
+        let two = [&empty[..], &[2], &picture, &picture].concat();
+        empty.push(0);
+        for input in [&empty, &single, &two] {
+            result(read(input));
+        }
+        let negative = -1isize as usize;
+        for vectors in [
+            VectorLimits { max_nodes: negative, ..VectorLimits::APP },
+            VectorLimits { max_points: negative, ..VectorLimits::APP },
+        ] {
+            let read = |input: &[u8]| validate(input, DecodeProfile::Standard.into(), vectors);
+            result(read(&empty));
+            for input in [&single, &two] {
+                failure(read(input), 8, single.len(), "vectors over limit");
+            }
+        }
+    }
 }

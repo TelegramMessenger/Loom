@@ -131,6 +131,7 @@ fn a_document_says_which_properties_it_sets_and_which_text_has_its_own_font() {
         assert_eq!(set, walked, "{source}");
         super::node_facts::nodes(&decoded).iter().filter(|&&facts| facts & STYLED_TEXT != 0).count()
     };
+    assert_eq!(marked(ROWS), 0);
     assert_eq!(marked("VStack { Text(\"a\") Image(\"b\").font(.title).onTap { } }"), 0);
     assert_eq!(marked("VStack { Text(\"a\").font(.title) Text(\"b\").fontWeight(.bold) Text(\"c\") }"), 2);
 }
