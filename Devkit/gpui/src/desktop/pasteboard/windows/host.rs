@@ -2,7 +2,10 @@ use super::{
     Board, System, bitmap,
     staged::{Copy, Desk, Picture},
 };
-use crate::desktop::pasteboard::{board::QuickState, links::FileEntry, locked};
+use crate::desktop::pasteboard::{
+    locked,
+    packed::{FileEntry, QuickState},
+};
 use image::ImageFormat;
 use std::{sync::Mutex, thread::LocalKey};
 

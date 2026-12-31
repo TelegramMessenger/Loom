@@ -1,14 +1,16 @@
 use safer_ffi::prelude::*;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(target_os = "linux")]
 mod board;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(target_os = "linux")]
 mod format;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[cfg(target_os = "linux")]
 mod links;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod packed;
 #[cfg(target_os = "linux")]
 mod wayland;
 #[cfg(target_os = "windows")]
@@ -21,17 +23,17 @@ mod windows;
 mod x11;
 
 #[cfg(target_os = "linux")]
-use board::{Board, pack_items, unpack_files, unpack_strings};
+use board::Board;
 #[cfg(all(test, target_os = "linux"))]
 pub(super) use linux::BEGUN;
 #[cfg(target_os = "linux")]
 pub(super) use linux::{Action as PasteAction, png};
 #[cfg(target_os = "linux")]
 use linux::{Changes, FORMAT_LIMIT, PATIENCE, TRANSFER_TIME, board as host_board, clipboard, receive, send};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use packed::{pack_items, unpack_files, unpack_strings};
 #[cfg(target_os = "linux")]
 pub use window::follow;
-#[cfg(target_os = "windows")]
-use board::{pack_items, unpack_files, unpack_strings};
 #[cfg(target_os = "windows")]
 use win32::board as host_board;
 #[cfg(target_os = "windows")]
