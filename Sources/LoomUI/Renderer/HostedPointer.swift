@@ -165,18 +165,18 @@ extension Screen {
 }
 
 extension Screen {
-    public func scrollsContent(at p: CGPoint, wheel: Bool = false) -> Bool {
-        hit(p) { $0.scrollsContent && (!wheel || $0.kind == .scroll || !$0.isPager && (!$0.style.stripWheel || $0.style.stripPassesWheel)) } != nil
-    }
+    public func scrollsContent(at p: CGPoint, wheel: Bool = false) -> Bool { scrollsAt(p) & (wheel ? 1 : 2) != 0 }
 
     public func scrolls(at p: CGPoint, isInScroll: Bool = false) -> Bool {
-        if runtime.hasSwallowsScroll, let top = hit(p, { _ in true })?.element, sequence(first: top, next: \.parent).contains(where: { $0.style.swallowsScroll }) { return false }
-        if let e = hit(p, Field.takes)?.element, !e.style.disabled {
-            if e.kind == .tokenField && e.maxScrollOffset > 0 { return true }
-        }
-        if hit(p, { $0.kind == .slider && $0.style.vertical && Self.interactive($0) }) != nil { return false }
-        let scroll = isInScroll || scrollsContent(at: p, wheel: true)
+        let found = scrollsAt(p), scroll = isInScroll || found & 1 != 0
+        if found & 12 != 0 { return found & 8 != 0 }
         return child(p).map { $0.scrolls(at: $0.local(p), isInScroll: scroll) } ?? scroll
+    }
+
+    private func scrollsAt(_ p: CGPoint) -> UInt8 {
+        wakeForHit()
+        var found = runtime.request([.string("scrollsAt"), .double(p.x), .double(p.y)], observing: true)
+        return found?.byte() ?? 0
     }
 
     public func fingerTarget(at p: CGPoint, isInScroll: Bool) -> LoomHostFingerTarget {

@@ -2158,6 +2158,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 }
             }
         }
+        [Input::Text("scrollsAt"), x, y] => {
+            let room = super::interaction::field_room(page);
+            let at = page.scrolls_at(Point { x: number(x)?, y: number(y)? }, room).ok()?;
+            w.byte(u8::from(at.wheel) | u8::from(at.touch) << 1 | u8::from(at.settled == Some(false)) << 2 | u8::from(at.settled == Some(true)) << 3)?;
+        }
         [Input::Text("hostTargets"), x, y, handler, Input::List(missed), ref capture @ ..] => {
             let handler = match handler {
                 Input::Null => None,
@@ -6156,6 +6161,43 @@ fn pager_wheel_keeps_the_horizontal_axis_outside_the_container() {
     assert_eq!(&next[25..], &first[25..]);
     assert_eq!(wheel(-20, -20, Input::Null, false).len(), 25);
     assert!(crate::free(id));
+}
+
+#[test]
+fn a_page_tells_what_a_wheel_and_a_finger_scroll_at_a_point() {
+    const WHEEL: u8 = 1;
+    const TOUCH: u8 = 2;
+    const NO: u8 = 4;
+    let tall = |around: &str| format!(r#"
+        ScrollView {{ {around} Rect().frame(width: 90, height: 400) }}.frame(width: 100, height: 60)
+    "#);
+    for (source, expected) in [
+        (r#"Rect().frame(width: 100, height: 60)"#.into(), 0),
+        (r#"ScrollView { Rect().frame(width: 90, height: 20) }.frame(width: 100, height: 60)"#.into(), 0),
+        (tall(""), WHEEL | TOUCH),
+        (r#"HScroll { Rect().frame(width: 400, height: 60) }.frame(width: 100, height: 60)"#.into(), WHEEL | TOUCH),
+        (r#"HScroll { Rect().frame(width: 400, height: 60) }.stripWheel().frame(width: 100, height: 60)"#.into(), TOUCH),
+        (r#"HScroll { Rect().frame(width: 400, height: 60) }.stripWheel("pass").frame(width: 100, height: 60)"#.into(), WHEEL | TOUCH),
+        (r#"
+            state p = 0
+            Pager(selection: $p) { Rect() Rect() }.frame(width: 100, height: 60)
+        "#.into(), TOUCH),
+        (r#"
+            state p = 0
+            Pager(selection: $p) { Rect() Rect() }.disabled(true).frame(width: 100, height: 60)
+        "#.into(), 0),
+        (format!("{}.busy(true)", tall("").trim_end()), 0),
+        (format!("{}.swallowsScroll()", tall("").trim_end()), WHEEL | TOUCH | NO),
+        (tall(r#"Rect().frame(width: 90, height: 60).swallowsScroll()"#), WHEEL | TOUCH | NO),
+        (format!("state v = 0.5\n{}", tall(r#"Slider(value: $v).vertical().frame(width: 90, height: 60)"#)), WHEEL | TOUCH | NO),
+        (format!("state v = 0.5\n{}", tall(r#"Slider(value: $v).vertical().disabled(true).frame(width: 90, height: 60)"#)), WHEEL | TOUCH),
+        (format!("state v = 0.5\n{}", tall(r#"Slider(value: $v).frame(width: 90, height: 60)"#)), WHEEL | TOUCH),
+    ] as [(String, u8); 14] {
+        let id = host::tests::hosted_document(&super::motion_tests::test_document(&source), 1);
+        let found = query(id, &[Input::Text("scrollsAt"), Input::Int(50), Input::Int(30)]);
+        assert_eq!(found.as_deref(), Some(&[expected][..]), "{source}");
+        assert!(crate::free(id));
+    }
 }
 
 #[test]
