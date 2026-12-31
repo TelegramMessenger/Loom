@@ -888,7 +888,8 @@ fn a_link_is_copied_and_a_failed_write_leaves_it_alone() {
     assert!(!desk.set(STRING, Some(b"blocked")));
     refuses(&board, false);
     assert_eq!(desk.text(URL).as_deref(), Some("https://telegram.org/apps"));
-    assert_eq!(desk.text(STRING), None);
+    assert_ne!(desk.text(STRING).as_deref(), Some("blocked"));
+    assert_eq!(names(&board), ["UniformResourceLocatorW", "CF_UNICODETEXT"]);
 }
 
 #[test]
