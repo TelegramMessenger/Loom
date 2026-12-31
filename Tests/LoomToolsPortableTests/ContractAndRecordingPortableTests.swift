@@ -5,6 +5,12 @@ import LoomCompiler
 @_spi(LoomDesktop) @testable import LoomTools
 
 final class ContractAndRecordingPortableTests: XCTestCase {
+    private func check(_ contract: LoomComponentContract, _ prelude: String, reference: Bool = false) throws -> LoomContractTests.Outcome {
+        let prepared = try LoomCompiler.PreparedPrelude(prelude)
+        let compile = { try LoomCompiler.compile($0, prelude: prepared, libraries: LoomLibraries(), trust: .user) }
+        return try LoomContractTests.check(contract, reference: reference ? compile : nil, compile: compile)
+    }
+
     func testPortableContractTestsCatchValidBrokenAndConditionalFailures() throws {
         let contract = LoomComponentContract(
             name: "Probe",
@@ -18,20 +24,12 @@ final class ContractAndRecordingPortableTests: XCTestCase {
             sizes: ["press": ["height": "h"]],
             sample: ""
         )
-        let valid = try LoomContractTests.run(
-            ["Probe": contract],
-            prelude: #"component Probe(h = 32) { Text("Open").frame(height: h).id("press").accessibility(role: "button").onTap { emit("open") } }"#
-        )
-        XCTAssertEqual(valid["passed"] as? Bool, true, "\(valid)")
-        XCTAssertEqual(valid["checked"] as? Int, 1)
-        XCTAssertEqual(valid["events"] as? Int, 1)
+        let valid = try check(contract, #"component Probe(h = 32) { Text("Open").frame(height: h).id("press").accessibility(role: "button").onTap { emit("open") } }"#)
+        XCTAssertEqual(valid.failures, [])
+        XCTAssertEqual(valid.fired.count, 1)
 
-        let broken = try LoomContractTests.run(
-            ["Probe": contract],
-            prelude: #"component Probe(h = 32) { Text("Open").frame(height: 10).id("press") }"#
-        )
-        XCTAssertEqual(broken["passed"] as? Bool, false)
-        let failureText = String(describing: broken["failures"])
+        let broken = try check(contract, #"component Probe(h = 32) { Text("Open").frame(height: 10).id("press") }"#)
+        let failureText = String(describing: broken.failures)
         XCTAssertTrue(failureText.contains("event missing"), failureText)
         XCTAssertTrue(failureText.contains("missing role"), failureText)
         XCTAssertTrue(failureText.contains("measured"), failureText)
@@ -48,14 +46,9 @@ final class ContractAndRecordingPortableTests: XCTestCase {
             sample: ""
         )
         let prelude = #"component Opt() { Text("Hi").id("label") }"#
-        let compared = try LoomContractTests.run(
-            ["Opt": conditionalContract],
-            prelude: prelude,
-            reference: prelude
-        )
-        XCTAssertEqual(compared["passed"] as? Bool, true, "\(compared)")
-        let conditional = try XCTUnwrap(compared["conditional"] as? [String: [String]])
-        XCTAssertEqual(conditional["Opt"], ["event missing open"])
+        let compared = try check(conditionalContract, prelude, reference: true)
+        XCTAssertEqual(compared.failures, [])
+        XCTAssertEqual(compared.conditional, ["event missing open"])
     }
 
     func testPortableRecordingTraceValidationRingEvictionReplayAndExport() throws {
@@ -124,10 +117,6 @@ final class ContractAndRecordingPortableTests: XCTestCase {
         XCTAssertEqual((exported["steps"] as? [[String: Any]])?.count, 2)
     }
 
-    private final class RecordingStubScreen: StubTestScreen {
-        var resizedWidths: [Double] = []
-    }
-
     func testSharedContractsValidationRecordingAndPreviewAssembly() throws {
         let dir = try temporaryFolder()
 
@@ -139,17 +128,7 @@ final class ContractAndRecordingPortableTests: XCTestCase {
 
         for bad in [Double.nan, .infinity, 0, 4097] {
             XCTAssertThrowsError(try LoomTestState.validateWidth(bad))
-            XCTAssertThrowsError(try LoomTestState.validateLayoutBounds(width: bad, inset: 0))
         }
-        for badInset in [Double.nan, -1, 1025] {
-            XCTAssertThrowsError(try LoomTestState.validateLayoutBounds(width: 320, inset: badInset))
-        }
-        let themed = try LoomTestState.validateThemes(base: LoomScenario(), width: 320, inset: 8) { scenario, inset in
-            XCTAssertEqual(scenario.width, 320)
-            XCTAssertEqual(inset, 8)
-            return [["rule": "overflow"]]
-        }
-        XCTAssertEqual(themed.compactMap { $0["theme"] as? String }, ["light", "dark"])
         XCTAssertThrowsError(try LoomTestState.requireMatchedElement([], element: "missing"))
         XCTAssertEqual(try LoomTestState.requireMatchedElement([["id": "ok"]], element: "ok").count, 1)
 
@@ -174,14 +153,13 @@ final class ContractAndRecordingPortableTests: XCTestCase {
         XCTAssertFalse(fired)
 
         let trace = try LoomRecordingTrace<Int>(document: doc, seconds: LoomRecordingTrace<Int>.defaultDurationSeconds, live: false)
-        let recSession = try RecordingStubScreen(doc, scenario: LoomScenario())
+        let recSession = try StubTestScreen(doc, scenario: LoomScenario())
         try trace.attach(to: recSession.runtime)
         trace.capture(size: CGSize(width: 200, height: 100), slots: recSession.runtime.slots, scroll: nil, scrollKey: nil, rows: [["kind": "text", "id": "count", "text": "0", "depth": 0, "frame": [0, 0, 40, 20]]])
-        let replayed = try trace.recordScenario(recSession, width: 320, step: -1, element: nil, anonymize: false, resize: { $0.resizedWidths.append($1) }) { _, _ in
+        trace.detach()
+        let replayed = try trace.replay(index: -1, recording: false) { _, _ in
             ([["kind": "text", "id": "count", "text": "0", "depth": 0, "frame": [0, 0, 40, 20]]], [["kind": "text", "id": "count", "frame": [0, 0, 40, 20], "depth": 0]])
         }
-        XCTAssertEqual(recSession.resizedWidths, [320])
-        XCTAssertFalse(trace.isAttached(to: recSession.runtime))
         XCTAssertEqual(replayed["matched"] as? Bool, true)
 
         XCTAssertThrowsError(try LoomPreviewSheet.assemble([LoomPreviewSheet.Candidate](), capture: { _, _, _ in

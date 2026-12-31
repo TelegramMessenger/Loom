@@ -5,6 +5,7 @@ pub const OPEN_DELAY: f64 = 0.157;
 pub const CLOSE_DELAY: f64 = 0.1;
 pub const HOVER_DELAY: f64 = 0.5;
 pub const WAY_REST: f64 = 0.3;
+pub const SHORTCUT_DELAY: f64 = 0.02;
 const WAY_SLACK: f64 = 8.;
 const SCREEN_MARGIN: f64 = 200.;
 
@@ -20,7 +21,7 @@ pub struct Entry {
     pub hovers: bool,
 }
 impl Entry {
-    fn opens(self, title: u64, source: Option<u64>) -> bool {
+    pub(super) fn opens(self, title: u64, source: Option<u64>) -> bool {
         self.submenu && self.source == source && (source.is_some() || self.title == title)
     }
 }

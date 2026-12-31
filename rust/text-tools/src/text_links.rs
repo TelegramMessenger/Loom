@@ -29,11 +29,21 @@ impl Found {
 }
 
 pub fn text_links(text: &str, system: Option<Vec<Range<usize>>>, kinds: LinkKinds) -> Vec<Range<usize>> {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let mut found = Found { is_taken: vec![false; units.len()], links: Vec::new() };
-    system.unwrap_or_else(|| links(&units)).into_iter().for_each(|link| found.add(link));
     let mut place = Units::new(text);
     let wallets: Vec<_> = wallet_links(text).into_iter().map(|link| place.range(link)).collect();
+    let (units, length) = if system.is_some() && wallets.is_empty() {
+        (Vec::new(), loom_strings::utf16_count(text))
+    } else {
+        let units: Vec<u16> = if text.is_ascii() {
+            text.bytes().map(u16::from).collect()
+        } else {
+            text.encode_utf16().collect()
+        };
+        let length = units.len();
+        (units, length)
+    };
+    let mut found = Found { is_taken: vec![false; length], links: Vec::new() };
+    system.unwrap_or_else(|| links(&units)).into_iter().for_each(|link| found.add(link));
     let is_whole = |link: &&Range<usize>| found.is_free(link) && has_complete_tail(&units, (*link).clone());
     let mut whole = wallets.iter().filter(is_whole).collect::<Vec<_>>().into_iter().peekable();
     let mut place = Units::new(text);
@@ -44,18 +54,26 @@ pub fn text_links(text: &str, system: Option<Vec<Range<usize>>>, kinds: LinkKind
         }
     }
     wallets.into_iter().for_each(|link| found.add(link));
-    let mut place = Units::new(text);
-    each_tag(text, kinds, |tag| found.add(place.range(tag)));
+    let bytes = text.as_bytes();
+    if kinds.mentions && bytes.contains(&b'@')
+        || kinds.hashtags && bytes.contains(&b'#')
+        || kinds.commands && bytes.contains(&b'/')
+    {
+        let mut place = Units::new(text);
+        each_tag(text, kinds, |tag| found.add(place.range(tag)));
+    }
     found.links
 }
 
 pub fn may_hold_links(text: &[u8], kinds: LinkKinds) -> bool {
     let (mut digits, mut slashes, mut is_after_dot, mut last) = (0, 0, false, 0);
+    let (mut has_at, mut in_www, mut www) = (false, false, 0u8);
     for &byte in text {
         if byte > b'@' {
             if last == b'.' && is_after_dot {
                 return true;
             }
+            www = if byte | 32 == b'w' { (www + 1).min(3) } else { 0 };
             is_after_dot = false;
             last = byte;
             continue;
@@ -63,24 +81,38 @@ pub fn may_hold_links(text: &[u8], kinds: LinkKinds) -> bool {
         if kinds.mentions && byte == b'@' || kinds.hashtags && byte == b'#' {
             return true;
         }
+        if byte == b'@' {
+            has_at = true;
+        }
         if byte.is_ascii_digit() {
+            if (has_at || in_www) && last == b'.' && is_after_dot {
+                return true;
+            }
             digits += 1;
             if digits >= 6 {
                 return true;
             }
             slashes = 0;
             is_after_dot = false;
-        } else if byte == b' ' {
-            digits = 0;
+        } else if byte <= b' ' {
+            if byte == b' ' {
+                digits = 0;
+            }
+            has_at = false;
+            in_www = false;
         }
         match byte {
             b':' => slashes = 1,
             b'/' if kinds.commands || slashes == 2 => return true,
             b'/' => slashes = if slashes == 1 { 2 } else { 0 },
-            b'.' => is_after_dot = !is_after_dot && last != b' ',
+            b'.' => {
+                is_after_dot = !is_after_dot && last != b' ';
+                in_www |= www == 3;
+            }
             _ if byte != b' ' && last == b'.' && is_after_dot => return true,
             _ => is_after_dot = false,
         }
+        www = 0;
         last = byte;
     }
     false
@@ -139,8 +171,12 @@ fn ton_domains(text: &str) -> impl Iterator<Item = Range<usize>> {
     let mut from = 0;
     std::iter::from_fn(move || {
         while from < bytes.len() {
-            let start = from + bytes[from..].iter().position(is_inside)?;
-            let end = start + bytes[start..].iter().take_while(|byte| is_inside(byte)).count();
+            let (dot, _) = text[from..].match_indices('.').find(|&(i, _)| {
+                bytes[from + i..].get(..4).is_some_and(|suffix| suffix.eq_ignore_ascii_case(b".ton"))
+            })?;
+            let dot = from + dot;
+            let start = dot - bytes[from..dot].iter().rev().take_while(|byte| is_inside(byte)).count();
+            let end = dot + 4 + bytes[dot + 4..].iter().take_while(|byte| is_inside(byte)).count();
             from = end;
             let zone = (start + 5..=end)
                 .rev()

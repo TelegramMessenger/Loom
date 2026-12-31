@@ -28,6 +28,31 @@ final class HoverTests: ScreenTestCase {
         XCTAssertEqual(events, ["window true 10 20", "window false 10 80", "child true 10 40"])
     }
 
+    func testRemovingAnEmbeddedScreenTransfersHoverBeforeTheNextMove() throws {
+        let window = try open("""
+        state shown = true
+        ZStack(alignment: .topLeading) {
+            Rect().fillWidth().fillHeight().onHover { emit("window", hovering, x, y) }
+            if shown { Media("screen:child").padding(10).frame(width: 200, height: 200) }
+        }.fillWidth().fillHeight()
+        """)
+        var child: Screen? = try open("""
+        Rect().fillWidth().fillHeight().onHover { emit("child", hovering, x, y) }
+        """)
+        window.embedded = { $0 == "screen:child" ? child : nil }
+        window.frame(size, scale: 1, time: 0)
+        window.move(CGPoint(x: 20, y: 30), held: false)
+
+        child = nil
+        window.show(["shown": .bool(false)])
+        window.frame(size, scale: 1, time: 1)
+
+        let handoff = ["child true 10 20", "child false 10 20", "window true 20 30"]
+        XCTAssertEqual(events, handoff)
+        window.exit()
+        XCTAssertEqual(events, handoff + ["window false 20 30"])
+    }
+
     func testScrollingOverTwoRowsInsideAnEmbeddedScreenTransfersHover() throws {
         let window = try open("""
         ScrollView {
@@ -55,31 +80,6 @@ final class HoverTests: ScreenTestCase {
         XCTAssertEqual(events, ["second true 12 12"])
     }
 
-    func testRemovingAnEmbeddedScreenTransfersHoverBeforeTheNextMove() throws {
-        let window = try open("""
-        state shown = true
-        ZStack(alignment: .topLeading) {
-            Rect().fillWidth().fillHeight().onHover { emit("window", hovering, x, y) }
-            if shown { Media("screen:child").padding(10).frame(width: 200, height: 200) }
-        }.fillWidth().fillHeight()
-        """)
-        var child: Screen? = try open("""
-        Rect().fillWidth().fillHeight().onHover { emit("child", hovering, x, y) }
-        """)
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
-        window.move(CGPoint(x: 20, y: 30), held: false)
-
-        child = nil
-        window.show(["shown": .bool(false)])
-        window.frame(size, scale: 1, time: 1)
-
-        let handoff = ["child true 10 20", "child false 10 20", "window true 20 30"]
-        XCTAssertEqual(events, handoff)
-        window.exit()
-        XCTAssertEqual(events, handoff + ["window false 20 30"])
-    }
-
     func testEmbeddedScreenTransitionsUseTheCurrentPoint() throws {
         let window = try open("""
         VStack(spacing: 0) {
@@ -95,14 +95,9 @@ final class HoverTests: ScreenTestCase {
         window.exit()
 
         XCTAssertEqual(events, [
-            "window true 10 20",
-            "window false 20 60",
-            "child true 10 10",
-            "child false 20 -25",
-            "window true 30 25",
-            "window false 40 70",
-            "child true 30 20",
-            "child false 30 20"
+            "window true 10 20", "window false 20 60", "child true 10 10",
+            "child false 20 -25", "window true 30 25", "window false 40 70",
+            "child true 30 20", "child false 30 20"
         ])
     }
 
@@ -133,9 +128,7 @@ final class HoverTests: ScreenTestCase {
     }
 
     func testPressInsideAnEmbeddedScreenWithoutMovingFirst() throws {
-        let window = try open("""
-        Media("screen:child").frame(width: 200, height: 100)
-        """)
+        let window = try open("Media(\"screen:child\").frame(width: 200, height: 100)")
         try embed(in: window)
         let point = CGPoint(x: 10, y: 20)
         window.click(point)
@@ -190,9 +183,7 @@ final class HoverTests: ScreenTestCase {
     }
 
     func testEmbeddedScrollBlockerStillReceivesHoverOnEntry() throws {
-        let window = try open("""
-        Media("screen:child").fillWidth().fillHeight()
-        """)
+        let window = try open("Media(\"screen:child\").fillWidth().fillHeight()")
         try embed("""
         Rect().fillWidth().fillHeight().swallowsScroll().onHover { emit("child", hovering, x, y) }
         """, in: window)

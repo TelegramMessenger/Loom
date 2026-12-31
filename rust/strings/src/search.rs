@@ -1,4 +1,34 @@
-use crate::{characters::grapheme_extend, combining_class, decompose, search_data::{special, width}};
+use crate::{INDEXES, VALUES, characters::grapheme_extend, combining_class, decompose, search_data::{special, width}};
+
+const fn base_index(scalar: u32) -> Option<usize> {
+    match scalar {
+        0..0x500 => Some(scalar as usize),
+        0x1e00..0x2300 => Some(0x500 + (scalar - 0x1e00) as usize),
+        _ => None,
+    }
+}
+
+static BASES: [u16; 0xa00] = {
+    let mut bases = [0; 0xa00];
+    let mut i = 0;
+    while i < INDEXES.len() {
+        let [a, b, c, d, low, high, _] = INDEXES[i];
+        let first = u32::from_le_bytes(VALUES[u16::from_le_bytes([low, high]) as usize]);
+        if first < 0x510 {
+            let index = base_index(u32::from_le_bytes([a, b, c, d])).expect("extend the search base ranges");
+            bases[index] = first as u16;
+        }
+        i += 1;
+    }
+    bases
+};
+
+fn search_base(c: char) -> char {
+    match base_index(c as u32).map(|i| BASES[i]) {
+        None | Some(0) => c,
+        Some(base) => char::from_u32(u32::from(base)).unwrap(),
+    }
+}
 
 // The Foundation fold tables are Unicode 15.1; ignore combining classes
 // assigned only in Unicode 16 or 17, without altering shared canonical tables.
@@ -26,15 +56,24 @@ pub fn search_fold(input: &str) -> String {
             continue;
         }
         let c = width(raw);
-        let mut first = None;
-        decompose(c, foundation_class(c), |v, _| {
-            first.get_or_insert(v);
-        });
-        let base = first.filter(|&v| v < 0x510).and_then(char::from_u32).unwrap_or(c);
+        let base = search_base(c);
+        if base.is_ascii() {
+            output.push(base.to_ascii_lowercase());
+            while chars.next_if(|&v| !v.is_ascii() && grapheme_extend(v)).is_some() {}
+            continue;
+        }
         if let Some(value) = special(base) {
             cluster.extend(value.chars());
         } else {
-            cluster.extend(base.to_lowercase());
+            let mut lower = base.to_lowercase();
+            let first = lower.next().unwrap();
+            if first < '\u{510}' && lower.len() == 0 {
+                output.push(first);
+                while chars.next_if(|&v| grapheme_extend(v)).is_some() {}
+                continue;
+            }
+            cluster.push(first);
+            cluster.extend(lower);
         }
         let mut unchanged = cluster.as_slice() == [raw] && raw == c && base == c;
         let keep = cluster.last().is_some_and(|&v| v >= '\u{510}');
@@ -55,6 +94,13 @@ pub fn search_fold(input: &str) -> String {
 }
 
 pub fn search_words(text: &str) -> Vec<String> {
+    if text.is_ascii() {
+        return text
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+    }
     let folded = search_fold(text);
     let mut words = Vec::new();
     let mut start = 0;
@@ -77,6 +123,29 @@ pub fn search_words(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_bases_match_the_first_canonical_scalar_below_the_cutoff() {
+        for &[a, b, c, d, ..] in INDEXES {
+            let c = char::from_u32(u32::from_le_bytes([a, b, c, d])).unwrap();
+            let mut first = None;
+            decompose(c, foundation_class(c), |v, _| {
+                first.get_or_insert(v);
+            });
+            let expected = first.filter(|&v| v < 0x510).and_then(char::from_u32).unwrap_or(c);
+            assert_eq!(search_base(c), expected, "{c:?}");
+        }
+        assert_eq!(search_fold("Й\u{301} ᾈ Ḟ ≠ 각"), "и α f = 각");
+    }
+
+    #[test]
+    fn ascii_words_and_mixed_names_follow_the_same_search_rules() {
+        assert_eq!(search_words("@Dev_Team-42\r\nRust"), ["dev", "team", "42", "rust"]);
+        assert!(search_words(" \r\n._#\0").is_empty());
+        assert_eq!(search_words("Андрей Pe\u{301}trov Ａ\u{301}ＢＣ"), ["андреи", "petrov", "abc"]);
+        assert_eq!(search_fold("Z\u{301}\u{308}É\0\u{301}A"), "ze\0\u{301}a");
+        assert_eq!(search_fold("A\u{fe0f}\u{20e3}中\u{301}"), "a中");
+    }
 
     #[test]
     fn foundation_search_does_not_apply_general_compatibility_decomposition() {

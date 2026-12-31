@@ -229,7 +229,7 @@ impl Pinch {
     }
 }
 
-fn is_hidden(nodes: &[HitNode], id: u32) -> bool {
+pub(super) fn is_hidden(nodes: &[HitNode], id: u32) -> bool {
     std::iter::successors(Some(id), |&child| nodes.get(child as usize)?.parent.filter(|&p| p < child))
         .any(|at| nodes.get(at as usize).is_none_or(|node| node.hidden || node.invisible))
 }
@@ -1423,6 +1423,7 @@ impl Controls {
                         };
                         if still
                             && let Some(t) = scene.targets.get(press.instance as usize)
+                            && scene.above(press.instance).all(|id| !scene.tree.nodes[id as usize].hidden)
                             && let Some(action) = press.state.hold(t.control, shown)
                         {
                             if t.control.delay.is_some()
@@ -2375,10 +2376,11 @@ impl Controls {
         kind: Pinch,
     ) -> (Option<u32>, Option<(RemovedPointer, OriginGeometry)>) {
         if let Some(drag) = &self.drag {
-            if scene
-                .targets
-                .get(drag.instance as usize)
-                .is_some_and(|t| !t.control.disabled && !t.control.busy && kind.action(t).is_some())
+            if !is_hidden(scene.tree.nodes, drag.instance)
+                && scene
+                    .targets
+                    .get(drag.instance as usize)
+                    .is_some_and(|t| !t.control.disabled && !t.control.busy && kind.action(t).is_some())
             {
                 return (Some(drag.instance), None);
             }
@@ -2389,10 +2391,11 @@ impl Controls {
             return (None, Some((RemovedPointer::Drag, origin.geom)));
         }
         if let Some((instance, ..)) = self.press_handler {
-            if scene
-                .targets
-                .get(instance as usize)
-                .is_some_and(|t| !t.control.disabled && !t.control.busy && kind.action(t).is_some())
+            if !is_hidden(scene.tree.nodes, instance)
+                && scene
+                    .targets
+                    .get(instance as usize)
+                    .is_some_and(|t| !t.control.disabled && !t.control.busy && kind.action(t).is_some())
             {
                 return (Some(instance), None);
             }
@@ -3668,7 +3671,7 @@ impl Controls {
     }
 
     fn scrub_hover(&mut self, scene: &Scene<'_>, hit: Option<Hit>) {
-        if scene.sliders.is_empty()
+        if scene.sliders.is_empty() && !self.scrub.has_hover()
             || self
                 .press
                 .as_ref()
@@ -3744,7 +3747,10 @@ impl Controls {
                         color: t.hover_color,
                         content: t.state_content,
                         scrub: t.scrub_hover && t.control.kind == Kind::Slider,
-                        tooltip: t.tooltip.is_some(),
+                        tooltip: t.tooltip.is_some()
+                            && questions & 64 != 0
+                            && targets.targets[6].is_none()
+                            && !is_hidden(scene.tree.nodes, hit.instance),
                         ..Default::default()
                     });
                 }
@@ -4072,7 +4078,11 @@ impl Controls {
         }
         if let Some(Press { instance, tracking, state, .. }) = &self.press
             && (matches!(tracking, Tracking::Color) || state.ends_with_button)
-            && !crate::access::can_adjust(session, *instance).unwrap_or(false)
+            && (!crate::access::can_adjust(session, *instance).unwrap_or(false)
+                || matches!(tracking, Tracking::Color)
+                    && std::iter::successors(Some(*instance), |&child| {
+                        session.instances().get(child as usize)?.parent.filter(|&p| p < child)
+                    }).any(|at| crate::access::holds(session, at, crate::access::key::HIDDEN).unwrap_or(true)))
         {
             if state.ends_with_button {
                 self.press_look = None;

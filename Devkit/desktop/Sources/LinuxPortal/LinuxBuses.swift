@@ -4,14 +4,13 @@ import HostInput
 import PlatformLinux
 import PlatformServices
 
-public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus, PortalProxyBus, PortalContrastBus, PortalScreenCastBus, @unchecked Sendable {
-    private static let shared = HostPortalBus()
+public final class HostPortalBus: PortalWorkspaceBus, PortalInhibitBus, PortalCameraBus, PortalGlobalShortcutsBus, PortalMemoryBus, PortalNetworkBus, PortalProxyBus, PortalScreenCastBus, @unchecked Sendable {
+    static let shared = HostPortalBus()
 
     private let lock = NSLock()
     private let post: ((UInt32) -> Void)?
     private var name = ""
     private var isConnected = false
-    private var hasHighContrast = false
     private let replies = HostReplies<LoomPortalEvent>()
     private let events = HostEventObservers<LoomPortalEvent>()
     private let settings = HostEventObservers<LoomPortalEvent>()
@@ -27,30 +26,10 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
 
     public var uniqueName: String { lock.withLock { name } }
     public var observationCount: Int { events.count }
-    var highContrast: Bool { lock.withLock { hasHighContrast } }
     var pendingReplyCount: Int { replies.count }
-
-    public func onResponse(handle: String, _ handler: @escaping (PortalFileChooserResponse) -> Void) -> PlatformObservation {
-        events.add { if $0.kind == .chosen, $0.string == handle { handler(PortalFileChooserResponse(code: $0.code, uris: $0.texts)) } }
-    }
 
     public func onResponse(handle: String, _ handler: @escaping (UInt32) -> Void) -> PlatformObservation {
         events.add { if $0.kind == .answered, $0.string == handle { handler($0.code) } }
-    }
-
-    public func onLocation(session: String, _ handler: @escaping (PortalLocationUpdate) -> Void) -> PlatformObservation {
-        events.add {
-            guard $0.kind == .moved, $0.string == session else { return }
-            let place = $0.place
-            handler(PortalLocationUpdate(latitude: place.latitude, longitude: place.longitude, altitude: place.altitude.known ? place.altitude.value : nil,
-                                         accuracy: place.accuracy, speed: place.speed.known ? place.speed.value : nil,
-                                         heading: place.heading.known ? place.heading.value : nil,
-                                         seconds: place.dated ? place.seconds : nil, microseconds: place.dated ? place.microseconds : nil))
-        }
-    }
-
-    public func onSessionClosed(session: String, _ handler: @escaping () -> Void) -> PlatformObservation {
-        events.add { if $0.kind == .closed, $0.string == session { handler() } }
     }
 
     public func onResponse(handle: String, _ handler: @escaping (PortalShortcutResponse) -> Void) -> PlatformObservation {
@@ -91,30 +70,6 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         return observation
     }
 
-    public func send(_ request: PortalFileChooserRequest, reply: @escaping (String?) -> Void) {
-        askHandle(reply) { id in
-            let rows = request.options.flatMap { name, option -> [(LoomPortalOptionKind, String, String, Bool)] in
-                switch option {
-                case let .string(text): [(.text, name, text, false)]
-                case let .flag(on): [(.flag, name, "", on)]
-                case let .path(bytes): [(.path, name, String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self), false)]
-                case let .filters(filters):
-                    filters.flatMap { [(.filter, $0.name, "", false)] + $0.rules.map {
-                        switch $0 { case let .glob(p): (.glob, "", p, false); case let .mimeType(t): (.mimeType, "", t, false) }
-                    } }
-                }
-            }
-            func sendOptions(_ options: [LoomPortalOption]) {
-                guard options.count < rows.count else { return loom_portal_post(id, request.method.rawValue, request.parent, request.title, options, options.count) }
-                let row = rows[options.count]
-                row.1.withCString { name in row.2.withCString { sendOptions(options + [LoomPortalOption(kind: row.0, name: name, text: $0, flag: row.3)]) } }
-            }
-            sendOptions([])
-        }
-    }
-
-    public func createSession(token: String, accuracy: UInt32, reply: @escaping (String?) -> Void) { askHandle(reply) { loom_portal_create_session($0, token, accuracy) } }
-    public func start(session: String, token: String, reply: @escaping (String?) -> Void) { askHandle(reply) { loom_portal_start_session($0, session, token) } }
     public func inhibitIdle(token: String, reason: String, reply: @escaping (String?) -> Void) { askHandle(reply) { loom_portal_inhibit($0, token, reason) } }
     public func accessCamera(token: String, reply: @escaping (String?) -> Void) { askHandle(reply) { loom_portal_access_camera($0, token) } }
     public func makeGlobalShortcuts(sessionEvents: DesktopSessionEvents) -> PortalGlobalShortcuts { PortalGlobalShortcuts(bus: self, sessionEvents: sessionEvents, deliver: HostMainQueue.async) }
@@ -139,18 +94,10 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         ask({ reply($0.code == 0 ? .proxies($0.texts) : $0.code == 1 ? .missing : .failed) }) { loom_portal_proxies($0, uri) }
     }
 
-    public func read(_ reply: @escaping (PortalAppearanceSnapshot?) -> Void) {
-        ask({
-            let a = $0.appearance
-            reply($0.code == 0 ? PortalAppearanceSnapshot(colorScheme: Int(a.color_scheme), accentColor: a.has_accent ? PortalRGB(red: a.red, green: a.green, blue: a.blue) : nil, enableAnimations: !a.reduced_motion) : nil)
-        }) { loom_portal_appearance($0) }
+    func observeAppearance(_ handler: @escaping () -> Void) -> PlatformObservation {
+        settings.add { if $0.kind == .appearanceChanged { handler() } }
     }
 
-    public func observe(_ handler: @escaping (PortalAppearanceSignal) -> Void) -> PlatformObservation {
-        settings.add { if $0.kind == .appearanceChanged { handler(.changed) } else if $0.kind == .appearanceLost { handler(.invalidated) } }
-    }
-
-    func observeContrast(_ handler: @escaping () -> Void) -> PlatformObservation { settings.add { if $0.kind == .contrastChanged { handler() } } }
     public func close(handle: String) { loom_portal_close(handle) }
     public func close(request: String) { loom_portal_close(request) }
     public func close(session: String) { loom_portal_close(session) }
@@ -170,20 +117,25 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         ask({ reply($0.text.map { String(cString: $0) }) }, send)
     }
 
-    private func ask(_ reply: @escaping (LoomPortalEvent) -> Void, _ send: (UInt32) -> Void) {
+    @discardableResult
+    func ask(_ reply: @escaping (LoomPortalEvent) -> Void, _ send: (UInt32) -> Void) -> UInt32? {
         guard let id = lock.withLock({ isConnected ? replies.add(reply) : nil }) else {
             reply(Self.failedEvent())
             HostMainQueue.wake()
-            return
+            return nil
         }
         if let post { post(id) } else { send(id) }
+        return id
+    }
+
+    func cancelReply(_ id: UInt32) -> Bool {
+        replies.remove(id) != nil
     }
 
     func receive(_ event: LoomPortalEvent) {
         switch event.kind {
         case .connected: lock.withLock { (name, isConnected) = (event.string, true) }
         case .replied: replies.answer(event.id, event)
-        case .contrastChanged: lock.withLock { hasHighContrast = event.code == 1 }; settings.notify(event)
         case .lost:
             let pending = lock.withLock {
                 isConnected = false
@@ -193,8 +145,124 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
             let failed = Self.failedEvent()
             pending.forEach { $0(failed) }
             if !pending.isEmpty { HostMainQueue.wake() }
-        case .lowMemory, .appearanceChanged, .networkChanged, .appearanceLost: settings.notify(event)
+        case .lowMemory, .appearanceChanged, .networkChanged: settings.notify(event)
         default: events.notify(event)
+        }
+    }
+}
+
+public final class HostLocation: PlatformLocation {
+    private let bus: HostPortalBus
+    private let deliver: (@escaping () -> Void) -> Void
+    private let cancelRequest: (UInt32) -> Void
+
+    init(bus: HostPortalBus, deliver: @escaping (@escaping () -> Void) -> Void = HostMainQueue.async, cancel: @escaping (UInt32) -> Void = loom_portal_cancel) {
+        self.bus = bus
+        self.deliver = deliver
+        self.cancelRequest = cancel
+    }
+
+    public func requestFix(accuracy: PlatformLocationAccuracy, completion: @escaping (Result<PlatformLocationFix, PlatformLocationError>) -> Void) -> PlatformObservation {
+        let pending = PendingLocationRequest<Result<PlatformLocationFix, PlatformLocationError>>(onMain: deliver, completion: completion)
+        let level: UInt32 = accuracy == .street ? 4 : 3
+        let id = bus.ask({ event in pending.finish(Self.result(from: event)) }) { loom_portal_location($0, level) }
+        return PlatformBlockObservation { [weak bus, cancelRequest] in
+            pending.cancel()
+            if let id, bus?.cancelReply(id) == true { cancelRequest(id) }
+        }
+    }
+
+    static func result(from event: LoomPortalEvent) -> Result<PlatformLocationFix, PlatformLocationError> {
+        switch event.code {
+        case 0:
+            let place = event.place
+            let date = place.dated ? Date(timeIntervalSince1970: Double(place.seconds) + Double(min(place.microseconds, 999_999)) / 1_000_000) : Date()
+            return PlatformLocationFix(
+                latitude: place.latitude, longitude: place.longitude, accuracy: place.accuracy,
+                altitude: place.altitude.known ? place.altitude.value : nil,
+                course: place.heading.known ? place.heading.value : nil,
+                speed: place.speed.known ? place.speed.value : nil, date: date
+            ).map(Result.success) ?? .failure(.unavailable)
+        case 1: return .failure(.denied)
+        case 2: return .failure(.disabled)
+        default: return .failure(.unavailable)
+        }
+    }
+}
+
+enum HostFilePanels {
+    static func make(
+        bus: HostPortalBus,
+        deliver: @escaping (@escaping () -> Void) -> Void = HostMainQueue.async,
+        cancel: @escaping (UInt32) -> Void = loom_portal_cancel
+    ) -> DesktopFilePanels {
+        func safe(_ text: String?) -> String {
+            text.flatMap { $0.utf8.contains(0) ? nil : $0 } ?? ""
+        }
+        func start<Value>(
+            save: Bool, multiple: Bool, directory: Bool, host: PlatformPanelHost,
+            title: String?, prompt: String?, folder: URL?, name: String, filters: String,
+            panel: DesktopFilePanel<Value>,
+            map: @escaping (LoomPortalEvent) -> PlatformPanelResult<Value>
+        ) {
+            let modal: Bool = switch host { case .floating, .above: false; case .sheet, .modal: true }
+            let parent: String = if case let .sheet(window) = host, let window = window as? PortalParentWindow { safe(window.portalIdentifier) } else { "" }
+            let id = bus.ask({ event in panel.complete(map(event)) }) { id in
+                loom_portal_dialog(id, save, modal, multiple, directory, parent, safe(title), safe(prompt), safe(folder?.absoluteString), name.replacingOccurrences(of: "\0", with: "_"), filters)
+            }
+            if let id {
+                panel.setCancelHandler { [weak bus] in
+                    if bus?.cancelReply(id) == true { cancel(id) }
+                }
+            }
+        }
+        return DesktopFilePanels(
+            deliver: deliver,
+            observeParentClose: { ($0 as? PortalParentWindow)?.observeClose($1) },
+            startOpen: { request, host, panel in
+                let directory = request.canChooseDirectories && !request.canChooseFiles
+                let filters = encodeFilters(directory: directory, extensions: request.allowedFileExtensions, contentTypes: request.allowedContentTypeIdentifiers)
+                start(save: false, multiple: request.allowsMultipleSelection, directory: directory, host: host,
+                      title: request.message, prompt: request.prompt, folder: request.directoryURL, name: "", filters: filters, panel: panel) {
+                    filesResult(from: $0, isDirectory: directory)
+                }
+            },
+            startSave: { request, host, panel in
+                let filters = encodeFilters(directory: false, extensions: request.allowedFileExtensions, contentTypes: nil)
+                start(save: true, multiple: false, directory: false, host: host,
+                      title: request.message, prompt: request.prompt, folder: request.directoryURL, name: request.nameFieldStringValue, filters: filters, panel: panel) {
+                    fileResult(from: $0)
+                }
+            }
+        )
+    }
+
+    static func encodeFilters(directory: Bool, extensions: [String]?, contentTypes: [String]?) -> String {
+        guard !directory else { return "" }
+        if let extensions {
+            return extensions.filter { !$0.contains("\n") && !$0.utf8.contains(0) }.map { "e:" + $0 }.joined(separator: "\n")
+        }
+        if let contentTypes {
+            return contentTypes.map { $0.contains("\n") || $0.utf8.contains(0) ? "t:invalid" : "t:" + $0 }.joined(separator: "\n")
+        }
+        return ""
+    }
+
+    static func filesResult(from event: LoomPortalEvent, isDirectory: Bool) -> PlatformPanelResult<[URL]> {
+        switch event.code {
+        case 0:
+            let urls = event.texts.map { URL(fileURLWithPath: $0, isDirectory: isDirectory) }
+            return urls.isEmpty ? .failed : .chosen(urls)
+        case 1: return .cancelled
+        default: return .failed
+        }
+    }
+
+    static func fileResult(from event: LoomPortalEvent) -> PlatformPanelResult<URL> {
+        switch filesResult(from: event, isDirectory: false) {
+        case let .chosen(urls): return urls.count == 1 ? .chosen(urls[0]) : .failed
+        case .cancelled: return .cancelled
+        case .failed: return .failed
         }
     }
 }
@@ -416,98 +484,343 @@ public final class HostMediaControls: PlatformMediaControls {
     }
 }
 
-public final class HostNotificationBus: DesktopNotificationBus {
+public final class HostNotifications: PlatformNotifications {
+    private final class Slot {
+        weak var center: HostNotifications?
+        init(_ center: HostNotifications) { self.center = center }
+    }
+
+    enum ServerState {
+        case connecting
+        case ready
+        case unavailable
+    }
+
     private static let lock = NSRecursiveLock()
-    private static var buses: [UInt32: HostNotificationBus] = [:]
+    private static var centers: [UInt32: Slot] = [:]
 
     private let connection: UInt32
-    private let post: ((UInt32) -> Bool)?
-    private var isConnected: Bool
-    private let replies = HostReplies<LoomNotificationEvent>()
-    private let observers = HostEventObservers<DesktopNotificationSignal>()
+    private var state: ServerState
+    private var supported: Bool
+    private var categories: [String: PlatformNotificationReplyAction] = [:]
+    private var waitingAuth: [(PlatformNotificationAuthorization) -> Void] = []
+    private var records: [UInt64: PlatformDeliveredNotification] = [:]
+    private var completions: [UInt64: (Error?) -> Void] = [:]
+    private var pendingTickets: [UInt64] = []
+    private var deliveredTickets: [UInt64] = []
+    private var quitting: PlatformObservation?
+    private var hasQuit = false
+    private let sendPost: ((LoomNotificationPost, [UInt8], [UInt8]) -> LoomNotificationSendResult)?
+    private let removePendingHook: (([UInt8]) -> Void)?
+    private let removeDeliveredHook: (([UInt8]) -> Void)?
+    private let removeShownHook: (() -> Void)?
 
-    init(connection: UInt32 = 0, connected: Bool = true, post: ((UInt32) -> Bool)? = nil) {
+    public weak var delegate: PlatformNotificationsDelegate?
+
+    init(
+        connection: UInt32 = 0,
+        state: ServerState = .connecting,
+        sendPost: ((LoomNotificationPost, [UInt8], [UInt8]) -> LoomNotificationSendResult)? = nil,
+        removePending: (([UInt8]) -> Void)? = nil,
+        removeDelivered: (([UInt8]) -> Void)? = nil,
+        removeShown: (() -> Void)? = nil
+    ) {
         self.connection = connection
-        self.isConnected = connected
-        self.post = post
+        self.state = state
+        self.supported = state != .unavailable
+        self.sendPost = sendPost
+        self.removePendingHook = removePending
+        self.removeDeliveredHook = removeDelivered
+        self.removeShownHook = removeShown
     }
 
-    public static func connect() -> HostNotificationBus? {
+    deinit {
+        let (waiting, pending, quit) = Self.lock.withLock { () -> ([(PlatformNotificationAuthorization) -> Void], [(Error?) -> Void], PlatformObservation?) in
+            if connection != 0, Self.centers[connection]?.center == nil {
+                Self.centers[connection] = nil
+            }
+            let waiting = waitingAuth
+            waitingAuth = []
+            let pending = completions.sorted { $0.key < $1.key }.map(\.value)
+            completions = [:]
+            records = [:]
+            pendingTickets = []
+            deliveredTickets = []
+            let quit = quitting
+            quitting = nil
+            return (waiting, pending, quit)
+        }
+        quit?.cancel()
+        if !waiting.isEmpty || !pending.isEmpty {
+            HostMainQueue.async {
+                waiting.forEach { $0(.unsupported) }
+                pending.forEach { $0(DesktopNotificationError.cancelled) }
+            }
+        }
+    }
+
+    public static func connect() -> HostNotifications? {
         lock.withLock {
             let connection = loom_notifications_connect { event in
-                HostNotificationBus.lock.withLock { HostNotificationBus.buses[event.connection] }?.receive(event)
+                HostNotifications.lock.withLock { HostNotifications.centers[event.connection]?.center }?.receive(event)
             }
             guard connection != 0 else { return nil }
-            let bus = buses[connection] ?? HostNotificationBus(connection: connection)
-            buses[connection] = bus
-            return bus
+            if let existing = centers[connection]?.center { return existing }
+            let center = HostNotifications(connection: connection, state: .connecting)
+            centers[connection] = Slot(center)
+            return center
         }
     }
 
-    var pendingReplyCount: Int { replies.count }
+    public var isSupported: Bool { Self.lock.withLock { supported } }
+    var pendingCompletionCount: Int { Self.lock.withLock { completions.count } }
+    var waitingAuthCount: Int { Self.lock.withLock { waitingAuth.count } }
+    var recordCount: Int { Self.lock.withLock { records.count } }
 
-    public func observe(_ handler: @escaping (DesktopNotificationSignal) -> Void) -> PlatformObservation { observers.add(handler) }
-    public func capabilities(_ reply: @escaping ([String]?) -> Void) {
-        ask({ event in reply(event.names.data.map { data in (0..<event.names.length).map { String(cString: data[$0].text) } }) }) { loom_notifications_capabilities(connection, $0) }
-    }
-    public func isInhibited(_ reply: @escaping (Bool?) -> Void) { ask({ reply($0.known ? $0.inhibited : nil) }) { loom_notifications_inhibited(connection, $0) } }
-    public func notify(_ call: DesktopNotificationCall, replaces: UInt32, reply: @escaping (UInt32?) -> Void) {
-        ask({ reply($0.shown == 0 ? nil : $0.shown) }) { send(call, id: $0, replaces: replaces) }
-    }
-    public func close(id: UInt32) { loom_notifications_close(connection, id) }
-
-    private func ask(_ reply: @escaping (LoomNotificationEvent) -> Void, _ send: (UInt32) -> Bool) {
-        guard let id = Self.lock.withLock({ isConnected ? replies.add(reply) : nil }) else {
-            reply(LoomNotificationEvent())
-            HostMainQueue.wake()
-            return
-        }
-        let sent = post?(id) ?? send(id)
-        if !sent {
-            replies.answer(id, LoomNotificationEvent())
-            HostMainQueue.wake()
+    public func setCategories(_ categories: [PlatformNotificationCategory]) {
+        Self.lock.withLock {
+            limitToThisRun()
+            self.categories = [:]
+            for category in categories { self.categories[category.identifier] = category.reply }
         }
     }
 
-    private func send(_ call: DesktopNotificationCall, id: UInt32, replaces: UInt32) -> Bool {
-        var remaining = call.hints.makeIterator()
-        func postCall(_ actions: [LoomNotificationAction], _ hints: [LoomNotificationHint]) -> Bool {
-            let index = actions.count * 2
-            if index + 1 < call.actions.count {
-                return call.actions[index].withCString { key in call.actions[index + 1].withCString { postCall(actions + [LoomNotificationAction(key: key, title: $0)], hints) } }
+    public func requestAuthorization(_ completion: @escaping (Bool) -> Void) {
+        authorizationStatus { completion($0 == .authorized) }
+    }
+
+    public func authorizationStatus(_ completion: @escaping (PlatformNotificationAuthorization) -> Void) {
+        let immediate: PlatformNotificationAuthorization? = Self.lock.withLock {
+            if hasQuit { return .unsupported }
+            switch state {
+            case .connecting:
+                waitingAuth.append(completion)
+                return nil
+            case .ready:
+                return .authorized
+            case .unavailable:
+                return .unsupported
             }
-            if let (name, hint) = remaining.next() {
-                return name.withCString { key in
-                    switch hint {
-                    case let .flag(on): postCall(actions, hints + [LoomNotificationHint(name: key, text: nil, flag: on)])
-                    case let .string(text): text.withCString { postCall(actions, hints + [LoomNotificationHint(name: key, text: $0, flag: false)]) }
-                    }
-                }
-            }
-            return loom_notifications_post(connection, id, replaces, call.summary, call.body, "", actions, actions.count, hints, hints.count)
         }
-        return postCall([], [])
+        if let immediate { HostMainQueue.async { completion(immediate) } }
+    }
+
+    public func soundsEnabled(_ completion: @escaping (Bool) -> Void) {
+        requestAuthorization(completion)
+    }
+
+    public func post(_ request: PlatformNotificationRequest, completion: ((Error?) -> Void)?) {
+        let picture: (width: UInt32, height: UInt32, pixels: [UInt8])
+        if let image = request.image, image.width > 0, image.height > 0, max(image.width, image.height) <= 4096,
+           image.width <= 4 * 1024 * 1024 / image.height,
+           let pixels = image.pixels?.premultipliedRGBA,
+           pixels.count == image.width * image.height * 4 {
+            picture = (UInt32(image.width), UInt32(image.height), [UInt8](pixels))
+        } else {
+            picture = (0, 0, [])
+        }
+        let immediateError: DesktopNotificationError? = Self.lock.withLock {
+            guard !hasQuit else { return .cancelled }
+            limitToThisRun()
+            let reply = request.categoryIdentifier.flatMap { categories[$0] }
+            var text: [UInt8] = []
+            func pack(_ value: String) -> LoomNotificationRange {
+                let start = text.count
+                text.append(contentsOf: value.utf8)
+                return LoomNotificationRange(start: start, end: text.count)
+            }
+            func packOptional(_ value: String?) -> (Bool, LoomNotificationRange) {
+                guard let value else { return (false, LoomNotificationRange(start: 0, end: 0)) }
+                return (true, pack(value))
+            }
+            let identifier = pack(request.identifier)
+            let title = pack(request.title)
+            let (hasSubtitle, subtitle) = packOptional(request.subtitle)
+            let body = pack(request.body)
+            let (hasSound, sound) = packOptional(request.soundName)
+            let (hasDismiss, dismiss) = packOptional(request.dismissButtonTitle)
+            let hasReply = reply != nil
+            let replyTitle = reply.map { pack($0.title) } ?? LoomNotificationRange(start: 0, end: 0)
+            let replyPlaceholder = reply.map { pack($0.placeholder) } ?? LoomNotificationRange(start: 0, end: 0)
+            let replySubmit = reply.map { pack($0.buttonTitle) } ?? LoomNotificationRange(start: 0, end: 0)
+            let account = request.userInfo["accountId"] as? Int64
+            var post = LoomNotificationPost(
+                has_account: account != nil,
+                account: account ?? 0,
+                identifier: identifier,
+                title: title,
+                subtitle: subtitle,
+                body: body,
+                sound: sound,
+                dismiss: dismiss,
+                reply_title: replyTitle,
+                reply_placeholder: replyPlaceholder,
+                reply_submit: replySubmit,
+                has_subtitle: hasSubtitle,
+                has_sound: hasSound,
+                has_dismiss: hasDismiss,
+                has_reply: hasReply,
+                image_width: picture.width,
+                image_height: picture.height
+            )
+            let result = sendPost?(post, text, picture.pixels)
+                ?? loom_notifications_send_bytes(connection, &post, text, text.count, picture.pixels, picture.pixels.count)
+            switch result.status {
+            case .ok where result.ticket != 0:
+                records[result.ticket] = PlatformDeliveredNotification(identifier: request.identifier, userInfo: request.userInfo)
+                if let completion { completions[result.ticket] = completion }
+                return nil
+            case .unavailable:
+                return .unavailable
+            case .cancelled:
+                return .cancelled
+            default:
+                return .rejected
+            }
+        }
+        if let immediateError, let completion {
+            HostMainQueue.async { completion(immediateError) }
+        }
+    }
+
+    public func delivered(_ completion: @escaping ([PlatformDeliveredNotification]) -> Void) {
+        let items = Self.lock.withLock { hasQuit ? [] : deliveredTickets.compactMap { records[$0] } }
+        HostMainQueue.async { completion(items) }
+    }
+
+    public func pending(_ completion: @escaping ([PlatformDeliveredNotification]) -> Void) {
+        let items = Self.lock.withLock { hasQuit ? [] : pendingTickets.compactMap { records[$0] } }
+        HostMainQueue.async { completion(items) }
+    }
+
+    public func removeDelivered(identifiers: [String]) {
+        guard !identifiers.isEmpty else { return }
+        let bytes = Self.encodeIdentifiers(identifiers)
+        Self.lock.withLock {
+            guard !hasQuit else { return }
+            if let hook = removeDeliveredHook { hook(bytes) }
+            else if connection != 0 { loom_notifications_remove(loom_notifications_remove_delivered, connection, bytes, bytes.count) }
+        }
+    }
+
+    public func removePending(identifiers: [String]) {
+        guard !identifiers.isEmpty else { return }
+        let bytes = Self.encodeIdentifiers(identifiers)
+        Self.lock.withLock {
+            guard !hasQuit else { return }
+            if let hook = removePendingHook { hook(bytes) }
+            else if connection != 0 { loom_notifications_remove(loom_notifications_remove_pending, connection, bytes, bytes.count) }
+        }
+    }
+
+    func shutdown() {
+        let active = Self.lock.withLock { () -> Bool in
+            guard !hasQuit else { return false }
+            hasQuit = true
+            return true
+        }
+        guard active else { return }
+        Self.lock.withLock {
+            if let hook = removeShownHook { hook() }
+            else if connection != 0 { loom_notifications_remove_shown(connection) }
+        }
+    }
+
+    private func limitToThisRun() {
+        guard quitting == nil else { return }
+        quitting = NotificationCenter.default.observe([Platform.current.application.notification(.willTerminate)]) { [weak self] in
+            self?.shutdown()
+        }
+    }
+
+    private static func encodeIdentifiers(_ identifiers: [String]) -> [UInt8] {
+        var bytes: [UInt8] = []
+        for identifier in identifiers {
+            bytes.append(contentsOf: identifier.utf8)
+            bytes.append(0xFF)
+        }
+        return bytes
+    }
+
+    private static func error(for status: LoomNotificationStatus) -> DesktopNotificationError? {
+        switch status {
+        case .ok: nil
+        case .unavailable: .unavailable
+        case .rejected: .rejected
+        case .cancelled: .cancelled
+        }
     }
 
     func receive(_ event: LoomNotificationEvent) {
         let text = event.text.map { String(cString: $0) } ?? ""
-        switch event.kind {
-        case .capabilities, .inhibited, .shown: replies.answer(event.id, event)
-        case .closed: observers.notify(.closed(event.id))
-        case .invoked: observers.notify(.invoked(event.id, action: text))
-        case .replied: observers.notify(.replied(event.id, text: text))
-        case .serverChanged: observers.notify(.serverChanged)
-        case .lost:
-            let pending = Self.lock.withLock {
-                isConnected = false
-                Self.buses[connection] = nil
-                return replies.removeAll()
+        var work: (() -> Void)?
+        Self.lock.withLock {
+            switch event.kind {
+            case .connecting:
+                state = .connecting
+            case .ready:
+                state = .ready
+                supported = true
+                let waiting = waitingAuth
+                waitingAuth = []
+                if !waiting.isEmpty { work = { waiting.forEach { $0(.authorized) } } }
+            case .unavailable:
+                state = .unavailable
+                supported = false
+                let waiting = waitingAuth
+                waitingAuth = []
+                if !waiting.isEmpty { work = { waiting.forEach { $0(.unsupported) } } }
+            case .completed:
+                if let completion = completions.removeValue(forKey: event.ticket) {
+                    let error = Self.error(for: event.status)
+                    work = { completion(error) }
+                }
+            case .delivered:
+                if let notification = records[event.ticket] {
+                    work = { [weak self] in self?.delegate?.platformNotificationDelivered(notification) }
+                }
+            case .opened:
+                if let notification = records[event.ticket] {
+                    work = { [weak self] in self?.delegate?.platformNotification(notification, didReceive: .opened) }
+                }
+            case .dismissed:
+                if let notification = records[event.ticket] {
+                    work = { [weak self] in self?.delegate?.platformNotification(notification, didReceive: .dismissedWithButton) }
+                }
+            case .replied:
+                if let notification = records[event.ticket] {
+                    work = { [weak self] in self?.delegate?.platformNotification(notification, didReceive: .replied(text)) }
+                }
+            case .released:
+                records.removeValue(forKey: event.ticket)
+            case .sync:
+                if let data = event.tickets {
+                    pendingTickets = (0..<event.pending_count).map { data[$0] }
+                    deliveredTickets = (0..<event.delivered_count).map { data[event.pending_count + $0] }
+                } else {
+                    pendingTickets = []
+                    deliveredTickets = []
+                }
+            case .lost:
+                state = .unavailable
+                supported = false
+                if Self.centers[connection]?.center === self { Self.centers[connection] = nil }
+                let waiting = waitingAuth
+                waitingAuth = []
+                let pending = completions.sorted { $0.key < $1.key }.map(\.value)
+                completions = [:]
+                records = [:]
+                pendingTickets = []
+                deliveredTickets = []
+                if !waiting.isEmpty || !pending.isEmpty {
+                    work = {
+                        waiting.forEach { $0(.unsupported) }
+                        pending.forEach { $0(DesktopNotificationError.cancelled) }
+                    }
+                }
             }
-            let failed = LoomNotificationEvent()
-            pending.forEach { $0(failed) }
-            if !pending.isEmpty { HostMainQueue.wake() }
-            observers.notify(.serverChanged)
         }
+        if let work { HostMainQueue.async(work) }
     }
 }
 

@@ -45,7 +45,10 @@ impl Cursor {
         &self.tokens[self.pos]
     }
     fn error(&self, text: impl Into<String>) -> CompileError {
-        let loc = self.token().loc;
+        self.error_at(self.pos, text)
+    }
+    fn error_at(&self, pos: usize, text: impl Into<String>) -> CompileError {
+        let loc = self.tokens[pos].loc;
         CompileError::new(text, loc.line, loc.column)
     }
     fn name(&mut self) -> Result<String, CompileError> {
@@ -62,11 +65,8 @@ impl Cursor {
         let line = self.token().loc.line;
         let name = self.name()?;
         if self.token().kind != TokenKind::Symbol("(") {
-            if matches!(
-                name.as_str(),
-                "let" | "var" | "if" | "for" | "while" | "func" | "else"
-            ) {
-                return Err(self.error(format!("a {keyword} takes only command calls such as set(…), tap(…) and expect(…); `{name}` is not supported. Write the value inside expect(…), for example expect(count(state(\"items\")) == 3)")));
+            if matches!(name.as_str(), "let" | "var" | "if" | "for" | "while" | "func" | "else") {
+                return Err(self.error_at(start, format!("a {keyword} takes only command calls such as set(…), tap(…) and expect(…); `{name}` is not supported. Write the value inside expect(…), for example expect(count(state(\"items\")) == 3)")));
             }
             return Err(self.error(format!("expected '(' after {name}: each step of a {keyword} is a command call such as tap(\"id\") or expect(…)")));
         }
@@ -136,11 +136,15 @@ pub fn parse(source: &str, keyword: &str) -> Result<Vec<Block>, CompileError> {
     let mut blocks = Vec::new();
     let mut names = HashSet::new();
     while cursor.token().kind != TokenKind::Eof {
+        let start = cursor.pos;
         let line = cursor.token().loc.line;
         if cursor.name()? != keyword {
-            return Err(cursor.error(format!("expected {keyword}")));
+            return Err(cursor.error_at(start, format!("expected {keyword}")));
         }
         let name = match &cursor.token().kind {
+            TokenKind::String(_) if !cursor.token().interpolations.is_empty() => {
+                return Err(cursor.error(format!("{keyword} name must be plain text")));
+            }
             TokenKind::String(s) if !s.is_empty() => s.clone(),
             _ => return Err(cursor.error("expected a quoted name")),
         };
@@ -184,4 +188,34 @@ pub fn check(block: &Block) -> impl Iterator<Item = (u32, String)> + '_ {
             None
         }
     })
+}
+
+#[test]
+fn fixture_errors_point_to_the_rejected_keyword() {
+    for (keyword, wrong) in [("test", "scenario"), ("scenario", "test")] {
+        let source = format!("\n  {wrong}\n    \"night\" {{}}");
+        let error = parse(&source, keyword).unwrap_err();
+        assert_eq!((error.line, error.column), (2, 3));
+        assert_eq!(error.message, format!("expected {keyword}"));
+        let source = format!("{keyword} \"night\" {{\n    let\n        w = 3\n}}");
+        let error = parse(&source, keyword).unwrap_err();
+        assert_eq!((error.line, error.column), (2, 5));
+        assert!(error.message.contains("`let` is not supported"));
+        let source = format!("{keyword} \"night\" {{\n    tap\n        \"row\"\n}}");
+        let error = parse(&source, keyword).unwrap_err();
+        assert_eq!((error.line, error.column), (3, 9));
+        assert!(error.message.starts_with("expected '(' after tap"));
+    }
+}
+
+#[test]
+fn fixture_names_cannot_contain_interpolations() {
+    for keyword in ["test", "scenario"] {
+        let source = format!(r#"{keyword} "🌍 \(name)" {{}}"#);
+        let error = parse(&source, keyword).unwrap_err();
+        assert_eq!(error.message, format!("{keyword} name must be plain text"));
+        assert_eq!((error.line, error.column), (1, keyword.len() as u32 + 2));
+        let escaped = format!(r#"{keyword} "🌍 \\(name)" {{}}"#);
+        assert_eq!(parse(&escaped, keyword).unwrap()[0].name, r"🌍 \(name)");
+    }
 }

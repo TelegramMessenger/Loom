@@ -180,7 +180,7 @@ enum Grip {
         due: Option<f64>,
         soloed: bool,
     },
-    Gap,
+    Gap(u32),
 }
 
 struct Held {
@@ -260,6 +260,11 @@ impl Charts {
         self.previews.remove(&element);
         self.buttons.remove(&element);
         self.shakes.remove(&element);
+        if self.held.as_ref().is_some_and(|held| match held.grip {
+            Grip::Strip { element: e, .. } | Grip::Chip { element: e, .. } | Grip::Gap(e) => e == element,
+        }) {
+            self.held = None;
+        }
         if self.hovered.is_some_and(|(e, _)| e == element) {
             self.hovered = None;
         }
@@ -403,6 +408,29 @@ fn spoken_period(range: Span, minimum: f64, index: usize) -> Option<Span> {
     };
     let lower = ((range.lower + range.upper - span) * 0.5).min(1. - span).max(0.);
     Some(Span::new(lower, lower + span))
+}
+
+#[test]
+fn removing_the_pressed_legend_stops_waiting_for_a_solo() {
+    let mut charts = Charts::default();
+    charts.chips.insert(3, Vec::new());
+    charts.chips.insert(7, Vec::new());
+    charts.held = Some(Held {
+        id: InstanceId(12),
+        point: Point { x: 30., y: 10. },
+        grip: Grip::Chip {
+            element: 7,
+            index: 0,
+            series: "joined".into(),
+            due: Some(SOLO_DELAY),
+            soloed: false,
+        },
+    });
+    charts.forget(3);
+    assert!(charts.waits());
+    charts.forget(7);
+    assert!(!charts.waits());
+    assert!(charts.is_empty());
 }
 
 #[test]
@@ -842,6 +870,7 @@ pub(super) fn route(
     if let Input::Hover { point, .. } = input.event {
         let hit = walk.first(&scene.tree, scene.root, point, |hit| {
             scene.targets.get(hit.instance as usize).is_some_and(|t| t.control.kind == Kind::Chart)
+                && !super::batch::is_hidden(scene.tree.nodes, hit.instance)
         });
         let next = hit.and_then(|hit| {
             (!scene.targets[hit.instance as usize].control.busy)
@@ -877,10 +906,11 @@ pub(super) fn route(
         let mut dirty = false;
         if target.control.kind == Kind::ChartPreview {
             dirty |= page.press_strip(session, target.identity, hit.instance, (point, hit.point, clicks), changes)?;
-        } else if target.control.kind == Kind::ChartLegend {
-            let mut grip = Grip::Gap;
-            if let Some(element) = page.element(hit.instance as usize)
-                && let Some(index) = page.chip_at(hit.instance, hit.point)
+        } else if target.control.kind == Kind::ChartLegend
+            && let Some(element) = page.element(hit.instance as usize)
+        {
+            let mut grip = Grip::Gap(element);
+            if let Some(index) = page.chip_at(hit.instance, hit.point)
                 && let Some(series) = page.series_id(session, hit.instance, index)?
             {
                 grip = Grip::Chip { element, index, series, due: Some(input.time + SOLO_DELAY), soloed: false };
@@ -933,7 +963,7 @@ pub(super) fn route(
                 dirty |= page.choose_series(session, instance, *index, solo, input.time, changes)?;
             }
         }
-        Grip::Gap => {
+        Grip::Gap(_) => {
             if released
                 && let Some((instance, local)) = place
                 && !scene.targets[instance as usize].control.tap_on_press

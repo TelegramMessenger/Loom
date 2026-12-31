@@ -206,7 +206,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var windowInputMonitor: Any?
     public weak var documentLiveScroll: Element?
     public var documentLiveScrollOffset: CGFloat = 0
-    var lazyAppearances: LoomLazyAppearances?
     public internal(set) var windowOverlays: [LoomWindowOverlay] = []
     var keyframeMirrors: [LoomKeyframeMirror] = []
     var pendingChildViews = LoomPendingChildren<LoomChildDocumentControl>()
@@ -1004,7 +1003,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     package func prepareScale(_ metrics: LoomInterfaceScale) -> Bool {
         let changed = renderer.interfaceScale != metrics.factor
-        if changed { layerScroll?.stopGlide(touching: true, reason: "scale") }
+        if changed, let e = layerScroll?.moving { releaseHeldPositionForNavigation(e) }
         renderer.interfaceScale = metrics.factor
         layoutEngine.interfaceScale = metrics.factor
         let raster = pipeline.setScale(metrics.density, root: runtime.root)
@@ -1241,7 +1240,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         rustDeferredLayout = rustOwns
         let first = !committed, wasUpdating = updating
         defer { if !wasUpdating, !scrollRequests.isEmpty { performScrollRequests() } }
-        defer { if !wasUpdating, lazyAppearances?.enabled != false { flushLazyAppearances() } }
         updating = true
         defer {
             updating = wasUpdating
@@ -3374,7 +3372,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func navigateScroll(_ e: Element, by dy: CGFloat) {
-        layerScroll?.resetGlide(e)
         renderer.navigating = true
         defer { renderer.navigating = false }
         moveScroll(e, by: dy)
@@ -3387,7 +3384,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func scrollByUser(_ e: Element, by dy: CGFloat) {
         guard runtime.ownsScroll(e) else { return }
-        if layerScroll?.glide.element === e { layerScroll?.stopGlide(touching: true, reason: "user") }
         catchNavigation(e)
         rustPage?.cancelRevealFlash()
         cancelPendingMinimalReveal()

@@ -1,6 +1,31 @@
 use loom_text_tools::{FieldTextRuns, Position, TextEdits, TextMark};
 
 #[test]
+fn selection_offsets_use_utf16_lengths_independently_in_each_run() {
+    let text = format!("{}שלום😀a\u{301}\r\nконец", "а".repeat(260));
+    let wrap = 520;
+    let last = text.find("конец").unwrap();
+    let field = FieldTextRuns::new(&text, &[0, wrap, last], |_, r| (wrap..wrap + 8).contains(&r.start));
+    assert_eq!(field.position(260, Some(0)), Position { run: 1, character: 5 });
+    assert_eq!(field.position(260, Some(1)), Position { run: 2, character: 0 });
+    assert_eq!(field.position(265, None), Position { run: 3, character: 0 });
+    assert_eq!(field.position(267, None), Position { run: 3, character: 1 });
+    for (run, item) in field.runs().enumerate() {
+        let (mut offset, lengths) = field.run_units(run).unwrap();
+        for (character, &length) in lengths.iter().enumerate() {
+            let p = Position { run, character };
+            assert_eq!(field.offset(p), Some((offset, item.line)));
+            for unit in offset..offset + usize::from(length) {
+                assert_eq!(field.position(unit, Some(item.line)), p);
+            }
+            offset += usize::from(length);
+        }
+        assert_eq!(field.offset(Position { run, character: usize::MAX }), Some((offset, item.line)));
+    }
+    assert_eq!(field.position(usize::MAX, None), Position { run: 4, character: 5 });
+}
+
+#[test]
 fn a_keycap_starts_a_word_of_its_own() -> Result<(), &'static str> {
     for (text, words) in [
         ("Shore1️⃣", &[0, 5][..]),
@@ -64,6 +89,32 @@ fn edits_keep_ascii_and_surrogate_boundaries() -> Result<(), &'static str> {
     assert_eq!(edits.units, mixed.encode_utf16().collect::<Vec<_>>());
     assert_eq!(edits.ranges, [Some(131..133)]);
     Ok(())
+}
+
+#[test]
+fn ascii_edits_remap_styles_across_unicode_insertions() -> Result<(), &'static str> {
+    let edits = TextEdits::new(
+        "abcde",
+        &[
+            mark(0, 5, None),
+            mark(1, 2, Some("🌿字")),
+            mark(2, 1, Some("ignored")),
+            mark(3, 0, Some("!")),
+            mark(3, 1, None),
+            mark(4, i64::MAX, Some("")),
+        ],
+    )
+    .ok_or("edits")?;
+    assert_eq!(edits.text(), "a🌿字!d");
+    assert_eq!(edits.ranges, [Some(0..6), Some(1..4), None, Some(4..5), Some(5..6), None]);
+    Ok(())
+}
+
+#[test]
+fn ascii_removal_frees_bytes_for_multibyte_replacement() {
+    let text = "x".repeat(TextEdits::MAX_BYTES);
+    assert!(TextEdits::new(&text, &[mark(1, 4, Some("🌿"))]).is_some());
+    assert!(TextEdits::new(&text, &[mark(1, 3, Some("🌿"))]).is_none());
 }
 
 #[test]

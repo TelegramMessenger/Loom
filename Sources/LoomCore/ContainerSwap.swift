@@ -1,5 +1,4 @@
 import Foundation
-import LoomCoreAnimation
 
 public enum LoomSwapMove: Hashable {
     public enum Edge { case left, right, top, bottom }
@@ -40,41 +39,5 @@ private extension LoomSwapMove.Edge {
         case .top: return LoomSwapMove.Pose(x: 0, y: -distance, opacity: opacity)
         case .bottom: return LoomSwapMove.Pose(x: 0, y: distance, opacity: opacity)
         }
-    }
-}
-
-public struct LoomChildSwap {
-    public struct Card: Equatable {
-        public let showsOld: Bool
-        public let degrees: Double
-        public let scale: Double
-        public let shade: Double
-    }
-
-    public static let perspective = 650.0
-
-    public let flips: Bool
-    private let transition: LoomContentTransition
-    private let start: Double
-
-    public init?(_ name: String, animation: Double, rightToLeft: Bool, interruptsFlip: Bool, at time: Double) {
-        guard !name.isEmpty else { return nil }
-        flips = name == "flip" || name == "flipOrFade" && !interruptsFlip
-        transition = flips ? LoomContentTransition(.fade, LoomCardFlipCurve.duration) : .container(name, animation: animation, rightToLeft: rightToLeft)
-        start = time
-    }
-
-    public var move: LoomSwapMove { transition.move }
-
-    public func isRunning(at time: Double) -> Bool { time < start + transition.duration }
-
-    public func progress(at time: Double) -> Double { transition.progress(at: time - start) }
-
-    public func card(at time: Double) -> Card? {
-        guard flips else { return nil }
-        let progress = progress(at: time), showsOld = progress < 0.5
-        let angles = LoomCardFlipCurve.faceRotationAngles(isOutgoing: showsOld)
-        return Card(showsOld: showsOld, degrees: (angles.from + (angles.to - angles.from) * progress) * 180 / .pi,
-                    scale: LoomCardFlipCurve.scale(at: progress), shade: LoomCardFlipCurve.shade(at: progress))
     }
 }

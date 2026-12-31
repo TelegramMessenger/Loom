@@ -516,7 +516,7 @@ pub fn elastic_edges(name: &str) -> (bool, bool) {
     }
 }
 
-fn elastic_policy(values: Values<'_>, value: Value) -> Result<(bool, bool)> {
+pub(crate) fn elastic_policy(values: Values<'_>, value: Value) -> Result<(bool, bool)> {
     Ok(match value {
         Value::Bool(yes) => (yes, yes),
         Value::String(id) => elastic_edges(values.string(id)?),
@@ -2940,6 +2940,7 @@ impl ControlPage {
             targets
                 .get(hit.instance as usize)
                 .is_some_and(|t| t.tooltip.is_some())
+                && !super::batch::is_hidden(tree.nodes, hit.instance)
         })?;
         let target = self.targets.get(hit.instance as usize)?;
         (!target.control.busy).then_some(hit.instance)

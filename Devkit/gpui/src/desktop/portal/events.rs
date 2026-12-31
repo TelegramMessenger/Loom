@@ -1,4 +1,4 @@
-use super::{location::LoomLocation, settings::LoomPortalAppearance, shortcuts::Shortcut};
+use super::{location::LoomLocation, shortcuts::Shortcut};
 use safer_ffi::prelude::*;
 use std::{
     ptr,
@@ -13,19 +13,15 @@ pub enum LoomPortalEventKind {
     Connected,
     Replied,
     Answered,
-    Chosen,
     Closed,
     Pressed,
     Released,
     ShortcutsChanged,
-    Moved,
     LowMemory,
     AppearanceChanged,
-    ContrastChanged,
     NetworkChanged,
     Restarted,
     Lost,
-    AppearanceLost,
 }
 
 #[derive_ReprC]
@@ -61,7 +57,6 @@ pub struct LoomPortalEvent {
     text: Option<char_p::Raw>,
     session: Option<char_p::Raw>,
     items: LoomPortalItems,
-    appearance: LoomPortalAppearance,
     network: LoomPortalNetwork,
     place: LoomLocation,
 }
@@ -75,7 +70,6 @@ pub struct Event {
     pub text: Option<String>,
     pub session: Option<String>,
     pub items: Option<Vec<Shortcut>>,
-    pub appearance: LoomPortalAppearance,
     pub network: LoomPortalNetwork,
     pub place: LoomLocation,
 }
@@ -110,7 +104,6 @@ impl Event {
             text: raw(&text),
             session: raw(&session),
             items: LoomPortalItems { data: rows.as_ref().map_or(ptr::null(), Vec::as_ptr), length: rows.as_ref().map_or(0, Vec::len) },
-            appearance: self.appearance,
             network: self.network,
             place: self.place,
         });

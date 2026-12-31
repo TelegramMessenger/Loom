@@ -15,7 +15,7 @@ typedef struct {
     bool removed;
 } LoomClockSubscriber;
 typedef struct { double dt; bool due; } LoomClockStep;
-LoomClockSubscriber loom_clock_subscriber(size_t id, double fps, bool fast, bool started, double time);
+LoomClockSubscriber loom_clock_subscriber(size_t id, double fps, bool fast, bool started, double time, bool untrusted);
 LoomClockSubscriber loom_clock_reset(LoomClockSubscriber state, bool started, double time);
 LoomClockSubscriber loom_clock_pause(LoomClockSubscriber state, double seconds);
 double loom_clock_next(LoomClockSubscriber state, double now);
@@ -38,11 +38,11 @@ void loom_pacer_resume(LoomPacer *_Nonnull state, double now);
 bool loom_pacer_step(LoomPacer *_Nonnull state, double timestamp, double period, double end, double work, double native_period);
 
 typedef struct { float minimum, maximum, preferred; bool valid; } LoomRateChoice;
-LoomRateChoice loom_clock_rate(bool fast, bool paced, float rate, float limit, float screen, bool low_power);
+typedef struct { bool pending, queueHost, queueDelivery, scheduleDrain, drainNow, bracketTick, topLevel, bracketFrame; } LoomCommit;
+LoomCommit loom_clock_commit(bool batching, bool inside, bool frame, bool host, bool delivery, bool scheduled, bool stepped);
 typedef struct { LoomRateChoice choice; double timer; int64_t divisor; float nativeRate; bool pace; } LoomClockSchedule;
 LoomClockSchedule loom_clock_schedule(float screen, float cap, float threshold, bool automatic, double rate, bool capped, int64_t divisor, bool fast, const double *_Nonnull intervals, size_t count, bool low_power, bool scroll);
 double loom_clock_clamp_period(double delta);
-double loom_clock_requested_fps(double rate, bool untrusted);
 
 typedef struct { double duration, delay, stiffness, damping; } LoomSpringResponse;
 LoomSpringResponse loom_clock_spring(double response, double bounce, double delay);
@@ -103,20 +103,6 @@ LoomModalFrame loom_modal_redirect(uint64_t id, LoomControlRect modal, LoomModal
 LoomModalTick loom_modal_advance(uint64_t id, double now, bool running, double shadow);
 LoomModalEnding loom_modal_end(uint64_t id, uint64_t generation, bool cancelled);
 
-
-#define LOOM_ROLL_DIGIT_LIMIT 32
-typedef struct { intptr_t start, end; } LoomRollRange;
-typedef struct { size_t byte, unit; intptr_t value, steps; } LoomRollDigit;
-typedef struct { double offset, scale; float opacity; } LoomRollPose;
-typedef struct { double y, height, baseline; } LoomRollWindow;
-typedef struct { double x, width, anchor_x, anchor_y; } LoomRollColumn;
-LoomRollWindow loom_roll_window(double height, double origin);
-LoomRollColumn loom_roll_column(LoomRollWindow window, double pen, double start, double end, double cap, double *_Nonnull advances, size_t count);
-size_t loom_roll_digits(const char *_Nonnull text, size_t length, const LoomRollRange *_Nullable ranges, size_t byte_count, size_t unit_count, intptr_t turns, LoomRollDigit *_Nonnull result, size_t capacity);
-size_t loom_roll_samples(double duration);
-void loom_roll_progress(double a, double b, double c, double d, double *_Nonnull values, size_t count);
-LoomRollPose loom_roll_pose(double distance, double height);
-bool loom_roll_frames(size_t step, size_t steps, double height, const double *_Nonnull progress, size_t count, LoomRollPose *_Nonnull output);
 
 size_t loom_text_path_frames(LoomVectorTextPath input, bool animated);
 

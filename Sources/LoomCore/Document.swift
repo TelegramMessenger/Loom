@@ -653,7 +653,6 @@ public struct Action: Hashable {
     public var exclusive: Bool
     private(set) var wireTags: UInt32
     public var isAsync: Bool { loom_document_async(exclusive, wireTags) }
-    public var usesV7: Bool { isAsync }
 
     public init(ops: [ActionOp], exclusive: Bool = false) {
         self.init(ops: ops, tags: Action.tags(ops))
@@ -754,9 +753,9 @@ struct LoomDocumentFactsBox: Hashable {
 }
 
 package enum LoomSwiftTrial {
-    package static let rustOnly = loomRustOnly
+    package static let rustOnly = true
     #if DEBUG
-    package static var enabled = rustOnly || ProcessInfo.processInfo.environment["TG_LOOM_SWIFT_OFF"] == "1" && ProcessInfo.processInfo.environment["TG_RUST_UI"] != "0"
+    package static var enabled = rustOnly
     #else
     package static let enabled = rustOnly
     #endif
@@ -892,7 +891,6 @@ public struct Document: Hashable {
 
     func node(_ node: Int32, is fact: Int) -> Bool { word(ofNode: node) & UInt32(fact) != 0 }
 
-    package func handlesAppearance(under list: Int32) -> Bool { node(list, is: LOOM_NODE_HOLDS_APPEARANCE) }
 
     public func slot(named name: String) -> Int? {
         if let names = slotIndex.names { return names[name] }
