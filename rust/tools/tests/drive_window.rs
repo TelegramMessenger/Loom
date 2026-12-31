@@ -121,3 +121,46 @@ ScrollView {
     let tops = drive(page, steps).iter().map(|report| [frame(report, "top")[1], frame(report, "low")[1]]).collect::<Vec<_>>();
     assert_eq!(tops, [[40, 970], [-20, 910], [8, 938], [-260, 670], [8, 938]]);
 }
+
+#[test]
+fn a_turned_pager_reports_its_position_and_comes_to_rest() {
+    let page = r#"state page = 0
+state log = []
+VStack(spacing: 0) {
+    Pager(selection: page) {
+        for t in range(3) key t { Rect().fillWidth().fillHeight().id("p\(t)") }
+    }.fillWidth().fillHeight().onChange { page = newValue }.onPage {
+        log = log + [position, animated]
+        emit("paging", position)
+    }
+    Text("\(page) \(log)").id("log")
+}"#;
+    let steps = r#"{}
+{"action":"scroll","target":"@0.0","value":120}
+{"action":"advance","value":240}
+{"action":"advance","value":20}
+{"action":"scroll","target":"@0.0","value":100}
+{"action":"advance","value":200}
+{"action":"scroll","target":"@0.0","value":60}
+{"action":"advance","value":200}
+{"action":"sample","value":4}
+{"action":"scroll","target":"@0.0","value":900}
+{"action":"advance","value":1000}
+"#;
+    let reports = drive(page, steps);
+    let places = reports.iter().map(|report| ["p0", "p1", "p2"].map(|id| frame(report, id)[0]));
+    let still = [0, 400, 400];
+    let first = [-400, 0, 400];
+    let turned = [-120, 280, 280];
+    let half = [-100, 300, 300];
+    let further = [-160, 240, 240];
+    assert_eq!(
+        places.collect::<Vec<_>>(),
+        [still, turned, turned, still, half, half, further, further, first, [-800, -400, 0], [-400, -400, 0]]
+    );
+    let told = reports.iter().map(|report| names(report, "events").len()).collect::<Vec<_>>();
+    assert_eq!(told, [0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 1]);
+    assert_eq!(names(&reports[8], "changed"), ["page", "log"]);
+    let log = row(reports.last().unwrap(), "log").field("text").text();
+    assert_eq!(log, "2 [0.3, false, 0, true, 0.25, false, 0.4, false, 1, true, 2, false, 2, true]");
+}

@@ -3,6 +3,7 @@ mod font;
 pub(super) mod games;
 pub mod inspector;
 mod motion;
+pub(super) mod pager;
 mod query;
 mod record;
 mod report;
@@ -615,6 +616,9 @@ fn dispatch(screen: &mut Screen<'_>, rows: &[Row], request: &Value) -> Result<()
             if screen.viewport.scrollable(i)
                 && value.as_double().is_some_and(|v| v.abs() <= 1e5) =>
         {
+            if screen.flag(i, PropKey::Pager) {
+                return screen.turn_pager(i, value.as_double().unwrap());
+            }
             if screen.viewport.scroll(i, value.as_double().unwrap()) {
                 screen.layout()?;
                 screen.advance(0.)?

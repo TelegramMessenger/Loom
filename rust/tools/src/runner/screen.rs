@@ -223,6 +223,7 @@ pub(super) struct Screen<'a> {
     keyboard: Option<Box<Keyboard>>,
     is_window: bool,
     pub(super) games: Option<Box<super::drive::games::Games>>,
+    pub(super) turn: Option<super::drive::pager::Turn>,
     journal: Option<Rc<Log>>,
     active: Option<InstanceId>,
     time: f64,
@@ -477,6 +478,7 @@ impl Screen<'_> {
                 keyboard: None,
                 is_window: false,
                 games: None,
+                turn: None,
                 journal: p.journal.clone(),
                 active: None,
                 time: 0.,
@@ -1144,6 +1146,11 @@ impl Screen<'_> {
     pub(super) fn advance(&mut self, millis: f64) -> Result<(), String> {
         let started = self.time;
         let end = deliveries::end(self.time, millis)?;
+        if let Some(turn) = self.turn.take_if(|turn| turn.due <= end) {
+            self.advance(turn.due - started)?;
+            self.rest_pager(turn)?;
+            return self.advance(end - self.time);
+        }
         let delivery_limit = deliveries::EXCEEDED;
         let mut remaining = deliveries::LIMIT;
         loop {
