@@ -729,6 +729,7 @@ bool loom_protection_take(LoomClipboardBuffer bytes);
 LoomAppearance loom_appearance_state(void);
 void loom_appearance_observe(void (*_Nonnull changed)(void));
 void loom_time_zone(void (*_Nonnull found)(const char *_Nonnull name));
+void loom_region_observe(void (*_Nonnull changed)(void));
 bool loom_file_preview_observe(void (*_Nonnull changed)(bool visible));
 void loom_file_preview_stop(void);
 void loom_file_preview_show(uint32_t id, uint64_t owner, const char *_Nonnull path, const char *_Nonnull title,
