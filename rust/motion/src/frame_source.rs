@@ -311,7 +311,14 @@ impl<P> FrameStore<P> {
                 let stands = resting.is_some() || ["paused", "manual"].iter().any(|flag| source.has(flag));
                 (resting.unwrap_or(first), is_shown && self.is_active && !holds && !stands && info.frames > 1)
             } else if !is_shown {
-                (index.filter(|at| pictures.frames.contains_key(at)).unwrap_or(first), false)
+                let elapsed = self.clocks.get(&id).map_or(0., |clock| clock.clock.elapsed(now));
+                let passed = (elapsed * f64::from(info.rate) + 1e-9) as usize;
+                let stands = source.resting(range).unwrap_or(match () {
+                    _ if is_over(&source, range, info.rate, elapsed) => end_frame(&source, range),
+                    _ => first + passed % (range.1 - first + 1) / every * every,
+                });
+                let held = index.filter(|at| pictures.frames.contains_key(at)).unwrap_or(first);
+                (if pictures.frames.contains_key(&stands) { stands } else { held }, false)
             } else {
                 let clock = self.clocks.entry(id.clone()).or_default();
                 let media = match &clock.shown {
@@ -1897,7 +1904,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_out_of_view_rests_and_returns_at_the_frame_of_the_elapsed_time() {
+    fn a_picture_out_of_view_stands_on_the_frame_of_its_time_without_moving_or_asking() {
         let mut host = Host::started(4, 10, LOOP);
         let mut twin = Host::started(4, 10, LOOP);
         for host in [&mut host, &mut twin] {
@@ -1906,8 +1913,8 @@ mod tests {
             assert_eq!(glimpse(host, 0., &[(1, LOOP, true)]), [(Some(0), true, 1)]);
             host.log();
         }
-        for now in [0.15, 0.25, 5.] {
-            assert_eq!(glimpse(&mut host, now, &[(1, LOOP, false)]), [(Some(0), false, 0)]);
+        for (now, stands) in [(0.15, 1), (0.25, 2), (5., 2)] {
+            assert_eq!(glimpse(&mut host, now, &[(1, LOOP, false)]), [(Some(stands), false, 0)]);
             assert!(host.store.take_ask().is_none());
         }
         let back = glimpse(&mut host, 5.35, &[(1, LOOP, true)]);
@@ -1955,7 +1962,7 @@ mod tests {
         while host.answer() {}
         assert_eq!(glimpse(&mut host, 0., &[(1, once, true)]), [(Some(0), true, 1)]);
         host.log();
-        assert_eq!(glimpse(&mut host, 0.15, &[(1, once, false)]), [(Some(0), false, 0)]);
+        assert_eq!(glimpse(&mut host, 0.15, &[(1, once, false)]), [(Some(1), false, 0)]);
         assert!(host.store.take_ask().is_none());
         host.see(9., &[(1, once)]);
         while host.answer() {}
