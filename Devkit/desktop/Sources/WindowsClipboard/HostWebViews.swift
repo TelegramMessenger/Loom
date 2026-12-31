@@ -253,6 +253,8 @@ public final class HostWebPage: PlatformWebView {
         guard HostWebViews.pages[id] === self else { return }
         HostWebViews.pages[id] = nil
         loom_web_close(id)
+        handler = nil
+        url = nil
         pane?.page = nil
         pane?.removeFromSuperview()
         failPendingCalls()
