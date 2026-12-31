@@ -75,8 +75,12 @@ final class MacPageSpellingTests: XCTestCase {
     func testAReplacementOfTheUserIsMadeAtTheEndOfAWord() throws {
         try show(field) { app, host, _ in
             XCTAssertTrue(host.focusField(id: "name", selectAll: false))
-            type("omw go", into: host)
-            XCTAssertEqual(app.value(of: "name"), .string("On my way! go"))
+            type("omw ", into: host)
+            XCTAssertEqual(app.value(of: "name"), .string("On my way! "))
+            host.undo(nil)
+            XCTAssertEqual(app.value(of: "name"), .string("omw "))
+            type("go", into: host)
+            XCTAssertEqual(app.value(of: "name"), .string("omw go"))
         }
     }
 
@@ -127,11 +131,16 @@ final class MacPageSpellingTests: XCTestCase {
     }
 
     func testAPageWithoutAFocusedFieldAsksNothing() throws {
-        try show(field) { app, host, window in
-            XCTAssertTrue(window.makeFirstResponder(host))
-            app.set(["name": "omw wrold "])
-            host.updateNow()
-            XCTAssertEqual(heard, [])
+        var reads = 0
+        LoomPageChecking.app = ({ [unowned self] in reads += 1; return switches }, { [unowned self] in switches = $0 })
+        for fields in [field, "Text(name)"] {
+            try show(fields) { app, host, window in
+                XCTAssertTrue(window.makeFirstResponder(host))
+                app.set(["name": "omw wrold "])
+                host.updateNow()
+                XCTAssertEqual(heard, [], fields)
+                XCTAssertEqual(reads, 0, fields)
+            }
         }
     }
 }

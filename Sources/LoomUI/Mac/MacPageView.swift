@@ -1224,8 +1224,11 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         textChecker(text, NSRange(location: 0, length: text.utf16.count), types, Self.spellDocument)
     }
     private func checkSpelling(clearing: Bool = false) {
-        let focused = window?.firstResponder === self, isOn = LoomPageChecking.app?.read().isSpelling == true
-        guard isOn || clearing, session.document.has(.textField), focused || spelled else { return }
+        guard session.document.has(.textField) else { return }
+        let focused = window?.firstResponder === self
+        guard focused || spelled else { return }
+        let isOn = LoomPageChecking.app?.read().isSpelling == true
+        guard isOn || clearing else { return }
         spelled = focused
         var answer: [LoomApp.Value] = []
         while var reply = session.handle?.observe([.string("pageSpell"), .null, .int(spellingRevision), .bool(focused)] + answer), let changed = reply.byte() {
