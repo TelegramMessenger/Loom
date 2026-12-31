@@ -1,7 +1,6 @@
-"""Plays the presses of the PAGES in the LoomDesktop of an earlier revision and writes down what its Swift engine did.
+"""Plays the presses of the PAGES in LoomDesktop and writes down what the Swift engine did.
 
-git worktree add ../loom-swift e5c5cba804d3f6a12994f3dca348771c58b44c73 && ../loom-swift/Devkit/desktop/package.sh
-python3 -B rust/runtime-proof/presses.py ../loom-swift/Devkit/desktop/dist/LoomDesktop dist/loom-runtime-record
+python3 -B rust/runtime-proof/presses.py dist/LoomDesktop dist/loom-runtime-record
 
 A line is an event, what the handlers added to the log, the view that looks pressed and the view that looks pointed at.
 The program says only what a page holds after its last step, so every event is played from the start of its script.
