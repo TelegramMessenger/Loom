@@ -88,11 +88,10 @@ extension Screen {
 
     var showsTooltip: Bool { !isTooltipTaken && painter.pressed == nil && gestures.drag?.active != true && !isLiftingRow }
 
-    func aimTooltip(at p: CGPoint?) {
-        let point = RenderWindows.isActive && showsTooltip ? p : nil
-        let tip = point.flatMap { hit($0) { !$0.style.tooltip.isEmpty } }
-        tooltips.aim(at: tip?.element ?? point.flatMap(hostTooltip), p)
-        if pointerChangesPicture { requestHostFrame(176) }
+    func aimTooltip(at p: CGPoint?, _ look: PageLook?, isActive: Bool = true) {
+        let point = isActive && showsTooltip ? p : nil
+        if point != nil, let tip = look?.tip, let hostedPage { return tooltips.aim(at: hostedPage, p, tip: tip) }
+        tooltips.aim(at: point.flatMap(hostTooltip), p)
     }
 
     func exitChildren(at point: CGPoint?, where leaves: (Screen) -> Bool = { _ in true }) {
@@ -191,5 +190,19 @@ extension Screen {
         let p = gestures.pressedPoint
         hostedPointer([[.int(12), .double(p.x), .double(p.y), .bool(true), .bool(true)]], at: p, modifiers: 0)
         if isLiftingRow { clearRowPress() }
+    }
+}
+
+struct PageLook {
+    let flags: UInt8, cursor: UInt32?, color: Element?, content: Element?, tip: (UInt64, String)?
+
+    init?(_ screen: Screen, at p: CGPoint) {
+        if !screen.drawing { screen.finishOpening() }
+        let runtime = screen.runtime
+        guard var look = runtime.request([.string("pointer"), .double(p.x), .double(p.y), .bool(LoomView.buttonPointer)], observing: true),
+              let flags = look.byte(), let kind = look.integer(4), let color = look.integer(8), let content = look.integer(8),
+              let tip = look.integer(8), let text = look.text(), look.isAtEnd else { return nil }
+        (self.flags, cursor, self.tip) = (flags, kind == UInt32.max ? nil : UInt32(kind), text.isEmpty ? nil : (tip, text))
+        (self.color, self.content) = (runtime.projectedElement(instance: color), runtime.projectedElement(instance: content))
     }
 }
