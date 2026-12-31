@@ -399,7 +399,7 @@ impl Screen<'_> {
                 let own = strings.iter().map(|&(key, text)| (key.into(), text.into()));
                 Arc::new(own.collect())
             });
-            let environment = super::strings::translated(environment, &counted, &p.translations)
+            let environment = super::strings::translated(environment, counted.as_ref(), &p.translations)
                 .with_millisecond_clock()
                 .with_test_clock_order()
                 .with_pure_host(&mocks)
@@ -2033,7 +2033,7 @@ impl Resolver for ScreenResolver<'_, '_> {
         let screen = self.0.borrow();
         let environment = Environment::new(&screen.strings, &[]).map_err(reason)?;
         let environment =
-            super::strings::translated(environment, &screen.counted, screen.translations);
+            super::strings::translated(environment, screen.counted.as_ref(), screen.translations);
         let environment = match screen.system {
             Some(system) => system(environment),
             None => environment,

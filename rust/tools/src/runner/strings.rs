@@ -31,11 +31,11 @@ pub(super) fn nearby(screen: &Path, env: &Environment) -> Option<PathBuf> {
 
 pub(super) fn translated<'a>(
     host: Host<'a>,
-    counted: &Option<Arc<HashMap<String, String>>>,
+    counted: Option<&Arc<HashMap<String, String>>>,
     shared: &Arc<Translations>,
 ) -> Host<'a> {
     let host = host.with_translations(shared.clone());
-    let Some(own) = counted.clone() else {
+    let Some(own) = counted.cloned() else {
         return host;
     };
     let table = shared.clone();
