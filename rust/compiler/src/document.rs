@@ -397,6 +397,7 @@ prop_keys! {
     RowPin = "rowPin" => 292,
     ScrollPath = "scrollPath" => 293,
     OnLimit = "onLimit" => 294,
+    SubmitKey = "submitKey" => 295,
     Peaks = "peaks" => 1024,
     Bars = "bars" => 1025,
     StoryRing = "storyRing" => 1026,
@@ -665,6 +666,7 @@ impl PropKey {
                 | Panel3d
                 | OnRemove
                 | OnLimit
+                | SubmitKey
                 | Linear
                 | Playback
                 | OnScrub

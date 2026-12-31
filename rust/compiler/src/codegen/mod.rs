@@ -698,6 +698,7 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
                 | "dragThreshold"
                 | "strikeStyle"
                 | "secretField"
+                | "submitKey"
                 | "alignsOverflow"
                 | "zIndex"
                 | "blur"

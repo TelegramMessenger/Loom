@@ -1999,6 +1999,10 @@ pub(crate) mod tests {
         include!("field_limit_event_tests.rs");
     }
 
+    mod field_submit_key {
+        include!("field_submit_key_tests.rs");
+    }
+
     mod field_spoken {
         include!("field_speech_tests.rs");
     }

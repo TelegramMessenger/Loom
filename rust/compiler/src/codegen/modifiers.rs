@@ -1200,6 +1200,12 @@ impl Codegen<'_> {
                 {
                     return Err(error("a border's background is .inner or .outer", Some(loc)));
                 }
+                if k == PropKey::SubmitKey
+                    && let PropValue::Constant(v) = &value
+                    && !matches!(v.as_str(), Some("return" | "command"))
+                {
+                    return Err(error(".submitKey is .return or .command", Some(loc)));
+                }
                 if (k == PropKey::Prefix || k == PropKey::Suffix)
                     && matches!(&value, PropValue::Constant(Value::String(s)) if s.is_empty())
                 {
