@@ -12,7 +12,7 @@ use loom_compiler::{
 };
 use loom_runtime::{
     binary::DecodeProfile,
-    document::decode,
+    document::{Instruction, decode},
     environment::Environment,
     host::{Binding, PureHost},
     layout::tree::Kind,
@@ -784,6 +784,9 @@ VStack(spacing: 1) {
 fn a_page_from_before_short_circuits_shows_the_same() {
     let old = include_bytes!("../../../Tests/Fixtures/format/format.v9.loomb");
     let document = compiled(include_str!("../../../Tests/Fixtures/format/format.v9.loom"));
+    let instructions = decode(old, DecodeProfile::Bundled).unwrap().program.instructions;
+    assert!(!instructions.is_empty());
+    assert!(!instructions.iter().any(|i| matches!(i, Instruction::ShortCircuit(..))));
     assert!(short_circuits(&document.exprs) >= 3);
     let new = document.encoded().unwrap();
     for total in [0.into(), 1.into(), 2.into(), 3.into(), 4.into(), 2.5.into(), Value::Null, "x".into()] {
