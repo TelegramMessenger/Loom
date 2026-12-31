@@ -38,6 +38,21 @@ fn ton_domains_start_and_end_at_the_edge_of_a_word() {
 }
 
 #[test]
+fn domain_candidates_and_tags_keep_their_utf16_positions_after_skipped_text() {
+    let text = "🚀 Привет. a.b.c.tonx next.TON.ton 🐝 t.ton! @alice #тест /go";
+    for (kinds, extra) in [
+        (NONE, &[][..]),
+        (LinkKinds { mentions: true, ..NONE }, &["@alice"]),
+        (LinkKinds { hashtags: true, ..NONE }, &["#тест"]),
+        (LinkKinds { commands: true, ..NONE }, &["/go"]),
+        (TAGS, &["@alice", "#тест", "/go"]),
+    ] {
+        let expected = [&["next.TON.ton", "t.ton"][..], extra].concat();
+        assert_eq!(cut(text, &text_links(text, Some(Vec::new()), kinds)), expected);
+    }
+}
+
+#[test]
 fn a_ton_connect_link_keeps_the_domains_in_its_query() {
     let links =
         ["before.ton", "tc://?domain=Alice.ton&endpoint=localhost:8080", "tG://?domain=Bob.ToN&v=2", "after.ton"];
@@ -105,6 +120,27 @@ fn most_texts_end_at_the_first_look() {
     }
     for text in ["@kate", "#tag", "/start"] {
         assert!(may_hold_links(text.as_bytes(), TAGS), "{text}");
+    }
+}
+
+#[test]
+fn prefilter_keeps_numeric_email_and_www_domains() {
+    for (text, expected) in [
+        ("a@b.1", &["a@b.1"][..]),
+        ("a@1.2", &["a@1.2"][..]),
+        ("user@host.1234", &["user@host.1234"][..]),
+        ("mailto:a@b.1", &["mailto:a@b.1"][..]),
+        ("a@b.3g", &["a@b.3g"][..]),
+        ("www.1.2", &["www.1.2"][..]),
+        ("WWW.99.1", &["WWW.99.1"][..]),
+        ("www.1.2com", &["www.1.2com"][..]),
+    ] {
+        assert_eq!(cut(text, &text_links(text, None, NONE)), expected, "text_links {text}");
+        assert!(may_hold_links(text.as_bytes(), NONE), "may_hold_links {text}");
+        check(NONE, text, expected);
+    }
+    for text in ["a.1", "one. Two, 3.5", "@kate 3.5", "www .1.2"] {
+        assert!(!may_hold_links(text.as_bytes(), NONE), "{text}");
     }
 }
 

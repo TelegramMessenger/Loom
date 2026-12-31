@@ -229,7 +229,7 @@ impl Pinch {
     }
 }
 
-fn is_hidden(nodes: &[HitNode], id: u32) -> bool {
+pub(super) fn is_hidden(nodes: &[HitNode], id: u32) -> bool {
     std::iter::successors(Some(id), |&child| nodes.get(child as usize)?.parent.filter(|&p| p < child))
         .any(|at| nodes.get(at as usize).is_none_or(|node| node.hidden || node.invisible))
 }
@@ -2375,10 +2375,11 @@ impl Controls {
         kind: Pinch,
     ) -> (Option<u32>, Option<(RemovedPointer, OriginGeometry)>) {
         if let Some(drag) = &self.drag {
-            if scene
-                .targets
-                .get(drag.instance as usize)
-                .is_some_and(|t| !t.control.disabled && !t.control.busy && kind.action(t).is_some())
+            if !is_hidden(scene.tree.nodes, drag.instance)
+                && scene
+                    .targets
+                    .get(drag.instance as usize)
+                    .is_some_and(|t| !t.control.disabled && !t.control.busy && kind.action(t).is_some())
             {
                 return (Some(drag.instance), None);
             }
@@ -2389,10 +2390,11 @@ impl Controls {
             return (None, Some((RemovedPointer::Drag, origin.geom)));
         }
         if let Some((instance, ..)) = self.press_handler {
-            if scene
-                .targets
-                .get(instance as usize)
-                .is_some_and(|t| !t.control.disabled && !t.control.busy && kind.action(t).is_some())
+            if !is_hidden(scene.tree.nodes, instance)
+                && scene
+                    .targets
+                    .get(instance as usize)
+                    .is_some_and(|t| !t.control.disabled && !t.control.busy && kind.action(t).is_some())
             {
                 return (Some(instance), None);
             }
@@ -3744,7 +3746,10 @@ impl Controls {
                         color: t.hover_color,
                         content: t.state_content,
                         scrub: t.scrub_hover && t.control.kind == Kind::Slider,
-                        tooltip: t.tooltip.is_some(),
+                        tooltip: t.tooltip.is_some()
+                            && questions & 64 != 0
+                            && targets.targets[6].is_none()
+                            && !is_hidden(scene.tree.nodes, hit.instance),
                         ..Default::default()
                     });
                 }
