@@ -1434,9 +1434,12 @@ fn desktop_drive_fills_the_page_with_the_named_data() {
     let file = dir.join("screen.loom");
     fs::write(
         &file,
-        r#"state rows = [["id": 1, "title": "Ann"], ["id": 2, "title": "Bob"]]
+        r#"meta width = 300
+meta height = 400
+state rows = [["id": 1, "title": "Ann"], ["id": 2, "title": "Bob"]]
 state query = "typed"
 VStack {
+    Rect().frame(width: .fill, height: .fill).id("space")
     Text(l10n("hello")).id("hello")
     Text(query).id("query")
     for row in rows { Text(row.title) }
@@ -1472,6 +1475,8 @@ VStack {
         );
         let page = json::parse(std::str::from_utf8(&out.stdout).unwrap().trim()).unwrap();
         let rows = page.field("rows").as_list().unwrap();
+        let whole = Value::list([0, 0, 300, 400].map(Value::Int).to_vec());
+        assert_eq!(rows[0].field("frame"), &whole, "{data:?}");
         rows.iter()
             .filter_map(|row| row.string("text").map(String::from))
             .collect::<Vec<_>>()

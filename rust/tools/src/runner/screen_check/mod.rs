@@ -302,7 +302,9 @@ pub(crate) fn prepare_data(name: &str, document: &Document, scenario: &mut Scena
                 is_long: true,
                 is_rtl: scenario.direction.as_deref() == Some("rtl"),
             };
+            let size = (scenario.width, scenario.height);
             *scenario = variant.scenario(scenario, document);
+            (scenario.width, scenario.height) = size;
         }
         _ => return Err("expected none, many or long".into()),
     }
