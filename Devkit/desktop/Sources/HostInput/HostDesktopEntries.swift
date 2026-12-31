@@ -3,8 +3,8 @@ import CLoomHost
 import Foundation
 
 public enum HostDesktopEntries {
-    public static func register(executable: String, scheme: String, handlerFile: String, installedFile: String, handlerTitle: String,
-                                shareFile: String, shareTitle: String, shareOption: String, shareMarker: String, shareIcon: String? = nil,
+    public static func register(executable: String, scheme: String, handlerFile: String, installedFile: String = "", handlerTitle: String,
+                                shareFile: String = "", shareTitle: String = "", shareOption: String = "", shareMarker: String = "", shareIcon: String? = nil,
                                 home: String = NSHomeDirectory()) {
         let texts = [executable, home, scheme, handlerFile, installedFile, handlerTitle, shareFile, shareTitle, shareOption, shareMarker].map { (text: String) in strdup(text)! }
         let icon = shareIcon.map { (text: String) in strdup(text)! }

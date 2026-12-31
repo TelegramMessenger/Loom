@@ -205,7 +205,8 @@ pub fn loom_desktop_register<'a>(program: &'a LoomDesktopProgram<'a>) {
     if !processes::is_packaged() && register(CURRENT_USER, executable, links, |entry| set(CURRENT_USER, entry)) {
         loom_win32_shell::associations_changed();
     }
-    if let Some(data) = env::var_os("APPDATA").filter(|data| !data.is_empty()) {
+    let data = env::var_os("APPDATA").filter(|data| !data.is_empty() && !program.share_file.to_str().is_empty());
+    if let Some(data) = data {
         let entry = Share {
             file: program.share_file.to_str(),
             title: program.share_title.to_str(),

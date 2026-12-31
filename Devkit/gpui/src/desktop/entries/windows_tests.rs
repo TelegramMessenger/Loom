@@ -300,6 +300,22 @@ fn the_link_is_not_taken_when_the_handler_cannot_be_written() {
     assert_eq!(registry.command("tg"), None);
 }
 
+#[test]
+fn a_value_is_read_as_it_was_written() {
+    let registry = Registry::new();
+    let long = "a".repeat(5_000);
+    let command = r#""C:\Телеграм 1\App.exe" -- "%1""#;
+    assert_eq!(text(&registry.root, "shell", ""), None);
+    for (name, value) in [("", command), ("URL Protocol", ""), ("long", &long)] {
+        registry.write("shell", name, value);
+        assert_eq!(text(&registry.root, "shell", name).as_deref(), Some(value));
+    }
+    assert_eq!(text(&registry.root, "shell", "other"), None);
+    registry.root.set_expand_string("", r"%TEMP%\a.exe").unwrap();
+    assert_eq!(registry.root.get_string("").unwrap(), r"%TEMP%\a.exe");
+    assert!(!processes::is_packaged());
+}
+
 struct Person {
     folder: TestFolder,
     marker: String,
