@@ -1923,8 +1923,8 @@ pub(crate) mod tests {
                         ("jump", _) => {
                             let target = text("target").unwrap();
                             let request = match text("edge") {
-                                Some(edge) => crate::scroll::request(target, 0, edge, 0., false),
-                                None => crate::scroll::request(target, 4, "", 1., false),
+                                Some(edge) => crate::scroll::request(target, 0, edge, 0., false, f64::NAN),
+                                None => crate::scroll::request(target, 4, "", 1., false, f64::NAN),
                             };
                             assert!(request_scroll(id, request.unwrap(), None, true).unwrap().taken);
                             advance(now);
@@ -7278,6 +7278,36 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(!drop_text(id, "", 0., 20.));
         assert!(!drop_text(id, "more", 0., 55.));
         assert_eq!(edited(id), Some(("a b".into(), 0..3)));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_field_locked_after_focus_rejects_edits_without_locking_its_sibling() {
+        use loom_runtime::controls::typing::InputTarget;
+        install_field_host();
+        let id = open(r#"
+            state locked = false
+            state first = "Ada"
+            state last = "Lee"
+            VStack {
+                TextField("First", text: $first).id("first").disabled(locked)
+                TextField("Last", text: $last).id("last")
+            }
+        "#);
+        let focus = |name| type_field(id, Typed::Find(InputTarget::Name(name), Found::Caret));
+        assert_ne!(focus("first") & 1, 0);
+        update_first_slot(id, Input::Bool(true));
+        type_field(id, Typed::Text("1"));
+        type_field(id, Typed::Paste("2"));
+        assert_eq!(focus("first") & 1, 0);
+        assert_eq!(slot_text(id, 1), "Ada");
+        assert_ne!(focus("last") & 1, 0);
+        type_field(id, Typed::Text("3"));
+        assert!(slot_text(id, 2).contains('3'));
+        update_first_slot(id, Input::Bool(false));
+        assert_ne!(focus("first") & 1, 0);
+        type_field(id, Typed::Text("4"));
+        assert!(slot_text(id, 1).contains('4'));
         assert!(crate::free(id));
     }
 

@@ -1864,6 +1864,50 @@ mod tests {
     }
 
     #[test]
+    fn path_data_keeps_finished_commands_and_reads_numbers_as_their_text() {
+        let mut values = vec![0.; 100_000];
+        let mut parse = |s: &str| {
+            let size = loom_path_data(s.as_ptr(), s.len(), Default::default(), values.as_mut_ptr(), values.len());
+            (size.whole, values[..size.length].to_vec())
+        };
+        for tail in ["!", " L7", " A1 2 0 0", " C1 2 3 4 5", "\0L7 8"] {
+            let (whole, found) = parse(&format!("M-0 1 2 3 A0 5 0 014 5{tail}"));
+            assert!(!whole, "{tail:?}");
+            assert_eq!(found, [0., -0., 1., 1., 2., 3., 1., 4., 5.], "{tail:?}");
+            assert_eq!(found[1].to_bits(), (-0f64).to_bits());
+        }
+        let (whole, found) = parse(&format!("M0 0{}", "h1".repeat(32_766)));
+        assert!(whole && found.len() == 3 * 32_767);
+        assert_eq!(found[found.len() - 2..], [32_766., 0.]);
+        let mut seed = 7u64;
+        let mut next = |limit: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % limit
+        };
+        let mut numbers: Vec<String> = ["0", "-0", "+0", "-0.0", "00012.50", "5.", ".5", "-.25", "+7", "0.1", "53.3888407", "1000000000",
+            "999999999.999999", "123456789.123456", "123456789.1234567", "0.000000000000001", "0.12345678901234567890",
+            "000000000000000000001", "900719.9254740992", "900719.9254740993", "0.9007199254740993", "0.0000000000000000001",
+            "0.00000000000000000001", "1e3", "9E-1", "9.5", "91", "-2.5E-3", "1e-320"].map(String::from).into();
+        for _ in 0..4_000 {
+            let mut number = ["", "-", "+"][next(3) as usize].to_string();
+            for _ in 0..1 + next(9) { number += &next(10).to_string(); }
+            if next(2) == 0 {
+                number.push('.');
+                for _ in 0..next(19) { number += &next(10).to_string(); }
+            }
+            if next(8) == 0 { number += &format!("e-{}", next(100)); }
+            numbers.push(number);
+        }
+        for number in &numbers {
+            let expected: f64 = number.parse().unwrap();
+            assert_eq!(parse(&format!("M{number} 1")).1[1].to_bits(), expected.to_bits(), "{number}");
+        }
+        for number in ["1000000001", "-1000000000.01", "999999999999999", "1e10", "1000000000000000000000", "-", ".", "1e400"] {
+            assert!(!parse(&format!("M{number} 1")).0, "{number}");
+        }
+    }
+
+    #[test]
     fn shader_handles_are_typed_and_a_run_is_bounded_before_execution() {
         const L: u64 = 1 << 32;
         let words = [
@@ -4751,26 +4795,44 @@ mod text_checking {
 
     #[repr(C)]
     #[derive(Default)]
-    struct Flags { count: usize, skips: bool, marked: bool, skipped: Span, next: Span }
+    struct Flags { marked: bool, next: Span }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct TypingRequest { kinds: u32, range: Span }
 
     control_calls! {
         fn loom_checking_clamp(range:Span,length:isize) -> Span = Span::default(), range.clamp(length);
-        fn loom_checking_record(editor:u64,waits:bool,pending:Span,edited:Span,delta:isize,length:isize) -> Span = Span::default(), {
-            if editor != 0 {
-                let old = Span::new(edited.location, edited.length.saturating_sub(delta)).clamp(length.saturating_sub(delta));
-                text_editor::edit(editor, |editor| {
+        fn loom_checking_record(editor:u64,reset:bool,track:bool,edited:Span,delta:isize,length:isize) -> bool = false, {
+            editor != 0 && text_editor::edit(editor, |editor| {
+                if reset {
+                    editor.checking.reset();
+                } else {
+                    let old = Span::new(edited.location, edited.length.saturating_sub(delta)).clamp(length.saturating_sub(delta));
                     editor.marks.replace(old, delta, 0);
                     if length == 0 { editor.corrections.forget_places() }
-                });
-            }
-            checking::record_edit(waits.then_some(pending), edited, delta, length)
+                    if track { editor.checking.record(edited, delta, length) }
+                }
+                !editor.marks.runs().is_empty()
+            })
         };
-        fn loom_checking_rechecks(skipped:Span,selection:Span) -> bool = false, checking::rechecks(skipped, selection);
+        fn loom_checking_rechecks(editor:u64,pending:bool,composing:bool,selection:Span) -> Span = Span::new(checking::NOT_FOUND, 0), {
+            text_editor::edit(editor, |editor| {
+                if pending {
+                    editor.checking.take_pending(composing)
+                } else {
+                    editor.checking.take_skipped(selection)
+                }
+            }).unwrap_or(Span::new(checking::NOT_FOUND, 0))
+        };
         fn loom_checking_classify(editor:u64,scope:Span,rows:*mut isize,count:usize,typing:bool,caret:isize,length:isize,selection:Span) -> Flags = Flags::default(),
             lend_written(rows, count.saturating_mul(4), |rows| {
                 let rows = rows.unwrap_or_default();
                 let (count, skipped) = checking::classify(rows, typing.then_some(caret), length);
                 let marked = editor != 0 && text_editor::edit(editor, |editor| {
+                    if let Some(skipped) = skipped {
+                        editor.checking.skipped = Some(skipped);
+                    }
                     editor.marks.checked(scope.clamp(length), &rows[..count * 4]);
                     !editor.marks.runs().is_empty()
                 });
@@ -4780,16 +4842,18 @@ mod text_checking {
                     let words = rows[..count * 4].as_chunks::<4>().0.iter().filter(|row| row[0] == checking::SPELLING);
                     checking::next(words.map(|row| Span::new(row[1], row[2])), selection)
                 };
-                Flags { count, skips: skipped.is_some(), marked, skipped: skipped.unwrap_or_default(), next: next.unwrap_or_default() }
+                Flags { marked, next: next.unwrap_or_default() }
             });
         fn loom_checking_mark(editor:u64,index:isize) -> text_editor::Mark = text_editor::Mark::default(), text_editor::mark(editor, index);
         fn loom_editor_spelling_frames(editor:u64,x:f64,y:f64) -> LoomBridgeAnswer = FAILED_ANSWER, text_editor::spelling_frames(editor,x,y);
         fn loom_page_spell(page:u64,speller:u64,revision:usize,waits:bool,focused:bool,lookup:bool,offset:usize)
             -> field::Progress = field::Progress::default(),
             field::check(page, speller, revision, waits, focused, lookup.then_some(offset)).unwrap_or_default();
-        fn loom_typing_kinds(quote:bool,separator:bool,quotes:bool,dashes:bool,corrections:bool,replacements:bool) -> u32 = 0, {
+        fn loom_typing_kinds(editor:u64,caret:usize,quote:bool,separator:bool,quotes:bool,dashes:bool,corrections:bool,replacements:bool) -> TypingRequest = TypingRequest::default(), {
             let settings = [(quotes, QUOTE), (dashes, DASH), (corrections, CORRECTION), (replacements, REPLACEMENT)];
-            checking::typing_kinds(quote, separator, settings.iter().filter(|kind| kind.0).fold(0, |all, kind| all | kind.1))
+            let kinds = checking::typing_kinds(quote, separator, settings.iter().filter(|kind| kind.0).fold(0, |all, kind| all | kind.1));
+            let range = if kinds != 0 && editor != 0 { text_editor::typed_range(editor, caret) } else { Span::default() };
+            TypingRequest { kinds, range }
         };
         fn loom_typing_plan(rows:*const isize,count:usize,caret:isize,typed:isize,order:*mut usize) -> usize = 0,
             lend_optional(rows, count.saturating_mul(3), |rows| lend_written(order, count, |order| {
@@ -4824,13 +4888,16 @@ mod text_checking {
 
     #[test]
     fn rows_are_read_in_place_and_null_buffers_only_count() {
+        let editor = crate::text_editor::tests::opened("one two\nthree 👍 four\n", 200.);
         let mut rows = [1, 0, 2, 3, 2, 10, 1, 2, 1, 0, 30, 4, 7, 7, 7, 7];
-        let found = loom_checking_classify(0, Span::default(), rows.as_mut_ptr(), 3, true, 31, 20, Span::default());
-        assert_eq!((found.count, found.skips, found.skipped), (2, true, Span::new(30, 4)));
+        let found = loom_checking_classify(editor, Span::new(0, 20), rows.as_mut_ptr(), 3, true, 31, 20, Span::new(-1, 0));
+        assert!(found.marked);
         assert_eq!(rows[..8], [1, 2, 3, 0, 2, 11, 2, 0]);
         assert_eq!(rows[12..], [7, 7, 7, 7]);
+        assert_eq!(loom_checking_rechecks(editor, false, false, Span::new(31, 0)), Span::new(checking::NOT_FOUND, 0));
+        assert_eq!(loom_checking_rechecks(editor, false, false, Span::new(0, 0)), Span::new(30, 4));
         let empty = loom_checking_classify(0, Span::default(), std::ptr::null_mut(), 2, false, 0, 20, Span::default());
-        assert_eq!((empty.count, empty.next), (0, Span::default()));
+        assert_eq!((empty.marked, empty.next), (false, Span::default()));
         let dots = |places: &mut [f64]| checking::dots([10., 30.], 14., [0., 20.], 0., 0., places);
         let (y, count) = dots(&mut []);
         let mut places = [0.; 6];
@@ -4846,7 +4913,9 @@ mod text_checking {
         assert_eq!(order, [1, 0, 9]);
         assert_eq!(loom_typing_plan(std::ptr::null(), 3, 5, 1, order.as_mut_ptr()), 0);
         assert_eq!(loom_typing_caret(10, [0, 3, 5, 10, 2, 9].as_ptr(), 2, 99, 0, 0), 19);
-        assert_eq!(loom_typing_kinds(false, true, true, true, true, false), 6);
+        let typed = loom_typing_kinds(editor, 16, false, true, true, true, true, false);
+        assert_eq!((typed.kinds, typed.range), (6, Span::new(8, 8)));
+        assert!(crate::free(editor));
     }
 }
 
@@ -5534,7 +5603,7 @@ control_calls! {
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_scroll_enqueue(page:u64, id:*const u8, count:usize, kind:u8, anchor:*const u8, length:usize, value:f64, animated:bool, queues:bool)->crate::page::ScrollJump{
+extern "C" fn loom_scroll_enqueue(page:u64, id:*const u8, count:usize, kind:u8, anchor:*const u8, length:usize, value:f64, animated:bool, duration:f64, queues:bool)->crate::page::ScrollJump{
     guard(crate::page::ScrollJump::default(), || shown_string(id,count,|name|shown_string(anchor,length,|a|{
         let (number, previous) = if matches!(kind, 5 | 6) {
             match crate::page::reveal_location(page, a, u32::MAX) {
@@ -5542,7 +5611,7 @@ extern "C" fn loom_scroll_enqueue(page:u64, id:*const u8, count:usize, kind:u8, 
                 None => (0., (!a.is_empty()).then_some(a)),
             }
         } else { (value, None) };
-        crate::page::request_scroll(page,scroll::request(name,kind,a,number,animated)?,previous,queues)
+        crate::page::request_scroll(page,scroll::request(name,kind,a,number,animated,duration)?,previous,queues)
     })).unwrap_or_default())
 }
 

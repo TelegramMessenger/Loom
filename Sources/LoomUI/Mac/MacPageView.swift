@@ -14,18 +14,24 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
     private let text: TextSystem
     private let content = CALayer()
     private let display: LoomMacDisplay
-    private let media: LoomNativeControlFactory?
+    private var imageSource: LoomImageSource?
+    private var mediaFactory: LoomNativeControlFactory?
+    private var layerFactory: LoomHostedLayerFactory?
+    var sounds: LoomAudioAssetSource?
     private var slots = LoomPageSlots()
     private var tracking: NSTrackingArea?
     private var reducedMotion = false
     private var composition: LoomApp.Value?
 
     init(page: Page, document: Document, context: LoomUIContext, values: [String: LoomApp.Value], frame: CGRect, images: LoomImageSource?,
-         media: LoomNativeControlFactory? = nil, mediaMeasure: LoomNativeControlMeasure? = nil, layers: LoomHostedLayerFactory? = nil) {
+         media: LoomNativeControlFactory? = nil, mediaMeasure: LoomNativeControlMeasure? = nil, layers: LoomHostedLayerFactory? = nil, source: LoomImageSource? = nil) {
         self.page = page
-        self.media = document.has(.media) ? media ?? context.makeNativeControl : nil
+        imageSource = source
+        layerFactory = layers
+        mediaFactory = document.has(.media) ? media ?? context.makeNativeControl : nil
         let environment = ContextEnvironment(context)
         text = TextSystem(theme: context.theme)
+        text.images = source
         text.measureMedia = mediaMeasure
         text.measureNativeControl = context.measureNativeControl
         environment.textSystem = text
@@ -57,15 +63,21 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
             else if let image = theme.images?(name) { use(image) }
             return nil
         }
-        display.resourceLayer = { [weak self] resource, identity, instance, name, frame, checkmark in
+        display.resourceLayer = { [weak self] resource, identity, instance, name, frame, paint in
             guard let self else { return nil }
-            if resource == .text || checkmark {
+            if resource == .text || paint {
                 var unused: UInt8 = 0
                 guard let page = session.handle, let bytes = try? loom_page_element_into(page.id, instance, &unused, 0).bytes() else { return nil }
                 var reader = LoomRustReader(bytes)
-                if checkmark {
+                if paint {
                     var style = Style()
                     guard let leaf = reader.readLeaf(into: &style) else { return nil }
+                    if resource == .text {
+                        let box = text.box(style, font: leaf.font, foreground: leaf.foreground, maxWidth: frame.width)
+                        let image = TextRasterizer.raster(box, color: text.theme.color(leaf.foreground, default: "text"), size: frame.size,
+                                                         scale: text.scale, inset: Insets(), align: style.pageTextFlow.align, space: LoomRasterSpace.of(window), direct: true)
+                        return LoomMacPaintImage(image, text.scale, .center, false, ImageLayer.fullCenter, true)
+                    }
                     return ImageLayer.checkboxPaint(style, leaf.font, leaf.foreground, frame.size, text.theme, text.scale)
                 }
                 let label = CATextLayer()
@@ -78,7 +90,7 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
             }
             if resource == .media, let element = slots.mounts[identity]?.element {
                 let previous = element.renderObject as? LoomHostedLayer
-                if let hosted = previous ?? (name.hasPrefix("frames:") ? LoomFramesLayer() : layers?(element)) {
+                if let hosted = previous ?? (name.hasPrefix("frames:") ? LoomFramesLayer() : layerFactory?(element)) {
                     if previous == nil {
                         element.renderObject = hosted
                         hosted.mount(in: self)
@@ -92,13 +104,13 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
             if resource == .media, self.media != nil { return layer }
             layer.contentsScale = text.scale
             layer.actions = ["contents": NSNull()]
-            if let images, images.handles(name) {
+            if let images = images ?? imageSource, images.handles(name) {
                 let request = images.loadImage(name, size: frame.size, scale: text.scale) { [weak layer] image, _ in
                     layer?.contents = image
                     if image == nil { layer?.setValue(nil, forKey: "loomMediaRequest") }
                 }
                 layer.setValue(request, forKey: "loomMediaRequest")
-            } else if resource == .picture, ImageLayer.isSymbolName(name), let page = session.handle {
+            } else if resource == .picture, !name.isEmpty, let page = session.handle {
                 var unused: UInt8 = 0
                 guard let bytes = try? loom_page_element_into(page.id, instance, &unused, 0).bytes() else { return layer }
                 var reader = LoomRustReader(bytes), style = Style()
@@ -106,8 +118,10 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
                 let theme = text.theme
                 let fallback = LoomSymbolStyle.fallback(style.leafImage.symbol, name: name)
                 layer.contentsGravity = ImageLayer.gravity(style.leafImage.mode)
-                layer.contents = ImageLayer.resolvePlain(style, font: leaf.font, foreground: leaf.foreground, name: fallback ?? name,
-                    symbolFallback: fallback, size: frame.size, scale: text.scale, theme: theme, space: nil, tint: ImageLayer.ownTint(style, theme: theme))?.image
+                let picture = ImageLayer.resolvePlain(style, font: leaf.font, foreground: leaf.foreground, name: fallback ?? name,
+                    symbolFallback: fallback, size: frame.size, scale: text.scale, theme: theme, space: nil, tint: ImageLayer.ownTint(style, theme: theme))
+                layer.contentsCenter = picture?.center ?? ImageLayer.fullCenter
+                layer.contents = picture?.image
             } else {
                 layer.contents = text.theme.images?(name)
             }
@@ -120,6 +134,8 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
     deinit { display.frameView = nil; releaseSlots() }
 
     override var isFlipped: Bool { true }
+    var allowsHitTest: ((CGPoint) -> Bool)?
+    override func hitTest(_ point: CGPoint) -> LoomPlatformView? { allowsHitTest?(convert(point, from: superview)) == false ? nil : super.hitTest(point) }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     var loomCallOrigin: AnyObject { self }
@@ -152,11 +168,43 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
     override func viewDidUnhide() { super.viewDidUnhide(); display.frameView = self; needsLayout = true }
     override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); needsLayout = true; if let window { onWindowChange?(.backingProperties(window)) } }
     override func layout() { super.layout(); present() }
+    var hasPendingUpdate: Bool { needsLayout || session.hasPendingChanges }
+    func updateNow() {
+        if session.hasPendingChanges { needsLayout = true }
+        if needsLayout { layoutSubtreeIfNeeded() }
+    }
+
+    func interactiveRegion(at point: CGPoint) -> (id: String, frame: CGRect)? {
+        guard self.page?.closed == false, let page = session.handle, var hit = page.observe([.string("tap"), .double(point.x), .double(point.y)]),
+              let key = hit.integer(8), hit.integer(4) != nil, hit.double() != nil, hit.double() != nil, let frame = hit.rect(),
+              var name = page.observe([.string("elementName"), .int(Int(truncatingIfNeeded: key))]), let id = name.text(), !id.isEmpty else { return nil }
+        return (id, frame)
+    }
+
+    private func namedLayers(id: String) -> [LoomPlatformLayer]? {
+        guard !id.isEmpty, self.page?.closed == false, let page = session.handle,
+              page.observe([.string("captureAllowed"), .string(id), .bool(true)])?.firstFlag == true,
+              var target = page.observe([.string("namedLayer"), .string(id)]), target.integer(8) != nil,
+              let node = target.integer(4), let ordinal = target.integer(4) else { return nil }
+        return display.layers(page: page.id, node: UInt32(node), ordinal: UInt32(ordinal))
+    }
+
+    func attachmentLayer(id: String) -> LoomPlatformLayer? {
+        guard let layers = namedLayers(id: id), layers.count == 1 else { return nil }
+        return layers.first
+    }
+
+    func snapshot(id: String, scale: CGFloat?) -> LoomPixelImage? {
+        let scale = scale ?? text.scale
+        guard let layer, let frame = pageRect(id: id, skipHidden: true), LoomElementPicturePlan.fits(frame.size, scale: scale),
+              let layers = namedLayers(id: id) else { return nil }
+        return LoomLayerSnapshot.image(of: layers, in: frame, relativeTo: layer, scale: scale)
+    }
 
     func reveal(id: String, animated: Bool, flash: Bool) -> Bool {
         guard !id.isEmpty, page?.closed == false, let handle = session.handle else { return false }
         let name = Array(id.utf8)
-        guard loom_scroll_enqueue(handle.id, name, name.count, 4, [], 0, text.scale, animated && !reducedMotion, true).taken else { return false }
+        guard loom_scroll_enqueue(handle.id, name, name.count, 4, [], 0, text.scale, animated && !reducedMotion, .nan, true).taken else { return false }
         present()
         guard session.handle === handle, let frame = pageRect(id: id, skipHidden: true) else { return false }
         if flash { _ = LoomRevealMotion.flash(frame: frame, color: LoomRevealRuntimePlan.lightColor(text.theme), delay: 0, in: content) }
@@ -219,6 +267,47 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
         element.renderObject = nil
         (control as? LoomNativePlaybackControl)?.setPlayable(false)
         control.mountHost.removeFromSuperview()
+    }
+
+    var images: LoomImageSource? {
+        get { imageSource }
+        set {
+            guard imageSource !== newValue else { return }
+            imageSource = newValue
+            text.images = newValue
+            resourcesChanged()
+        }
+    }
+    var media: LoomNativeControlFactory? {
+        get { mediaFactory }
+        set { mediaFactory = newValue; releaseSlots(); resourcesChanged() }
+    }
+    var hostedLayers: LoomHostedLayerFactory? {
+        get { layerFactory }
+        set { layerFactory = newValue; releaseSlots(); resourcesChanged() }
+    }
+    var mediaMeasure: LoomNativeControlMeasure? {
+        get { text.measureMedia }
+        set { text.measureMedia = newValue; resourcesChanged() }
+    }
+    private func resourcesChanged() {
+        guard page?.closed == false, session.request([.string("mediaChanged"), .null]) != nil else { return }
+        session.dirty = true
+        needsLayout = true
+    }
+
+    func invalidateMedia(_ matching: (String) -> Bool) {
+        let names = slots.mounts.values.compactMap { matching($0.element.style.image) ? LoomApp.Value.string($0.element.style.image) : nil }
+        guard !names.isEmpty, session.request([.string("mediaChanged"), .list(names)]) != nil else { return }
+        session.dirty = true
+        present()
+    }
+
+    func releaseNative(id: String) -> LoomPlatformView? {
+        guard !id.isEmpty, let element = slots.mounts.values.first(where: { $0.element.style.id == id })?.element,
+              let control = element.renderObject as? LoomNativeControl else { return nil }
+        element.renderObject = nil
+        return control.view
     }
 
     private func releaseSlots() {
@@ -348,6 +437,14 @@ final class LoomMacPageView: NSView, LoomRuntimeDelegate {
 }
 
 extension LoomMacPageView: LoomPageView, NSTextInputClient, WindowTextEditor, NSUserInterfaceValidations {
+    var selectedPageText: (id: String, range: NSRange, text: String)? {
+        guard var reply = session.handle?.observe([.string("selectionCopy"), .bool(true)]),
+              let id = reply.text(), let start = reply.count(), let text = reply.text() else { return nil }
+        return (id, NSRange(location: start, length: text.utf16.count), text)
+    }
+    func clearTextSelection(inID id: String) {
+        if session.handle?.observe([.string("selectionCopy"), .string(id), .bool(true)])?.firstFlag == true { needsLayout = true }
+    }
     var isEditable: Bool { editing != nil }
     private var firstEditor: UInt64? {
         guard page?.closed == false, NodeKind.pageEditors.contains(where: session.document.has),
@@ -358,6 +455,11 @@ extension LoomMacPageView: LoomPageView, NSTextInputClient, WindowTextEditor, NS
     func firstTextInputResponder() -> LoomPlatformResponder? {
         guard let id = firstEditor else { return nil }
         return isEditable || send([.int(16), .int(Int(truncatingIfNeeded: id)), .int(0)]) ? self : nil
+    }
+    var focusedFieldId: String? { window?.firstResponder === self ? session.value(of: FocusPlan.focusedFieldSlot)?.asString.flatMap { $0.isEmpty ? nil : $0 } : nil }
+    func focusField(id: String, selectAll: Bool) -> Bool {
+        guard !id.isEmpty, let window, send([.int(16), .string(id), .int(selectAll ? 1 : 0)]) else { return false }
+        return window.makeFirstResponder(self)
     }
 
     @discardableResult func send(_ event: [LoomApp.Value], editor: LoomApp.Value? = nil) -> Bool {
@@ -388,12 +490,9 @@ extension LoomMacPageView: LoomPageView, NSTextInputClient, WindowTextEditor, NS
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, event.modifierFlags.contains(.command), let edit = editing else {
-            return super.performKeyEquivalent(with: event)
-        }
+        guard window?.firstResponder === self, event.modifierFlags.contains(.command), let edit = editing else { return super.performKeyEquivalent(with: event) }
         let letter = event.charactersIgnoringModifiers.map(LoomApp.Value.string) ?? .null
-        if send([.int(11), .int(Int(event.keyCode)), letter, .int(Int(event.eventModifiers.rawValue))], editor: edit.id) { return true }
-        return super.performKeyEquivalent(with: event)
+        return send([.int(11), .int(Int(event.keyCode)), letter, .int(Int(event.eventModifiers.rawValue))], editor: edit.id) || super.performKeyEquivalent(with: event)
     }
 
     @discardableResult private func command(_ selector: Selector) -> Bool {
@@ -414,12 +513,8 @@ extension LoomMacPageView: LoomPageView, NSTextInputClient, WindowTextEditor, NS
         }
     }
 
-    override func doCommand(by selector: Selector) {
-        if !command(selector) { super.doCommand(by: selector) }
-    }
-    override func tryToPerform(_ action: Selector, with object: Any?) -> Bool {
-        command(action) || super.tryToPerform(action, with: object)
-    }
+    override func doCommand(by selector: Selector) { if !command(selector) { super.doCommand(by: selector) } }
+    override func tryToPerform(_ action: Selector, with object: Any?) -> Bool { command(action) || super.tryToPerform(action, with: object) }
     func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         guard let selector = item.action else { return false }
         guard let id = editing?.id else {
