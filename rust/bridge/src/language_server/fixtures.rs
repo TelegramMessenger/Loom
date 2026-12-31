@@ -46,35 +46,45 @@ fn scalar(input: Input<'_>) -> Value {
     }
 }
 
-fn field<'a>(fields: &'a [(&str, Input<'a>)], key: &str) -> Option<Input<'a>> {
-    fields
-        .iter()
-        .find_map(|(name, input)| (*name == key).then_some(*input))
-}
-
-fn swipe<'a>(id: &str, option: &str, reveal: Input<'a>, disabled: bool) -> Result<String, String> {
-    let Input::Record(fields) = reveal else {
-        return Err(steps::no_reveal(id));
-    };
-    let options = ["leading", "trailing"]
-        .into_iter()
-        .filter_map(|key| match field(fields, key)? {
-            Input::List(items) => Some(items),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|item| {
-            let Input::Record(option) = item else {
-                return None;
-            };
-            let Input::Text(id) = field(option, "id")? else {
-                return None;
-            };
-            Some(id)
-        })
-        .collect();
-    steps::swipe(id, option, options, disabled)?;
-    Ok(String::new())
+pub(super) fn on_page(bytes: &[u8]) -> Option<Result<String, String>> {
+    packet::unpacked(bytes, 2_000_000, |value| {
+        let Input::List(
+            [
+                Input::Int(page),
+                Input::Text(id),
+                Input::Int(instance),
+                argument,
+            ],
+        ) = value
+        else {
+            return None;
+        };
+        crate::with_page_snapshot(*page as u64, |snapshot| {
+            let runtime = snapshot.session;
+            let instances = runtime.instances();
+            let at = instances
+                .iter()
+                .position(|item| item.identity.0 == *instance as u64)?;
+            match argument {
+                Input::Int(to) => {
+                    let rows = steps::Rows {
+                        runtime,
+                        page: snapshot.layout,
+                    };
+                    Some(match rows.plan(at, *to) {
+                        Ok(Some((owner, from))) => Ok(format!("[6,{owner},{from},{to}]")),
+                        Ok(None) => Ok("[]".into()),
+                        Err(reason) => Err(format!("cannot move #{id}: {reason}")),
+                    })
+                }
+                Input::Text(option) => Some(
+                    steps::reveal(runtime, at, id, option)
+                        .map(|row| format!("[{}]", instances[row].identity.0)),
+                ),
+                _ => None,
+            }
+        })?
+    })?
 }
 
 fn target(command: &str, id: &str, fields: &[Input<'_>]) -> Option<Result<String, String>> {
@@ -129,18 +139,6 @@ pub(super) fn plan(bytes: &[u8]) -> Option<Result<String, String>> {
             let keys = named.iter().map(|(k, _)| *k).collect::<Vec<_>>();
             let args = pos.iter().copied().map(scalar).collect::<Vec<_>>();
             return Some(steps::identifier(name, &args, &keys, *setup).map(str::to_owned));
-        }
-        if let Input::List(
-            [
-                Input::Text("reveal"),
-                Input::Text(id),
-                Input::Text(option),
-                reveal,
-                Input::Bool(disabled),
-            ],
-        ) = value
-        {
-            return Some(swipe(id, option, *reveal, *disabled));
         }
         if let Input::List([Input::Text(name), Input::Text(id), fields @ ..]) = value {
             return target(name, id, fields);

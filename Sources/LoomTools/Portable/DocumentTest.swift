@@ -211,22 +211,14 @@ extension LoomTestScreen {
             self.scroll(scroll, by: plan.number - (plan.absolute ? Double(scroll.scrollPosition) : 0))
         case "swipe":
             let option = plan.text
-            var row: Element? = try existing()
-            while let candidate = row, candidate.style.onReveal == nil { row = candidate.parent }
-            let packet = LoomRustPacket(.list([.string("reveal"), .string(id), .string(option), row?.style.reveal ?? .null, .bool(row?.style.disabled == true)]))
-            _ = try LoomToolRequest.send(3, packet.bytes)
-            guard let row, let action = row.style.onReveal else { throw LoomBridgeError.failed }
+            let rows: [UInt64] = try planned(id, .string(option), on: existing())
+            guard let instance = rows.first, let row = runtime.projectedElement(instance: instance), let action = row.style.onReveal else { throw LoomBridgeError.failed }
             runtime.perform(action: action, on: row, arguments: [.string(option)])
         case "select":
             let element = try existing()
             guard try select(Int(plan.number), in: element) else { throw LoomToolError("cannot select in #\(id): it is disabled or busy") }
         case "move":
-            guard let page = runtime.handle, let instance = try runtime.projectedInstance(of: existing()) else { throw LoomBridgeError.failed }
-            let bytes = Array("\(Int(plan.number))\n\(instance)".utf8)
-            let reply = try page.use { try loom_cli_move($0, bytes, bytes.count).bytes() }
-            guard let event = try? JSONDecoder().decode([Int].self, from: Data(reply)) else {
-                throw LoomToolError("cannot move #\(id): \(String(decoding: reply, as: UTF8.self))")
-            }
+            let event: [Int] = try planned(id, .int(Int(plan.number)), on: existing())
             if !event.isEmpty, runtime.deliver(event.map(Value.int)) == nil { throw LoomToolError("cannot move #\(id): the loop refused the move") }
         case "handle":
             guard runtime.handle(id, args.named["args"]?.asList ?? []) else { throw LoomToolError("unknown handler \(id)") }
@@ -247,6 +239,12 @@ extension LoomTestScreen {
         settle()
         try test.mocks.advance(0, settle: settle)
         try checkRuntime()
+    }
+
+    private func planned<Reply: Decodable>(_ id: String, _ argument: Value, on element: Element) throws -> [Reply] {
+        guard let page = runtime.handle, let instance = runtime.projectedInstance(of: element) else { throw LoomBridgeError.failed }
+        let reply = try page.use { try LoomToolRequest.send(7, LoomRustPacket(.list([.int(Int(truncatingIfNeeded: $0)), .string(id), .int(Int(truncatingIfNeeded: instance)), argument])).bytes) }
+        return try JSONDecoder().decode([Reply].self, from: reply)
     }
 
     public func set(_ values: [String: Value]) throws {
