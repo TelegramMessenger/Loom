@@ -3,7 +3,6 @@ import LoomCore
 import XCTest
 @testable import LoomDesktop
 @testable import LoomRenderer
-import LoomUI
 
 final class FileDragTests: XCTestCase {
     private var folder = URL(fileURLWithPath: "/")
@@ -44,7 +43,7 @@ final class FileDragTests: XCTestCase {
         let document = try Screen(Options([page.path]))
         Desktop.screen = try Desktop.open(document)
         self.page = document
-        Desktop.stage?.view(of: document)?.onEmit = { [unowned self] _, _ in _ = self.page.dragFiles([file], picture: nil) }
+        document.emitted = { [unowned self] _, _ in self.page.dragFiles([file], picture: nil) }
         frame(400, 300, 1, 1)
     }
 

@@ -118,12 +118,12 @@ final class HostWindowTests: DocumentsCase {
 
     func testAHeldReturnKeyStaysInItsWindow() throws {
         let second = try openLines()
-        try press("enter")
+        try press("enter", 1)
         XCTAssertEqual(sent(), 1)
         try second.perform {
-            try press("enter", 32)
+            try press("enter", 33)
             XCTAssertEqual(sent(), 0)
-            try press("enter")
+            try press("enter", 1)
             XCTAssertEqual(sent(), 1)
         }
     }
@@ -131,14 +131,14 @@ final class HostWindowTests: DocumentsCase {
     func testKeysHeldInOneWindowAreTypedThere() throws {
         let second = try openLines()
         let hold = LoomTypingHold()
-        try press("enter")
+        try press("enter", 1)
         second.perform {
             hold.end(opened: true)
             XCTAssertEqual(sent(), 0)
         }
         XCTAssertEqual(sent(), 1)
         let closed = LoomTypingHold()
-        try second.perform { try press("enter") }
+        try second.perform { try press("enter", 1) }
         Desktop.windows[second.id] = nil
         closed.end(opened: true)
         XCTAssertEqual(sent(), 1)
