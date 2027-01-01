@@ -5,6 +5,7 @@ mod clicks;
 mod codes;
 mod colors;
 mod cursors;
+mod document_keys;
 #[path = "../desktop_input/mod.rs"]
 pub mod desktop_input;
 mod drag_reports;
