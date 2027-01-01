@@ -60,7 +60,8 @@ impl Page {
             }
             return is_offered;
         }
-        self.touch(at, modifiers, &[Input::Int(control::CONTEXT_MENU), x, y])
+        let has_menu = with_page(self.0.id, |page| page.menu_hits(spot(at), None).ok()?.1).flatten().is_some();
+        self.touch(at, modifiers, &[Input::Int(control::CONTEXT_MENU), x, y]) || has_menu
     }
 
     pub(super) fn open_menu_at_caret(&self) {
