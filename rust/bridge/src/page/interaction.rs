@@ -4134,7 +4134,7 @@ pub(crate) mod tests {
             token_action(id, 1, 0);
             assert_eq!(field_state(id).2.unwrap().1, Some(2), "{command:?}");
             match command {
-                Some((name, flags)) => type_field(id, Typed::Key { code: code(name).unwrap(), letter: Some(name), flags }),
+                Some((name, flags)) => _ = type_field(id, Typed::Key { code: code(name).unwrap(), letter: Some(name), flags }),
                 None => token_action(id, 3, 5),
             }
             assert_eq!(field_state(id).2.unwrap().1, None, "{command:?}");

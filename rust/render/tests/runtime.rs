@@ -15364,7 +15364,7 @@ impl TextHost for Wrapped {
     fn image(&mut self, _: &str) -> Size {
         Size::default()
     }
-    fn field_prompt(&mut self, item: TextItem<'_>, width: f64, _: &Session<'_>, _: &[loom_runtime::binary::EvaluatedProperty]) -> Option<TextAnswer> {
+    fn field_prompt(&mut self, item: TextItem<'_>, width: f64, _: &Session<'_>, _: &[loom_runtime::session::EvaluatedProperty]) -> Option<TextAnswer> {
         Some(self.text(item, width))
     }
 }
