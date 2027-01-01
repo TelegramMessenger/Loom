@@ -255,9 +255,7 @@ final class MacPageTests: XCTestCase, PageEvents {
             app.startSources()
             let host: NSView = app.platformView
             XCTAssertEqual(host is LoomMacPageView, direct)
-            let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
-            window.contentView = host
+            let window = self.window(host.frame, host)
             defer { window.close() }
             host.layoutSubtreeIfNeeded()
             app.platformView.updateNow()
@@ -2997,9 +2995,7 @@ final class MacPageTests: XCTestCase, PageEvents {
             let app = LoomApplicationPage(id: "swipes", document: document, context: context, initialState: [:], frame: CGRect(x: 0, y: 0, width: 100, height: 120), trust: .app)
             let host = try XCTUnwrap(app.platformView)
             XCTAssertEqual(app.view == nil, choice != "off")
-            let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
-            window.contentView = host
+            let window = self.window(host.frame, host)
             defer { app.page?.close(); window.close() }
             app.startSources()
             host.updateNow()
@@ -3834,9 +3830,7 @@ final class MacPageTests: XCTestCase, PageEvents {
         let app = LoomApplicationPage(id: "blur", document: document, context: context, initialState: [:],
                                       frame: CGRect(x: 0, y: 0, width: 260, height: 120), trust: .app)
         let host = try XCTUnwrap(app.platformView as? LoomMacPageView)
-        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
+        let window = self.window(host.frame, host)
         defer { app.page?.close(); window.close() }
         app.startSources()
         let accent = LoomTheme.light.color(nil, default: "accent")
@@ -3883,9 +3877,7 @@ final class MacPageTests: XCTestCase, PageEvents {
         let app = LoomApplicationPage(id: "rich", document: try LoomCompiler.compile(source), context: context, initialState: [:],
                                       frame: CGRect(x: 0, y: 0, width: 260, height: 160), trust: .app)
         let host = try XCTUnwrap(app.platformView as? LoomMacPageView)
-        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
+        let window = self.window(host.frame, host)
         defer { app.page?.close(); window.close() }
         app.startSources()
         host.layoutSubtreeIfNeeded()
