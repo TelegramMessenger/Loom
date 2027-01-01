@@ -1337,7 +1337,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         if hostTakes(event) { return }
         pointer(6, event, [.double(dragThreshold)])
         let point = convert(event.locationInWindow, from: nil)
-        if pressesEntry { return _ = send([.int(21), .double(point.x), .double(point.y), .bool(event.modifierFlags.contains(.shift))]) }
+        if pressesEntry { send([.int(21), .double(point.x), .double(point.y), .bool(event.modifierFlags.contains(.shift))]); return }
         dragTextOut(event)
     }
     private var selectedText: String? { session.document.has(.textField) ? shownText(around: selectedRange())?.text : nil }

@@ -98,6 +98,8 @@ final class CodeEditorPageTests: XCTestCase {
         try mouse(.leftMouseDown, 4, 1)
         try mouse(.leftMouseDragged, 5, 2)
         XCTAssertEqual(host.selectedRange(), NSRange(location: 4, length: 9))
+        host.beginTextDrag = { _, _ in XCTFail("a selection that leaves the editor is not a drag") }
+        try mouse(.leftMouseDragged, 5, 40)
         try mouse(.leftMouseDragged, 1, 1)
         try mouse(.leftMouseUp, 1, 1)
         XCTAssertEqual(host.selectedRange(), NSRange(location: 1, length: 3))
