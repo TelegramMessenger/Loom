@@ -142,11 +142,6 @@ pub fn text_links(session: &Session<'_>, page: &PageLayout, node: &AccessNode) -
     Ok(linked_text(session, page, node)?.1)
 }
 
-/// Where the links of a text are in the words it shows, in UTF-16 units.
-pub fn link_ranges(session: &Session<'_>, page: &PageLayout, instance: u32) -> Result<Vec<Range<usize>>> {
-    styled(session, page, instance, |_, spans, values| Ok(inline_links(values, spans)?.into_iter().map(|link| link.range).collect()))
-}
-
 pub fn is_shown_link(
     session: &Session<'_>,
     instance: u32,

@@ -657,6 +657,7 @@ impl LivePage {
             Some(_) => return None,
             None => None,
         };
+        let own = self.metrics.own_link(&spot, snap.session).flatten();
         let mut place = Selection::new(spot, WORD, self.display_link, &snap, &self.metrics)?;
         let is_anywhere = acts(hit.instance, OnLink)
             || !place.links.is_empty() && std::iter::successors(above(&hit.instance), above).any(|at| acts(at, OnLink));
@@ -666,12 +667,7 @@ impl LivePage {
         let line = place.line(p)?;
         let is_inside = hit_line(line, p, top, height);
         let at = place.offset(line, p.x, true);
-        let link = target.as_ref().and_then(|_| place.link_range(&snap, at).or_else(|| {
-            if place.direct { return None }
-            let links = loom_runtime::access::link_ranges(snap.session, snap.layout, hit.instance).ok()?;
-            let bytes = |units: Range<usize>| byte(&place.spot.text, units.start)..byte(&place.spot.text, units.end);
-            links.into_iter().map(bytes).find(|link| link.contains(&at))
-        }));
+        let link = target.as_ref().and_then(|_| own.or_else(|| place.link_range(&snap, at)));
         if look {
             let mut w = Writer(Vec::new());
             w.string(target.as_deref()?)?;

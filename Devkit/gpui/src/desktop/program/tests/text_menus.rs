@@ -275,7 +275,8 @@ fn an_inner_page_keeps_its_own_prohibition_frame_after_frame() {
                     held.forbid_selection(is_forbidden);
                     inside = Some(held);
                 }
-                1 | 2 => {}
+                1 => {}
+                2 => mouse_at(page, 150., 20., false),
                 3 => left(page, [150., 20.], 2),
                 4 => {
                     assert_eq!(selected(inside.as_ref().unwrap()).is_none(), is_forbidden);
@@ -374,7 +375,7 @@ fn a_right_click_on_a_link_copies_its_address() {
         Text("See [our **full** terms](https://example.com/terms) now").markdown().selectable().frame(width: 300, height: 40).id("text").onLink { emit("link", url) }
     "#;
     let words = r#"Text("See [our **full** terms](https://example.com/terms) now").markdown().selectable().frame(width: 300, height: 40)"#;
-    let link = spot(words, [300., 40.], 20., "terms");
+    let link = spot(words, [300., 40.], 20., "our full terms");
     let heard = play(source, [300., 40.], &[
         &|page| right(page, link),
         &|page| {
