@@ -16,3 +16,13 @@ fn mermaid_flowchart_keeps_the_node_and_its_border() {
         .replace("var(--_sw)", "2px");
     assert_eq!(icon(exported), icon(&painted));
 }
+
+#[test]
+fn mermaid_pie_slices_mix_the_series_color_with_the_background() {
+    let exported = r#"<svg viewBox="0 0 524 450" style="--_pi1:var(--mermaid-pie1,color-mix(in srgb,var(--_bg) 50%,#e879f9));--_bg:var(--mermaid-background,#ffffff)">
+        <g transform="translate(225,225)"><path d="M0,-185A185,185 0 0,1 160.21,92.5L0,0Z" fill="var(--_pi1)"/></g></svg>"#;
+    assert_eq!(
+        icon(exported),
+        icon(&exported.replace("var(--_pi1)", "#f4bcfc"))
+    );
+}

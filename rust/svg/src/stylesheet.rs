@@ -440,7 +440,7 @@ fn variable<'a>(mut value: &'a str, root: &'a Attributes) -> Option<&'a str> {
             return None;
         }
         let Some(body) = value.strip_prefix("var(") else {
-            return (!value.contains("var(")).then_some(value);
+            return Some(value);
         };
         let body = body.strip_suffix(')')?;
         let (key, fallback) = body.split_once(',').map_or((body, None), |(key, rest)| {
@@ -453,6 +453,56 @@ fn variable<'a>(mut value: &'a str, root: &'a Attributes) -> Option<&'a str> {
         value = root.others.get(key).map(AsRef::as_ref).or(fallback)?;
     }
     None
+}
+
+fn mixed_paint(value: &str, root: &Attributes) -> Option<String> {
+    let body = value.strip_prefix("color-mix(")?.strip_suffix(')')?;
+    let (space, colors) = body.split_once(',')?;
+    if !space.trim_ascii().eq_ignore_ascii_case("in srgb") {
+        return None;
+    }
+    let (first, second) = colors.split_once(',')?;
+    let component = |raw: &str| {
+        let mut words = raw.split_ascii_whitespace();
+        let rgba = color(variable(words.next()?, root)?, None)?.to_be_bytes();
+        let weight = match words.next() {
+            Some(raw) => {
+                let percent = text::finite(raw.strip_suffix('%')?)?;
+                if !(0.0..=100.0).contains(&percent) {
+                    return None;
+                }
+                Some(percent / 100.0)
+            }
+            None => None,
+        };
+        words.next().is_none().then_some((rgba, weight))
+    };
+    let (a, x) = component(first)?;
+    let (b, y) = component(second)?;
+    let x = x.unwrap_or_else(|| 1.0 - y.unwrap_or(0.5));
+    let y = y.unwrap_or(1.0 - x);
+    let sum = x + y;
+    if sum == 0.0 {
+        return None;
+    }
+    let lhs = x * f64::from(a[3]);
+    let rhs = y * f64::from(b[3]);
+    let alpha = lhs + rhs;
+    if alpha == 0.0 {
+        return Some("transparent".into());
+    }
+    let channel = |i: usize| (lhs * f64::from(a[i]) + rhs * f64::from(b[i])) / alpha;
+    let rgba = crate::color::mixed(channel(0), channel(1), channel(2), alpha / sum.max(1.0) / 255.0);
+    Some(format!("#{rgba:08x}"))
+}
+
+fn resolved_value(raw: &str, root: &Attributes) -> Option<String> {
+    let value = variable(raw, root)?;
+    if value.starts_with("color-mix(") {
+        mixed_paint(value, root)
+    } else {
+        (!value.contains("var(")).then(|| value.to_string())
+    }
 }
 
 pub(crate) fn resolve_root_defaults(tree: &mut [Element], root: usize) {
@@ -475,13 +525,12 @@ pub(crate) fn resolve_root_defaults(tree: &mut [Element], root: usize) {
             Name::FontSize,
         ] {
             if let Some(raw) = element.attrs.get(name)
-                && raw.starts_with("var(")
-                && let Some(value) = variable(raw, &defaults)
-                && is_valid(name.text(), value)
-                && (!is_paint_property(name.text()) || is_paint(name.text(), value))
+                && (raw.starts_with("var(") || raw.starts_with("color-mix("))
+                && let Some(value) = resolved_value(raw, &defaults)
+                && is_valid(name.text(), &value)
+                && (!is_paint_property(name.text()) || is_paint(name.text(), &value))
             {
-                let resolved = value.to_string();
-                Rc::make_mut(&mut element.attrs).set(name, resolved);
+                Rc::make_mut(&mut element.attrs).set(name, value);
             }
         }
     }
