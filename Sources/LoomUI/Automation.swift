@@ -6,12 +6,9 @@ extension CALayer: InspectionOutlineLayer {}
 extension LoomPlatformView {
     @_spi(LoomTools) public static func withSoftwareSnapshot<T>(_ body: () throws -> T) rethrows -> T {
         let glass = (LoomGlassTemplates.available, LoomGlassTemplates.cache)
-        let segmentsLens = LoomSegmentsLens.enabled
         (LoomGlassTemplates.available, LoomGlassTemplates.cache) = (false, [:])
-        LoomSegmentsLens.enabled = { false }
         defer {
             (LoomGlassTemplates.available, LoomGlassTemplates.cache) = glass
-            LoomSegmentsLens.enabled = segmentsLens
         }
         return try body()
     }
@@ -42,17 +39,5 @@ extension LoomView {
         guard AutomationActionPolicy.canSelect(isSegments: element.kind == .segments, disabled: element.style.disabled, busy: isBusy(element)) else { return false }
         pickSegment(element, index, changed: Double(index) != element.style.value)
         return true
-    }
-
-    @_spi(LoomTools) public func automationPinShift(_ element: Element) -> CGFloat {
-        var shifts: [CGFloat] = []
-        var child = element
-        var parent = element.parent
-        while let x = parent {
-            if let shift = x.pinnedShift(of: child) { shifts.append(shift) }
-            child = x
-            parent = x.parent
-        }
-        return AutomationActionPolicy.pinShift(shifts)
     }
 }

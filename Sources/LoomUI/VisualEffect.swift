@@ -46,11 +46,8 @@ final class LoomHostedGlassSlot: GlassHostMount<LoomNativeView> {
     weak var owner: CALayer?
     var placed: CGRect = .null
     var placedLayers: [CALayer] = []
-    var pendingPlacement: (work: DispatchWorkItem, heldFrame: CGRect, pressAnchors: [ObjectIdentifier: CGPoint])?
     var refreshPlacement = false
     var pressTransform: CATransform3D?
-    var placementPressScale: CGFloat = 1
-    var placementPressAnchor: CGPoint = .zero
 
     init(_ glass: LoomHostedGlass, poolKey: String) {
         self.glass = glass
