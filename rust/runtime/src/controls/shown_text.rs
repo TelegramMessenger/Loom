@@ -100,7 +100,6 @@ fn word(text: &str, at: usize, utf16: bool) -> Option<Range<usize>> {
                 cluster + part.text.len()
             };
             let special = c == '\u{fffd}'
-                || c.len_utf16() == 2
                 || c.is_alphanumeric()
                 || !c.is_ascii() && kind(c) == Kind::Word;
             if special
@@ -236,6 +235,25 @@ mod tests {
             let edges = "\u{2029}a\u{2029}";
             let a = size("\u{2029}");
             assert_eq!(paragraph(edges, a, utf16), a..a + 1);
+        }
+    }
+
+    #[test]
+    fn a_double_click_keeps_words_separate_from_symbols_outside_the_basic_plane() {
+        for utf16 in [false, true] {
+            let size = |text: &str| if utf16 { text.encode_utf16().count() } else { text.len() };
+            for symbol in ["𝄞", "🀰", "𝄞𝄞"] {
+                let text = format!("one{symbol}two");
+                let end = 3 + size(symbol);
+                assert_eq!(word(&text, 0, utf16), Some(0..3), "{text}");
+                assert_eq!(word(&text, end, utf16), Some(end..size(&text)), "{text}");
+                let clicked = copy(&text, word(&text, 3, utf16).unwrap(), utf16).unwrap();
+                assert!(clicked.starts_with('𝄞') || clicked == symbol, "{clicked}");
+                assert!(!clicked.contains(['e', 't']), "{clicked}");
+            }
+            for text in ["one𠮷two", "one𝐀two", "one𝟏two"] {
+                assert_eq!(word(text, 0, utf16), Some(0..size(text)), "{text}");
+            }
         }
     }
 
