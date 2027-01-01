@@ -8196,7 +8196,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let (copy, works) = menu_row(id, "Copy").unwrap();
         assert!(works);
         update_first_slot(id, Input::Bool(false));
-        type_field(id, Typed::Find(InputTarget::Name("other"), Found::Caret));
+        type_field(id, Typed::Find(loom_runtime::controls::typing::InputTarget::Name("other"), Found::Caret));
         type_field(id, Typed::Text("next"));
         type_field(id, Typed::Select([0, 4]));
         assert!(!is_open(id));
