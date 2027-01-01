@@ -49,7 +49,6 @@ final class LoomLayerRaster {
     }
     private var layers: [SimpleLayer] = []
     private(set) var canvas: LoomLayerCanvas!
-    private var capture = false
 
     private func use<T>(_ root: SimpleLayer, _ work: (UInt64) -> T) -> T {
         let id = UInt64(UInt(bitPattern: ObjectIdentifier(self)))
@@ -89,7 +88,7 @@ final class LoomLayerRaster {
             n.radius = layer.shownCornerRadius
             n.corners = UInt32(layer.maskedCorners.rawValue & 15)
             n.hard = layer.edgeAntialiasingMask.isEmpty
-            if let color = layer.shownBorderColor {
+            if n.width > 0, let color = layer.shownBorderColor {
                 n.hasBorder = true
                 n.border = LoomPicturePixel(color)
             }
@@ -98,9 +97,10 @@ final class LoomLayerRaster {
             n.hasPicture = true
             n.picture = LoomLayerImage(width: Double(image.width), height: Double(image.height), scale: layer.contentsScale, gravity: layer.contentsGravity.rawValue, minifyNearest: layer.minificationFilter == .nearest, magnifyNearest: layer.magnificationFilter == .nearest)
         }
-        if let look = (layer as? LoomShapeLayer)?.look {
-            n.hasPath = true
-            if measuring { n.path = LoomPictureRect(Self.area(look).offsetBy(dx: scroll.x, dy: scroll.y)) }
+        if let shape = layer as? LoomShapeLayer {
+            let look = measuring ? shape.look : nil
+            n.hasPath = measuring ? look != nil : shape.shownPath != nil
+            if let look { n.path = LoomPictureRect(Self.area(look).offsetBy(dx: scroll.x, dy: scroll.y)) }
         }
         if let host = (layer as? LoomLayerHostRootLayer)?.host {
             n.hasPage = true
@@ -150,7 +150,7 @@ final class LoomLayerRaster {
         LoomLayerRaster().use(layer) { loom_picture_host_area($0, read, visible == nil, LoomPictureRect(visible ?? .zero), scale) }
     }
 
-    func render(_ layer: SimpleLayer, scale: CGFloat, origin: CGPoint = .zero, stretch: CGSize = CGSize(width: 1, height: 1), opacity: Float = 1, snapshot: Bool = false) -> Bool {
+    func render(_ layer: SimpleLayer, scale: CGFloat, origin: CGPoint = .zero, stretch: CGSize = CGSize(width: 1, height: 1), opacity: Float = 1, capture: Bool = false, snapshot: Bool = false) -> Bool {
         canvas.layer.use { id in
             use(layer) { host in
                 guard let bytes = try? loom_picture_host_draw(host, Self.read, id, LoomPictureRect(x: origin.x, y: origin.y, width: stretch.width, height: stretch.height), scale, opacity, capture, snapshot).bytes() else { return false }
@@ -185,8 +185,7 @@ final class LoomLayerRaster {
         guard let canvas = LoomLayerCanvas(covering: area, scale: scale) else { return nil }
         let raster = LoomLayerRaster()
         raster.canvas = canvas
-        raster.capture = forCapture
-        guard raster.render(layer, scale: canvas.layout.scale, snapshot: snapshot) else { return nil }
+        guard raster.render(layer, scale: canvas.layout.scale, capture: forCapture, snapshot: snapshot) else { return nil }
         return canvas.image().map { ($0, canvas.layout.frame.rect) }
     }
 
