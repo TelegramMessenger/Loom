@@ -2237,7 +2237,7 @@ impl Controls {
                         }
                     }
                 }
-                Input::HoldShift | Input::KeepPage | Input::RepeatsKey => {}
+                Input::HoldShift | Input::KeepPage | Input::RepeatsKey | Input::Overheard(_) => {}
                 Input::StepRow(super::row_wheel::RowStep::Turn(turn)) => self.turn_row(scene, turn, input.time),
                 Input::StepRow(super::row_wheel::RowStep::Pass(turn)) => self.pass_row(scene, turn, input.time),
                 Input::StepRow(super::row_wheel::RowStep::Close) | Input::CloseRows { .. } => {
