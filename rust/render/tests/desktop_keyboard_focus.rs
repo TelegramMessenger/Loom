@@ -426,6 +426,43 @@ fn a_click_and_a_removed_control_end_the_focus() {
 }
 
 #[test]
+fn tab_goes_on_from_the_place_of_a_removed_control() {
+    for (stops, key, expected) in [
+        (3, "tab", "open-b"),
+        (3, "shift+tab", "first"),
+        (5, "tab", "open-c"),
+        (5, "shift+tab", "delete-a"),
+        (7, "tab", "first"),
+        (7, "shift+tab", "delete-b"),
+    ] {
+        let mut screen = FocusScreen::open(
+            r#"
+            state notice = false
+            state rows = ["a", "b", "c"]
+            VStack(spacing: 0) {
+                if notice { Text("Deleted") }
+                Button("First") { }.id("first")
+                for row in rows key row {
+                    HStack {
+                        Text(row)
+                        Button("Open") { }.id("open-" + row)
+                        Button("Delete") { rows = filter(rows, other => other != row) }.id("delete-" + row)
+                    }
+                }
+            }
+            "#,
+            false,
+        );
+        screen.press(&vec!["tab"; stops]);
+        screen.press(&["space"]);
+        assert!(screen.focused_control().is_none());
+        screen.screen.set("notice", Input::Bool(true));
+        screen.press(&[key]);
+        assert_eq!(screen.focused_id().as_deref(), Some(expected), "{stops} {key}");
+    }
+}
+
+#[test]
 fn tab_stays_on_the_selected_page() {
     let mut screen = FocusScreen::open(
         r#"
