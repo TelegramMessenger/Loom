@@ -195,14 +195,17 @@ fn an_open_menu_keeps_the_finger_from_the_slider_below() {
             TextField("Name", text: $t).frame(width: 200, height: 30)
             Spacer()
         }.frame(width: 200, height: 200)"#;
+    let open = RefCell::new(false);
     let (heard, _) = run(outer, [200., 200.], &[
         &|page, _| { page.mouse(Mouse::Moved, [100., 35.], true, 1); page.mouse(Mouse::Pressed, [100., 35.], true, 1); page.mouse(Mouse::Released, [100., 35.], true, 1) },
         &|page, _| finger(page, TouchPhase::Started, 100., 10.),
         &|page, _| finger(page, TouchPhase::Ended, 100., 10.),
+        &|page, _| *open.borrow_mut() = page.shows_menu(),
         &|page, _| press(page, "escape"),
         &|page, _| finger(page, TouchPhase::Started, 150., 10.),
         &|page, _| finger(page, TouchPhase::Ended, 150., 10.),
     ]);
+    assert!(open.into_inner());
     assert_eq!(heard, ["value"]);
 }
 
