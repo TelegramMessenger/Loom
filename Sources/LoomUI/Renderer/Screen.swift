@@ -1318,12 +1318,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public static var reportsLift = true
 
-    private func takesPageSwipe(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
-        guard precise, Self.reportsLift, !holdsPagingAxis, document.uses(.reveal, .onSwipe), let handle = runtime.handle?.id else { return false }
-        return painter.swipes.tracks || painter.swipes.mayBeginRow(dx: dx, dy: dy) && loom_swipe_target(handle, p.x, p.y, true, .init()) != .max
-            || loom_swipe_target(handle, p.x, p.y, false, .init()) != .max
-    }
-
     @discardableResult
     func scrollAction(at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Element? {
         guard runtime.scrollHandlers, let target = scrollHandler(at: p),
@@ -1924,9 +1918,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let routed = !painter.isStage && hosting.map { $0.parent.isBusy($0.element) } != true
         if routed, !drawing { finishOpening() }
         var query: [Value] = [.string("wheelTargets"), .double(p.x), .double(p.y), .double(dx), .double(dy)]
-        if routed, canTurnPager(dx: dx, dy: dy) {
+        let swipes = precise && Self.reportsLift && !holdsPagingAxis && document.uses(.reveal, .onSwipe)
+        if routed, !(swipes && painter.swipes.tracks), canTurnPager(dx: dx, dy: dy) {
             let owner = wheelPath.owner?.scrollInstance.map { Value.int(Int(truncatingIfNeeded: $0)) }
-            query += [owner ?? .null, .bool(holdsPagingAxis), .bool(precise)]
+            query += [owner ?? .null, .bool(holdsPagingAxis), .bool(precise), swipes ? .bool(painter.swipes.mayBeginRow(dx: dx, dy: dy)) : .null]
         }
         var route = routed ? runtime.request(query, observing: true) : nil
         func target() -> Element? {
@@ -1956,7 +1951,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let receiver = tokens || wheelPath.holdsRust ? nil : handler
         if receiver != nil, container == nil, wheelPath.owner != nil { return false }
-        if let flags = route?.byte(), !takesPageSwipe(p, dx: dx, dy: dy, precise: precise) {
+        if let flags = route?.byte(), flags & 4 == 0 {
             if refusesWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) == true { return true }
             if flags & 2 != 0 { scrollRouter.claim(at: clock.now) } else { scrollRouter.reset() }
             wheelPath.owner = target()
