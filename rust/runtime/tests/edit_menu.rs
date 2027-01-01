@@ -82,7 +82,7 @@ fn typing_in_a_translated_menu_selects_the_row_by_the_word_that_is_shown() {
             ("x3v-GG-iWU.title", "Копировать"), ("gVA-U4-sdL.title", "Вставить"), ("pa3-QI-u2k.title", "Удалить"), ("Ruw-6m-B2m.title", "Выбрать все")];
         words.iter().find(|word| word.0 == key).map(|word| word.1.to_owned())
     };
-    let commands = EditCommand::EDITING.map(|command| OfferedCommand { title: command.title(translated), enabled: true, command });
+    let commands = EditCommand::EDITING.map(|command| OfferedCommand { title: command.title(translated), enabled: matches!(command, EditCommand::Paste | EditCommand::SelectAll), command });
     let offer = EditOffer { commands: commands.into_iter().collect(), correction: None };
     let mut menu = EditMenu::new(Point { x: 10., y: 10. }, offer, 120., Size { width: 400., height: 300. }, false);
     for (letter, shown) in [("в", "Вставить"), ("ы", "Выбрать все")] {
