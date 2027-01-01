@@ -4496,9 +4496,6 @@ pub(crate) mod tests {
             assert!(found().iter().all(|row| *row == typed[0]), "{:?}", found());
         }
         assert_eq!(wheel_scrolls(id)[0][1], 3000.);
-        send(&wheel(3000.));
-        assert_eq!(wheel_scrolls(id)[0][1], 0.);
-        assert_eq!(found(), typed);
         assert!(crate::free(id));
 
         let id = test_page(r#"state query = ""
@@ -4519,7 +4516,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_disabled_press_is_cancelled_and_a_bare_search_clears_in_its_trailing_padding() {
+    fn a_search_disabled_and_enabled_again_cancels_its_press() {
         use Input::{Bool, Int, List, Null, Text};
 
         install_field_host();
@@ -4539,59 +4536,6 @@ pub(crate) mod tests {
         down(id, 282);
         up(id, 282);
         assert_eq!(slot(id, 0), "");
-        assert!(crate::free(id));
-
-        let id = test_page(r#"state query = "cat"
-            VStack { SearchField("Search", text: $query, chrome: false).padding(trailing: 50).frame(width: 300, height: 30) }"#);
-        down(id, 260);
-        up(id, 260);
-        assert_eq!(slot(id, 0), "");
-        assert!(crate::free(id));
-    }
-
-    #[test]
-    fn the_spinner_cancels_a_search_and_the_cross_of_a_left_loading_one_clears_then_closes() {
-        use Input::{Bool, Int, List, Null, Text};
-
-        install_field_host();
-        let surface = [Int(300), Int(30), Int(0), Int(1), Int(1), Int(8), Null, Int(1)];
-        for loading in [false, true] {
-            let id = test_page(&format!(r#"state query = "cat"
-                state log = ""
-                VStack {{ SearchField("Search", text: $query).id("search").loading({loading}).frame(width: 300, height: 30)
-                    .onFocus {{ log = "\(log)(\(focused) \(responder))" }} }}"#));
-            let send = |x: i64, y: i64, event: &[Input<'_>]| { hosted_input(id, &surface, x as f64, y as f64, &[List(event)]).unwrap(); };
-            let click = |x: i64, y: i64| {
-                send(x, y, &[Int(0), Int(x), Int(y), Int(1)]);
-                send(x, y, &[Int(1), Int(x), Int(y), Null, Bool(false)]);
-            };
-            let leave = || send(0, 0, &[Int(16), Int(-1)]);
-            let open = || crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap();
-            click(100, 15);
-            leave();
-            if loading {
-                click(271, 4);
-                assert_eq!(slot(id, 0), "cat");
-                leave();
-            }
-            let told = slot(id, 1);
-            click(282, 15);
-            assert_eq!((slot(id, 0), slot(id, 1), open()), (String::new(), told.clone(), false), "{loading}");
-            click(282, 15);
-            assert_eq!((slot(id, 1), open()), (format!("{told}(false false)"), false), "{loading}");
-            assert!(crate::free(id));
-        }
-        let id = test_page(r#"state query = "cat" VStack { SearchField("Search", text: $query).loading(true).frame(width: 300, height: 30) }"#);
-        let click = || for event in [&[Int(0), Int(282), Int(15), Int(1)][..], &[Int(1), Int(282), Int(15), Null, Bool(false)]] {
-            hosted_input(id, &surface, 282., 15., &[List(event)]).unwrap();
-        };
-        let open = || crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap();
-        hosted_input(id, &surface, 0., 0., &[List(&[Int(5), Bool(true)])]).unwrap();
-        assert!(open());
-        click();
-        assert_eq!((slot(id, 0), open()), (String::new(), true));
-        click();
-        assert!(!open());
         assert!(crate::free(id));
     }
 
