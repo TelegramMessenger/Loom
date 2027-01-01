@@ -359,6 +359,59 @@ VStack {{ TokenField("To", text: $text, tokens: [{people}]).id("people").frame(w
     }
 }
 
+fn token_page(field: &str, viewport: [f64; 2]) -> desktop_input::Screen {
+    use loom_runtime::{layout::box_model::Size, page::Surface};
+    let source = format!(r#"state text = ""
+state log = ""
+VStack(spacing: 0, alignment: .leading) {{ {field}.id("people").onRemove {{ emit("remove", id) }}
+Spacer() }}"#);
+    let [width, height] = viewport;
+    desktop_input::Screen::open(&source, Surface { viewport: Size { width, height }, accessibility: true, ..Surface::default() })
+}
+
+fn token_chips(screen: &desktop_input::Screen) -> Vec<loom_runtime::model::Frame> {
+    let shot = screen.page.snapshot().unwrap();
+    let instance = screen.page.named_instance("people").unwrap();
+    shot.layout.token_state(instance).unwrap().chips.iter().map(|chip| chip.frame).collect()
+}
+
+#[test]
+fn a_title_too_long_for_its_field_is_shortened_on_a_row_of_its_own() {
+    let long = "A long title ".repeat(20);
+    let screen = token_page(&format!(r#"TokenField("Find", text: $text, tokens: ["A", "A longer title", "{long}"])"#), [300., 200.]);
+    let frames = token_chips(&screen);
+    let widths: Vec<_> = frames.iter().map(|frame| frame.width).collect();
+    assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
+    assert_eq!(frames.iter().map(|frame| frame.height).collect::<Vec<_>>(), [22.; 3]);
+    assert_eq!(frames[2].y, 30.);
+    assert!(widths[2] > 200. && frames[2].x + frames[2].width <= 295., "{frames:?}");
+}
+
+#[test]
+fn padding_wider_than_a_token_field_keeps_its_rows() {
+    let screen = token_page(r#"TokenField("Find", text: $text, tokens: ["P1", "P2", "P3"]).padding(20).frame(width: 20)"#, [300., 200.]);
+    assert_eq!(token_chips(&screen).iter().map(|frame| frame.y).collect::<Vec<_>>(), [24., 50., 76.]);
+}
+
+#[test]
+fn unusual_tokens_stay_within_their_field() {
+    use loom_runtime::{access::Role, controls::{Point, batch::Input as Touch}};
+    let mut screen = token_page(r#"TokenField("Find", text: $text, tokens: ["One", ["name": "Two\nlines"], ["id": "x", "title": 5], 7]).frame(width: 20)"#, [300., 200.]);
+    let instance = screen.page.named_instance("people").unwrap();
+    let titles: Vec<_> = screen.page.snapshot().unwrap().layout.token_state(instance).unwrap().chips.iter().map(|chip| chip.title.to_owned()).collect();
+    assert_eq!(titles, ["One", "Two lines", "5", "7"]);
+    let row = screen.page.snapshot().unwrap().access.iter().position(|node| node.role == Role::Tokens).unwrap();
+    let seen = screen.page.token_frames(row as u32, &mut desktop_input::Host).unwrap().unwrap().tokens;
+    assert_eq!(seen.len(), 4);
+    assert!(seen.iter().all(|frame| frame.x + frame.width <= 20.), "{seen:?}");
+    let first = screen.page.control_frame(instance).unwrap();
+    let point = Point { x: first.x + seen[0].x + 1., y: first.y + seen[0].y + seen[0].height / 2. };
+    screen.input(&[Touch::ClickPress { point, clicks: 1 }]);
+    screen.input(&[Touch::Release { point, window_local: Some(point), cancelled: false }]);
+    screen.input(&[Touch::Key("backspace")]);
+    assert_eq!(screen.take(), ["remove 0"]);
+}
+
 #[test]
 fn a_held_token_clear_is_cancelled_when_its_field_becomes_unavailable() {
     use loom_runtime::{controls::{Point, batch::Input as Touch}, layout::box_model::Size, page::Surface, session::Input};

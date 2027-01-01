@@ -287,3 +287,24 @@ fn a_press_stops_a_gliding_list() {
     screen.settle_keys();
     assert!(near(screen.y(), caught, 0.01), "{} {caught}", screen.y());
 }
+
+#[test]
+fn an_end_key_during_a_live_scroll_is_reported_before_the_end_of_it() {
+    for times in [&[0.125, 1.][..], &[1.]] {
+        let mut screen = Screen::open(
+            r#"state seen = 0.0
+on liveScroll(phase, y, id, t) {
+    seen = y
+    emit("live", phase, y, id)
+}
+ScrollView { Rect().frame(width: 200, height: 600).opacity(seen > 0 ? 1 : 0.5) }.id("feed")"#,
+            Surface { viewport: Size { width: 200., height: 80. }, ..Surface::default() },
+        );
+        screen.scroll(at(100., 40.), 0., -20., true);
+        screen.input(&[Touch::Key("end")]);
+        for &time in times {
+            screen.frame_at(time);
+        }
+        assert_eq!(screen.take(), ["live began 0 feed", "live changed 20 feed", "live changed 520 feed", "live ended 520 feed"]);
+    }
+}

@@ -885,6 +885,29 @@ mod tests {
     }
 
     #[test]
+    fn home_and_end_of_a_wrapped_field_land_on_the_edges_of_its_lines_in_utf16() {
+        fn clusters(text: &str) -> Vec<usize> {
+            loom_strings::characters(text).scan(0, |end, character| {
+                *end += character.len();
+                Some(*end)
+            }).collect()
+        }
+        let rules = super::Segmented { clusters, words: clusters };
+        let line = |units: Range<usize>| Row { units, height: 16., ..Row::default() };
+        for (secure, pair, width, edge) in [(false, "éé", 24, 24), (true, "👩‍👧a", 12, 36)] {
+            let text = pair.repeat(48);
+            let rows = Rows { rows: (0..96 / width).map(|row| line(row * width..(row + 1) * width)).collect(), ..Rows::default() };
+            let last = text.encode_utf16().count() - edge;
+            let mut field = Typing::field(InstanceId(1), &text, true, 0, System::Linux, secure);
+            for (start, name, landed) in [(0, "end", edge), (text.encode_utf16().count(), "home", last)] {
+                field.editor.edit.select(start, start);
+                field.apply(&rules, &rows, System::Linux, Typed::Key { code: code(name).unwrap(), letter: Some(name), flags: 0 }).unwrap();
+                assert_eq!(field.editor.edit.caret(), landed, "{secure} {name}");
+            }
+        }
+    }
+
+    #[test]
     fn measured_rows_keep_soft_wraps_and_match_hard_breaks_in_utf16() {
         let rows = Rows { rows: vec![row(0..2, 0.), row(2..3, 16.), row(5..6, 32.)], ..Rows::default() };
         let fits = |text| rows.is_laid_for(&super::TextEdit::new(text, 0, true), true);
