@@ -139,7 +139,7 @@ final class BusySpeechTests: ScreenTestCase {
         for time in [1.3, 1.4] {
             window.frame(size, scale: 1, time: time)
             XCTAssertEqual(tree(window, at: time), held + ["text Loading  false true true", "text Loading  false true true"])
-            XCTAssertEqual(tree(other, at: time), ["toggle Mute  false true false"])
+            XCTAssertEqual(tree(other, at: time), ["toggle Mute  false true false", "text Loading  false true true"])
         }
         wait(window, false)
         wait(child, false)
