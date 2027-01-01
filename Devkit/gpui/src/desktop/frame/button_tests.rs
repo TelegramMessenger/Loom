@@ -70,7 +70,7 @@ extern "C" fn page(width: f32, height: f32, _: f32, _: f64) {
 }
 
 extern "C" fn mouse(kind: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
-    HEARD.set(HEARD.get() + 1);
+    HEARD.set(HEARD.get() + u32::from(kind == 1));
     if ANSWERS.get() && POINTED.replace(kind == 0) != (kind == 0) {
         window::loom_host_redraw();
     }

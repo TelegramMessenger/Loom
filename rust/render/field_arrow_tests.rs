@@ -1053,8 +1053,9 @@ fn any_part_of_a_letter_takes_its_word_in_both_directions() {
         let text = words.concat();
         let mut seat = Seat::from_source("state note = \"\"\nVStack { TextField(\"Note\", text: $note).fillWidth() }", [300., 100.], &text, false);
         let mut unit = 0;
-        for (word, letter) in words.iter().flat_map(|word| word.chars().map(move |letter| (word, letter))) {
-            let place = unit..unit + letter.len_utf16();
+        let letters = words.iter().flat_map(|word| clusters(word).into_iter().scan(0, move |from, end| Some((word, &word[std::mem::replace(from, end)..end]))));
+        for (word, letter) in letters {
+            let place = unit..unit + letter.encode_utf16().count();
             unit = place.end;
             for part in [0.1, 0.4, 0.6, 0.9] {
                 for level in 0..3 {
