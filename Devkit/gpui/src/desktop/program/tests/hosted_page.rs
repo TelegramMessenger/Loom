@@ -11,7 +11,7 @@ const DEEPER: &str = r#"Media("deep").fillWidth().fillHeight()"#;
 const ROW: &str = r#"
     VStack(spacing: 0) {
         HStack(spacing: 0) { Media("kid").frame(width: 100, height: 100); Rect().frame(width: 300, height: 100) }
-            .onHover { emit("hover", hovering) }.onMenu { emit("menu", x, y, rootX, rootY) }.cursor("pointer").tooltip("row tip")
+            .onHover { emit("hover", hovering) }.onMenu { emit("context", x, y, rootX, rootY) }.cursor("pointer").tooltip("row tip")
         Rect().frame(width: 400, height: 50)
     }.fillWidth().fillHeight()
 "#;
@@ -157,7 +157,7 @@ fn a_right_press_a_held_page_does_not_use_opens_the_menu_of_the_row() {
             true
         });
         outer.retain(|heard| !heard.starts_with("hover"));
-        let menu = |x: f64| format!("menu Double({x:?}) Double(75.0) Double({x:?}) Double(75.0)");
+        let menu = |x: f64| format!("context Double({x:?}) Double(75.0) Double({x:?}) Double(75.0)");
         assert_eq!(outer, [menu(50.), menu(150.)], "{kid}");
     }
     let (mut outer, hosted) = row(r#"Media("deep").fillWidth().fillHeight().onMenu { emit("menu") }"#, BUSY, |step, is_checked, page, _| {
@@ -192,7 +192,7 @@ fn a_wheel_gesture_of_the_outer_list_stays_with_it_when_an_inner_list_comes_unde
             }
         }.fillWidth().fillHeight()
     "##;
-    for (is_moved, pauses, seen) in [(false, false, ["red", "yellow"]), (true, false, ["red", "yellow"]), (false, true, ["green", "yellow"])] {
+    for (is_moved, pauses, seen) in [(false, false, ["red", "white"]), (true, false, ["red", "white"]), (false, true, ["green", "white"])] {
         let (_, picture) = film(source, [100., 100.], |index, page| {
             let wheel = || {
                 let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(-40.)));
