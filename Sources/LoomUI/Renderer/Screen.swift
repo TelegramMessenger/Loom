@@ -351,7 +351,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var rustHoldsTab: Bool { hostedPage?.hasTab == true }
     var rustHoldsRow: Bool { drawsRustPage && hostedPage?.hasRow == true }
     var isLiftingRow: Bool { drawsRustPage && hostedPage?.hasLiftedRow == true }
-    var rustRowHole: Int? { rustHoldsRow ? hostedPage?.rowHole : nil }
     func pathOpacity(_ e: Element) -> Double? { drawsRustPage ? hostedPage?.shownOpacity(of: e) ?? 0 : nil }
     func indicator(_ e: Element) -> Double { drawsRustPage ? hostedPage?.shownOpacity(of: e, indicator: true) ?? 0 : painter.indicator(e) }
 
@@ -708,11 +707,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public func takeTheme(of other: Screen) {
         (theme, chosenTheme) = (other.theme, other.chosenTheme)
         dress(tokenState)
-    }
-
-    public func repaint(dark: Bool) {
-        guard let palette = try? Palette(file: nil, name: dark ? "Night" : "Day") else { return }
-        wear(palette)
     }
 
     func wear(_ palette: Palette) {
@@ -1411,7 +1405,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return true
     }
 
-    func layOut() { relayout() }
 
     package var heldElement: Element? { painter.dragged ?? painter.pressed }
 
@@ -2126,10 +2119,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     static let tabKinds = Field.kinds.union([.timePicker])
-
-    var hasMultipleFields: Bool {
-        runtime.request([.string("keyboardStep"), .bool(true), .bool(true), .null], observing: true)?.firstFlag == true
-    }
 
     func clears(_ e: Element, at local: CGPoint) -> Bool { e.kind == .searchField && drawsRustPage && hostedPage?.clears(e, at: local) == true }
 

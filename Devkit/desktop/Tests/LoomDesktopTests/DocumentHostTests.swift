@@ -365,7 +365,7 @@ final class DocumentHostTests: ScreenTestCase {
         var messages: [String] = []
         hold(Log.verbose, true) { Log.verbose = $0 }
         hold(Log.record, { messages.append($0) }) { Log.record = $0 }
-        for update in [screen.updateNow, screen.relayout, screen.layOut] {
+        for update in [screen.updateNow, screen.relayout] {
             XCTAssertTrue(field.focus())
             field.set("Synthetic")
             screen.runtime.set("hidden", .bool(false))

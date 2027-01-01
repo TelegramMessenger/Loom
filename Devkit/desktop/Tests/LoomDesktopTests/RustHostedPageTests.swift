@@ -174,7 +174,7 @@ final class RustHostedPageTests: XCTestCase {
         let page = try XCTUnwrap(screen.hostedPage?.handle), caret = try XCTUnwrap(screen.caret(session, 1..<1))
         screen.runtime.environment = DefaultEnvironment(strings: ["Language.Name": "Arabic"])
         screen.session.engine.rightToLeft = true
-        screen.repaint(dark: true)
+        screen.wear(try Palette(file: nil, name: "Night"))
         screen.frame(CGSize(width: 440, height: 240), scale: 2, time: 2)
         XCTAssertEqual(screen.session.engine.measurePage(screen.runtime, size).width, 150)
         XCTAssertEqual(screen.hostedPage?.handle, page)
