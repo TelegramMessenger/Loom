@@ -107,8 +107,14 @@ fn return_with_command_and_more_keys_sends_and_adds_no_line() {
 
 #[test]
 fn on_field_key_hears_that_return_with_command_and_more_keys_sends() {
+    use loom_compiler::libraries::{Libraries, Library};
     install_field_host();
-    let id = hosted("state name = \"\"\nstate told = \"\"\nTextField(\"Draft\", text: $name).id(\"draft\").lineLimit(4).onTap { told = told + \"s\" }.frame(height: 80)\non fieldKey(key, id, send) { told = told + (send ? \"y\" : \"n\"); ui.pass() }");
+    let mut libraries = Libraries::standard();
+    libraries.declare(Library::from_json(r#"{"name":"ui","functions":[{"name":"ui.pass","kind":"action","access":"app"}]}"#).unwrap());
+    let options = loom_compiler::Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
+    let source = "import ui\nstate name = \"\"\nstate told = \"\"\nTextField(\"Draft\", text: $name).id(\"draft\").lineLimit(4).onTap { told = told + \"s\" }.frame(height: 80)\non fieldKey(key, id, send) { told = told + (send ? \"y\" : \"n\"); ui.pass() }";
+    let document = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    let id = crate::page::host::tests::hosted(&document.iter().map(|byte| format!("{byte:02x}")).collect::<String>(), 1);
     type_field(id, Typed::Focus(Some(0), None));
     for flags in COMMAND_WITH_MORE {
         type_field(id, enter(flags));
