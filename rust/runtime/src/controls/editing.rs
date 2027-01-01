@@ -549,6 +549,9 @@ impl Editing {
                     "lowercaseWord:" => old.to_lowercase(),
                     _ => capitalized(old),
                 };
+                if new == old {
+                    return Ok(Answer::Handled);
+                }
                 let end = range.start + new.encode_utf16().count();
                 edit.end_group();
                 edit.replace_range(rules, Some(range.clone()), &new, EditKind::Other)?;
