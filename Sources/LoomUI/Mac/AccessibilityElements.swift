@@ -297,6 +297,12 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         return range.location >= 0 && range.length >= 0 && NSMaxRange(range) <= typedText.length ? typedText.substring(with: range) : nil
     }
     override func accessibilityFrame(for range: NSRange) -> NSRect { typedInto?.firstRect(forCharacterRange: range, actualRange: nil) ?? super.accessibilityFrame(for: range) }
+    override func accessibilityVisibleCharacterRange() -> NSRange {
+        guard let typedInto else { return super.accessibilityVisibleCharacterRange() }
+        let shown = hitTestFrame()
+        let ends = [NSPoint(x: shown.minX + 1, y: shown.maxY - 1), NSPoint(x: shown.maxX - 1, y: shown.minY + 1)].map(typedInto.characterIndex(for:))
+        return ends.contains(NSNotFound) || ends[0] > ends[1] ? NSRange(location: 0, length: 0) : NSRange(location: ends[0], length: ends[1] - ends[0])
+    }
     override func accessibilityInsertionPointLineNumber() -> Int { typedInto.map { accessibilityLine(for: $0.selectedRange().location) } ?? super.accessibilityInsertionPointLineNumber() }
     override func accessibilityLine(for index: Int) -> Int {
         guard let typedText else { return super.accessibilityLine(for: index) }

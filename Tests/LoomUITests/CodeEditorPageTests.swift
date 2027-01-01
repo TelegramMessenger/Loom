@@ -120,6 +120,7 @@ final class CodeEditorPageTests: XCTestCase {
         XCTAssertEqual(area.accessibilitySelectedTextRange(), NSRange(location: 0, length: 2))
         XCTAssertEqual(area.accessibilitySelectedText(), "on")
         XCTAssertEqual(area.accessibilityLine(for: 5), 1)
+        XCTAssertEqual(area.accessibilityVisibleCharacterRange(), NSRange(location: 0, length: 7))
         XCTAssertEqual(area.accessibilityRange(forLine: 1), NSRange(location: 4, length: 3))
     }
 
