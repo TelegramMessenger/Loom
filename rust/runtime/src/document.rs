@@ -265,7 +265,7 @@ impl Document<'_> {
                     235 => has_wheel_handler = true,
                     243 => has_swallows_scroll = true,
                     242 => has_blocks_paging = true,
-                    294 => reads_drag_button = true,
+                    296 => reads_drag_button = true,
                     _ => {}
                 }
             }
@@ -278,7 +278,7 @@ impl Document<'_> {
             for node in &self.tree.nodes {
                 if reads_drag_button
                     && let Some(props) = node.properties.slice(&self.tree.properties)
-                    && props.iter().any(|p| p.key == 294)
+                    && props.iter().any(|p| p.key == 296)
                 {
                     button_drags.extend(props.iter().filter(|p| p.key == 74).filter_map(|p| match p.value {
                         PropertyValue::Action(action) => Some(action),
