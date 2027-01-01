@@ -482,3 +482,30 @@ fn a_notch_of_the_wheel_moves_a_direct_page_by_the_steps_of_the_mac() {
     let steps: Vec<_> = (0..4).map(|_| view.notch(0., -1., false, false)).collect();
     assert_eq!(steps, [[12., 0.], [8., 0.], [0., 24.], [0., 24.]]);
 }
+
+#[test]
+fn rows_moved_by_an_animated_insert_under_a_resting_pointer_hear_their_hover() {
+    let source = r#"
+        state rows = range(0, 5)
+        state over = "-"
+        state told = ""
+        on go() { withAnimation(0.3) { rows = [-1] + rows } }
+        ScrollView { List(spacing: 0) {
+            for i in rows key i {
+                Rect().frame(width: 300, height: 50).id("r\(i)")
+                    .onHover { if hovering { over = "r\(i)"; told = told + "+\(i)" } else { over = "-"; told = told + "-\(i)" } }
+            }
+        } }.fillWidth().fillHeight()
+    "#;
+    let mut view = View::open(source, 980);
+    view.hover(125.);
+    assert_eq!(view.told(), "+2");
+    view.now += 0.01;
+    ask(view.page.0, &[text("send"), num(view.now), list(&[int(1), text("go"), list(&[])])]);
+    for _ in 0..12 {
+        view.now += 0.05;
+        view.render();
+    }
+    view.rest();
+    assert_eq!(view.told(), "+2-2+1");
+}
