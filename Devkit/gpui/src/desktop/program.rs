@@ -671,7 +671,7 @@ impl Page {
         if let Some(page) = typist.filter(|page| !pointed.iter().any(|followed| Rc::ptr_eq(&page.0, &followed.0))) {
             page.follow();
         }
-        for (_, page) in inner.iter().filter(|(_, page)| !is_followed(page) && !page.0.hands.types.get()) {
+        for (_, page) in inner.iter().filter(|(_, page)| !page.0.hands.types.get() && !pointed.iter().any(|followed| Rc::ptr_eq(&page.0, &followed.0))) {
             page.roll_frame();
         }
         self.drop_unseen_pinches(&inner);
