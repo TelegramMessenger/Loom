@@ -733,7 +733,8 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                                     || super::interaction::select_to(live, point, surface).is_some();
                             }
                             Control::Release { .. } | Control::CancelPress => {
-                                changed |= super::interaction::follow_press(live, &event, surface, modifiers).is_some();
+                                let held = ((modifiers >> 17) & 4) | ((modifiers >> 16) & 16);
+                                changed |= super::interaction::follow_press(live, &event, surface, held).is_some();
                             }
                             _ => {}
                         }

@@ -1361,7 +1361,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
     func endTextDrag(_ operation: NSDragOperation) {
         guard let dragged = draggedText else { return }
         draggedText = nil
-        dragPointer([.int(7), .double(0), .double(0)])
+        dragPointer([.int(7)])
         guard operation.contains(.move) || operation.contains(.delete), editing?.field == dragged.field,
               shownText(around: dragged.range)?.text == dragged.text else { return }
         insertText("", replacementRange: dragged.range)

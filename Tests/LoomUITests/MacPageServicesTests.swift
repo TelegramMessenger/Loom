@@ -55,10 +55,18 @@ final class MacPageServicesTests: XCTestCase {
         XCTAssertEqual(host.selectedRange(), NSRange(location: 6, length: 4))
     }
 
-    private func dragTheSelectionOut(_ host: LoomMacPageView, _ window: NSWindow) throws {
-        host.mouseDown(with: try mouse(.leftMouseDown, place(of: 7, in: host, window), window))
+    private func dragTheSelectionOut(_ host: LoomMacPageView, _ window: NSWindow, from: CGPoint? = nil) throws {
+        host.mouseDown(with: try mouse(.leftMouseDown, from ?? place(of: 7, in: host, window), window))
         host.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: -40, y: -40), window))
         host.updateNow()
+    }
+
+    private func selectAPrivateText(_ host: LoomMacPageView) {
+        XCTAssertTrue(host.focusField(id: "name", selectAll: false))
+        host.insertText("alpha beta", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(host.focusField(id: "name", selectAll: true))
+        host.updateNow()
+        XCTAssertEqual(host.selectedRange(), NSRange(location: 0, length: 10))
     }
 
     private func dropBack(at index: Int, mask: NSDragOperation, _ host: LoomMacPageView, _ window: NSWindow) {
@@ -124,7 +132,7 @@ final class MacPageServicesTests: XCTestCase {
     func testAPrivateFieldNeverGivesItsTextToServices() throws {
         for secret in [field + ".secure(true)", field + ".contentType(\"password\")"] {
             try show(field, private: secret) { _, host, window in
-                try selectTheLastWord(host, window)
+                selectAPrivateText(host)
                 pasteboard.clearContents()
                 XCTAssertNil(host.validRequestor(forSendType: .string, returnType: nil), secret)
                 XCTAssertNil(host.validRequestor(forSendType: nil, returnType: .string), secret)
@@ -138,8 +146,9 @@ final class MacPageServicesTests: XCTestCase {
         for secret in [field + ".secure(true)", field + ".contentType(\"password\")"] {
             drags = 0
             try show(field, private: secret) { _, host, window in
-                try selectTheLastWord(host, window)
-                try dragTheSelectionOut(host, window)
+                selectAPrivateText(host)
+                let inside = try XCTUnwrap(host.subviews.isEmpty ? CGPoint(x: 20, y: host.bounds.midY) : nil)
+                try dragTheSelectionOut(host, window, from: host.convert(inside, to: nil))
                 XCTAssertEqual(drags, 0, secret)
             }
         }
