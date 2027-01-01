@@ -4172,7 +4172,6 @@ pub(crate) mod tests {
         "#);
         let (x, y) = token_point(id);
         click_token_field(id, x, y);
-        eprintln!("DEBUG pass {:?} {:?}", told(id, false), edited(id));
         send_to_field(id, &[Int(16), Text("other"), Int(0)]);
         assert_eq!(edited(id).unwrap().0, "abc");
         send_to_field(id, &[Int(12), Text("d")]);
