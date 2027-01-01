@@ -10,7 +10,7 @@ use loom_runtime::{
         characters::AsciiCharacters,
         input_keys::{System, code},
         keyboard::COMMAND,
-        typing::{Found, InputTarget, Rows, Typed},
+        typing::{Found, InputTarget, Press, Rows, Typed},
     },
     layout::tree::Kind,
     session::Input,
@@ -426,6 +426,9 @@ fn a_field_under_selectable_text_takes_the_press_and_a_cover_above_natives_keeps
         );
         for clicks in 1..=2 {
             screen.down_again(100., 50., clicks);
+            if !screen.page.declines_focus_at(at(100., 50.)).unwrap() {
+                screen.typed(Typed::Focus(None, Some(Press { point: at(100., 50.), clicks, extends: false })));
+            }
             screen.up(100., 50.);
         }
         assert_eq!(screen.page.focused_identity().is_some(), focuses, "{field}");

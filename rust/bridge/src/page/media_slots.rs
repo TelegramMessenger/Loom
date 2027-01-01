@@ -1892,7 +1892,8 @@ fn a_slot_takes_the_place_its_path_gives_after_any_scroll() {
         let read = move || {
             let bytes = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
             let component = |i: usize| f64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
-            ([25, 33, 41, 49, 57].map(component), bytes[65] & 128 != 0)
+            let faded = bytes[65] & 128 != 0;
+            ([25, 33, 41, 49, 57].map(component), if faded { component(74) } else { 1. })
         };
         let before = read();
         let handle = find::<PageHandle>(id).unwrap();
@@ -1907,11 +1908,11 @@ fn a_slot_takes_the_place_its_path_gives_after_any_scroll() {
     };
     let [(before, _), (after, _)] = slot(r#"Media("part").frame(width: 20, height: 20).offset(y: 900).scrollPath(offset: 0, at: [0, 200], y: [900, 20])"#);
     assert_eq!((before[1], after[1]), (900., 20.));
-    let [(before, _), (after, is_faded)] = slot(r#"Media("view").frame(width: 20, height: 20).scrollPath(offset: 0, at: [0, 200], opacity: [1, 0])"#);
-    assert_eq!((before[4], after[4], is_faded), (1., 0., true));
+    let [(before, own_before), (after, own_after)] = slot(r#"Media("view").frame(width: 20, height: 20).scrollPath(offset: 0, at: [0, 200], opacity: [1, 0])"#);
+    assert_eq!(([before[4], own_before], [after[4], own_after]), ([1., 1.], [1., 0.]));
     let [before, after] = slot(r#"Media("plain").frame(width: 20, height: 20)
             Rect().frame(width: 10, height: 10).scrollPath(offset: 0, at: [0, 200], y: [0, 20])"#);
-    assert_eq!(([before.0[4], after.0[4]], [before.1, after.1]), ([1., 1.], [false, false]));
+    assert_eq!(([before.0[4], after.0[4]], [before.1, after.1]), ([1., 1.], [1., 1.]));
 }
 
 #[test]

@@ -8693,8 +8693,10 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             send_to_field(id, &[Int(3), Double(160.), Double(120.), Int(0), Int(-40), Int(0), Int(0), Bool(false), Int(0), Bool(false)]);
         };
         let escape = || {
-            press_in_field(id, "escape", 0);
-            crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap()
+            let answer = press_in_field(id, "escape", 0);
+            let is_focused = crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap();
+            eprintln!("PROBE escape {answer} {is_focused}");
+            is_focused
         };
         let heard = || crate::with_page_snapshot(id, |s| s.session.values().text(s.session.state()[1]).unwrap().to_owned()).unwrap();
         let before = top();

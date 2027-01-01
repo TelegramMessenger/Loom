@@ -107,7 +107,7 @@ fn a_second_swipe_takes_a_pager_out_of_its_glide() {
     swipe(&mut screen, 0., Phase::Began);
     for time in [1.01, 1.02] {
         screen.now = time;
-        swipe(&mut screen, 60., Phase::Changed);
+        swipe(&mut screen, -60., Phase::Changed);
     }
     screen.now = 2.;
     swipe(&mut screen, 0., Phase::Ended);
@@ -117,12 +117,12 @@ fn a_second_swipe_takes_a_pager_out_of_its_glide() {
     let shown = screen.offset("pager").x;
     assert!(shown > 120. && shown < 300., "{shown}");
     swipe(&mut screen, 0., Phase::Began);
-    swipe(&mut screen, -30., Phase::Changed);
+    swipe(&mut screen, 30., Phase::Changed);
     assert!(near(screen.offset("pager").x, shown - 30., 0.001), "{} {shown}", screen.offset("pager").x);
     screen.frame_at(2.1);
     assert!(near(screen.offset("pager").x, shown - 30., 0.001), "the page stays under the finger");
     screen.now = 2.12;
-    swipe(&mut screen, -30., Phase::Changed);
+    swipe(&mut screen, 30., Phase::Changed);
     screen.frame_at(3.);
     assert!(near(screen.offset("pager").x, shown - 60., 0.001), "{} {shown}", screen.offset("pager").x);
     screen.now = 4.;

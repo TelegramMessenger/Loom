@@ -2601,7 +2601,7 @@ fn a_sideways_swipe_over_a_plain_row_is_taken_by_neither_page() {
         (r#"ScrollView(.horizontal) { Rect().frame(width: 300, height: 80) }.fillWidth().fillHeight()"#, true),
     ] {
         let page = PointerPage::at_size(source, 0, [100, 80], 1., 1 << 25);
-        let result = page.send_at(3, page.center(), &[num(-30.), int(0), int(1), int(0), vec![2], int(0), vec![2]], 2.);
+        let result = page.send_at(3, [50., 40.], &[num(-30.), int(0), int(1), int(0), vec![2], int(0), vec![2]], 2.);
         let [.., flags, 0, 0, 0, 0, _, _, _, _, _, _, _, _, _, _, _, _] = result.as_slice() else { panic!("invalid wheel reply") };
         assert_eq!(flags & 4 != 0, across, "{source}");
     }
