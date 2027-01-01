@@ -595,11 +595,9 @@ mod tests {
 
     #[test]
     fn a_tile_whose_kept_start_is_over_the_step_limit_is_nil() {
-        let steps = (0..50_000).flat_map(|_| [Push(Value::Int(1)), Binary(0)]);
+        let steps = (0..2_000_000).flat_map(|_| [Push(Value::Int(1)), Binary(0)]);
         let tile = std::iter::once(Local(1)).chain(steps).chain([Local(0), Binary(0)]).collect();
-        let mut session = Session::open(document(tile, Value::Int(2)), Trust::App).unwrap();
-        session.trust = Trust::User;
-        show(&mut session, 0..2);
+        let mut session = open(tile, 2);
         assert_eq!(scroll(&mut session, 5), [Value::Null; 2]);
     }
 
