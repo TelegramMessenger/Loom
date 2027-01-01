@@ -471,6 +471,7 @@ fn place_label(
         _ => 0.,
     };
     node.style.args = [f64::from(font), weight, 1., 0., 0., scale];
+    if labels.direct && design.is_some() { node.style.flags |= super::SHAPED_TEXT; }
     Some(())
 }
 
