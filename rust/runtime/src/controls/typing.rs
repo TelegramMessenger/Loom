@@ -405,6 +405,7 @@ pub struct Typing {
     held_text: Option<HeldText>,
     pub synced: SyncedText,
     editing: Editing,
+    goal_is_rebroken: bool,
 }
 
 impl Typing {
@@ -433,6 +434,7 @@ impl Typing {
             send_command: None,
             held_text: None,
             synced: SyncedText { text: if secure { String::new() } else { text.to_owned() } },
+            goal_is_rebroken: false,
             editing,
         }
     }
@@ -787,10 +789,10 @@ impl Typing {
                     session: self.editor.session,
                     revision: 0,
                 };
-                out.handled = self.editing.perform(edit, &context, command)? != Answer::Pass;
-                if is_rebroken {
+                if std::mem::replace(&mut self.goal_is_rebroken, is_rebroken) != is_rebroken {
                     self.editing.goal = None;
                 }
+                out.handled = self.editing.perform(edit, &context, command)? != Answer::Pass;
             }
         }
         Ok(out)
@@ -910,6 +912,30 @@ mod tests {
         assert_eq!(run(&two, "ab\ncd", 4, &[Typed::Text("XY"), right, left]), [6, 7, 3]);
         let hebrew = Rows { rows: vec![rtl_row(0..3, false)], ..Rows::default() };
         assert_eq!(run(&hebrew, "\u{5d0}\u{5d1}\u{5d2}", 3, &[Typed::Text("\u{5d3}"), left, right]), [4, 4, 0]);
+    }
+
+    #[test]
+    fn up_and_down_pressed_before_the_next_frame_keep_their_column_over_a_short_line() {
+        let run = |rows: &Rows, text: &str, caret, inputs: &[Typed<'static>]| {
+            let mut field = Typing::new(InstanceId(1), text, true, 0, System::Windows);
+            field.editor.edit.select(caret, caret);
+            let mut carets = Vec::new();
+            for &input in inputs {
+                field.apply(&AsciiCharacters, rows, System::Windows, input).unwrap();
+                carets.push(field.editor.edit.caret());
+            }
+            carets
+        };
+        let key = |code| Typed::Key { code, letter: None, flags: 0 };
+        let (up, down, left) = (key(126), key(125), key(123));
+        let none = Rows::default();
+        assert_eq!(run(&none, "abcd\nx\n1234", 11, &[up, up, down, down]), [6, 4, 6, 11]);
+        assert_eq!(run(&none, "abcd\nx\n1234", 11, &[up, left, up]), [6, 5, 0]);
+        assert_eq!(run(&none, "abcd\n\n1234", 10, &[up, up, up]), [5, 4, 0]);
+        assert_eq!(run(&none, "ab\ncd", 1, &[up, down]), [0, 4]);
+        let laid = Rows { rows: vec![row(0..4, 0.), row(5..6, 16.), row(7..11, 32.)], ..Rows::default() };
+        assert_eq!(run(&laid, "abcd\nx\n1234", 11, &[up, up]), [6, 4]);
+        assert_eq!(run(&laid, "abcd\nx\n1234", 11, &[up, Typed::Text("y"), up]), [6, 7, 2]);
     }
 
     #[test]
