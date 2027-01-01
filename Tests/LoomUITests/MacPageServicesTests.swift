@@ -162,7 +162,7 @@ final class MacPageServicesTests: XCTestCase {
                 app.set(["name": "alpha beta"])
                 host.updateNow()
                 XCTAssertTrue(window.makeFirstResponder(host))
-                try dragTheSelectionOut(host, window, from: CGPoint(x: 40, y: 50))
+                host.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: -40, y: -40), window))
                 XCTAssertNil(host.validRequestor(forSendType: .string, returnType: nil), fields)
                 XCTAssertNil(host.validRequestor(forSendType: nil, returnType: .string), fields)
                 XCTAssertFalse(host.writeSelection(to: pasteboard, types: [.string]), fields)
