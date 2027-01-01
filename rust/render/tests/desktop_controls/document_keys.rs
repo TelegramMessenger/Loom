@@ -87,7 +87,7 @@ fn a_focused_field_keeps_its_editing_shortcuts_from_the_document() {
     for name in ["a", "c", "x", "z"] {
         assert_eq!(screen.shortcut(name), (false, Vec::new()), "{name}");
     }
-    assert_eq!(screen.shortcut("l").1, ["key l"]);
+    assert_eq!(screen.shortcut("l").1, ["field draft l", "key l"]);
 }
 
 #[test]
