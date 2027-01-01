@@ -237,7 +237,7 @@ impl Page<'_> {
                     entry.focused = Some(next.unwrap_or(cell));
                     let told = self.tell_code(instance, &entry, "type", surface, host, &mut outcome)?;
                     if submits && host_holds {
-                        outcome.reports.push((instance as usize, Report::Finished(entry.code())));
+                        finish_code(&mut outcome, entry.code());
                         break;
                     }
                     let Some(at) = told else { break };
@@ -258,7 +258,7 @@ impl Page<'_> {
                 if apply_paste(&mut entry, &digits) {
                     let told = self.tell_code(instance, &entry, "paste", surface, host, &mut outcome)?;
                     if host_holds {
-                        outcome.reports.push((instance as usize, Report::Finished(digits)));
+                        finish_code(&mut outcome, digits);
                     } else if let Some(instance) = told {
                         let entry = self.layout.typed_code(&self.session, instance)?;
                         self.submit_code(instance, entry, surface, host, &mut outcome)?;
@@ -343,6 +343,24 @@ impl Page<'_> {
         let identity = self.session.instances()[instance as usize].identity;
         let stayed = self.run_field(instance, &[(ON_TAP, sent)], None, surface, host)?;
         self.rebind_code_reports(stayed.then_some(instance), identity, secret, outcome);
+        Ok(())
+    }
+
+    pub fn submit_fields(&mut self, outcome: &mut Outcome<'_>, surface: Surface, host: &mut (impl TextHost + AccessHost)) -> Result<()> {
+        let mut submitted = None;
+        if let Some(index) = outcome.reports.iter().position(|(_, report)| matches!(report, Report::Finished(_))) {
+            if let (at, Report::Finished(code)) = outcome.reports.remove(index) { submitted = Some((at as u32, code)); }
+        } else if let Some(at) = self.focus().filter(|&at| outcome.returned && self.secret_name(at as usize).is_some()) {
+            outcome.returned = false;
+            let target = self.interaction.as_ref().and_then(|state| state.view.targets().get(at as usize));
+            if target.is_some_and(|target| !target.control.disabled && !target.control.busy) {
+                submitted = Some((at, self.layout.content(&self.session, at)?.0));
+            }
+        }
+        let Some((at, text)) = submitted.filter(|&(at, _)| (at as usize) < self.session.instances().len()) else { return Ok(()) };
+        let secret = self.secret_name(at as usize);
+        self.run_field(at, &[(ON_TAP, if secret.is_some() { Input::Null } else { Input::Text(&text) })], None, surface, host)?;
+        outcome.reports.extend(secret.map(|name| (at as usize, Report::Secret(name, text))));
         Ok(())
     }
 
@@ -448,6 +466,11 @@ impl Page<'_> {
         self.leave_unseen_focus(host)?;
         Ok(self.session.instances().get(instance as usize).is_some_and(|node| node.identity == identity))
     }
+}
+
+fn finish_code(outcome: &mut Outcome<'_>, code: String) {
+    let at = outcome.reports.last().map_or(usize::MAX, |&(at, _)| at);
+    outcome.reports.push((at, Report::Finished(code)));
 }
 
 fn apply_paste(entry: &mut CodeEntry, digits: &str) -> bool {

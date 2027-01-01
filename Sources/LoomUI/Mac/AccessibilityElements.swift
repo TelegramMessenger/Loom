@@ -23,8 +23,8 @@ extension LoomMacPageView {
 
     private func spoken(at point: CGPoint?) -> [Any] {
         guard !isHiddenOrHasHiddenAncestor, let page = session.handle?.id else { return [] }
-        let told = LoomRustPacket(.list([])).bytes
-        guard let data = try? loom_access_tree(page, false, spokenSurface, Double(point?.x ?? .nan), Double(point?.y ?? .nan), .max, [], 0, told, told.count).bytes() else { return [] }
+        let told = LoomRustPacket(.list([])).bytes, sensitive = Self.readsSensitive()
+        guard let data = try? loom_access_tree(page, sensitive, spokenSurface, Double(point?.x ?? .nan), Double(point?.y ?? .nan), .max, [], 0, told, told.count).bytes() else { return [] }
         var reader = LoomRustReader(data)
         guard let count = reader.count(), let hit = reader.count(), let revision = reader.integer(8) else { return [] }
         let recital = LoomRecital()
@@ -36,7 +36,7 @@ extension LoomMacPageView {
             return part
         }
         for _ in 0..<count {
-            guard let (_, parent, info, item, tabs, links) = LoomSpokenItem.read(&reader, page, revision, false, recital) else { return [] }
+            guard let (_, parent, info, item, tabs, links) = LoomSpokenItem.read(&reader, page, revision, sensitive, recital) else { return [] }
             let child = part(item, 0, info), group = nodes.indices.contains(parent) ? nodes[parent] : nil
             var parts: [LoomAccessibilityElement] = []
             for (index, link) in links.enumerated() {
@@ -172,7 +172,8 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
 
     private var spokenItem: LoomSpokenItem? {
         direct?.refreshSpoken()
-        return direct?.session.handle?.id == rustItem?.page ? rustItem : nil
+        guard let rustItem, direct?.session.handle?.id == rustItem.page, !rustItem.sensitive || LoomMacPageView.readsSensitive() else { return nil }
+        return rustItem
     }
 
     private var info: LoomAccessibilityInfo? {
@@ -203,7 +204,10 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         guard let view, let element else { return value?.native }
         return view.valueWhileBusy(value, of: element, loading: LoomView.busyLoadingText)?.native
     }
-    override func accessibilitySubrole() -> NSAccessibility.Subrole? { element?.kind == .searchField ? .searchField : super.accessibilitySubrole() }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? {
+        if direct != nil, info?.role == .textField, spokenItem?.secret == true { return .secureTextField }
+        return element?.kind == .searchField ? .searchField : super.accessibilitySubrole()
+    }
     override func accessibilityHelp() -> String? { info?.help }
     override func isAccessibilityEnabled() -> Bool { info?.enabled ?? false }
 
@@ -277,6 +281,38 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         guard !isVirtualRowProxy, mountedRowProxy != false, link == nil, let view, let element else { return nil }
         view.refreshAccessibilityGroupsIfNeeded()
         return view.accessibilityElements[ObjectIdentifier(element)] === self ? groupChildren : []
+    }
+
+    private var typedInto: LoomMacPageView? {
+        guard link == nil, segment == nil, spokenLink == nil, let item = spokenItem, item.focused, let direct, direct.selectedRange().location != NSNotFound else { return nil }
+        return direct
+    }
+    private var typedText: NSString? { typedInto.map { _ in (accessibilityValue() as? String ?? "") as NSString } }
+
+    override func accessibilityNumberOfCharacters() -> Int { typedText?.length ?? super.accessibilityNumberOfCharacters() }
+    override func accessibilitySelectedTextRange() -> NSRange { typedInto?.selectedRange() ?? super.accessibilitySelectedTextRange() }
+    override func accessibilitySelectedText() -> String? { typedInto.map { accessibilityString(for: $0.selectedRange()) ?? "" } ?? super.accessibilitySelectedText() }
+    override func accessibilityString(for range: NSRange) -> String? {
+        guard let typedText else { return super.accessibilityString(for: range) }
+        return range.location >= 0 && range.length >= 0 && NSMaxRange(range) <= typedText.length ? typedText.substring(with: range) : nil
+    }
+    override func accessibilityFrame(for range: NSRange) -> NSRect { typedInto?.firstRect(forCharacterRange: range, actualRange: nil) ?? super.accessibilityFrame(for: range) }
+    override func accessibilityVisibleCharacterRange() -> NSRange {
+        guard let typedInto else { return super.accessibilityVisibleCharacterRange() }
+        let shown = hitTestFrame()
+        let ends = [NSPoint(x: shown.minX + 1, y: shown.maxY - 1), NSPoint(x: shown.maxX - 1, y: shown.minY + 1)].map(typedInto.characterIndex(for:))
+        return ends.contains(NSNotFound) || ends[0] > ends[1] ? NSRange(location: 0, length: 0) : NSRange(location: ends[0], length: ends[1] - ends[0])
+    }
+    override func accessibilityInsertionPointLineNumber() -> Int { typedInto.map { accessibilityLine(for: $0.selectedRange().location) } ?? super.accessibilityInsertionPointLineNumber() }
+    override func accessibilityLine(for index: Int) -> Int {
+        guard let typedText else { return super.accessibilityLine(for: index) }
+        return typedText.substring(to: min(max(0, index), typedText.length)).utf16.count { $0 == 10 }
+    }
+    override func accessibilityRange(forLine line: Int) -> NSRange {
+        guard let typedText else { return super.accessibilityRange(forLine: line) }
+        var (start, rest) = (0, line)
+        while rest > 0, start < typedText.length { (start, rest) = (NSMaxRange(typedText.lineRange(for: NSRange(location: start, length: 0))), rest - 1) }
+        return rest > 0 ? NSRange(location: NSNotFound, length: 0) : typedText.lineRange(for: NSRange(location: start, length: 0))
     }
 
     override func setAccessibilityFocused(_ focused: Bool) {
@@ -447,7 +483,7 @@ extension LoomAccessibilityRole {
     private static let nativeRoles: [NSAccessibility.Role] = [
         .button, .checkBox, .radioButton, .checkBox, .staticText, .link, .image, .slider,
         .levelIndicator, .progressIndicator, .group, .row, .menuItem, .tabGroup, .textField, .radioGroup,
-        .scrollBar, .textField, .group, .group, .scrollArea
+        .scrollBar, .textField, .group, .group, .scrollArea, .textArea
     ]
     var native: NSAccessibility.Role { Self.nativeRoles[Int(rawValue)] }
 }

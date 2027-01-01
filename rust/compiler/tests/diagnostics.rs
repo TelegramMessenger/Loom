@@ -1142,3 +1142,46 @@ fn a_misspelled_modifier_with_a_value_is_named_with_its_near_name() {
         assert_eq!(compiled(source).err().unwrap().to_string(), expected, "{source}");
     }
 }
+
+#[test]
+fn a_string_that_swallows_the_next_one_is_reported_where_it_opens() {
+    for (source, at) in [
+        ("VStack {\n  Text(\"Settings)\n  Rect().fill(\"#ff4040\")\n}", (2, 8)),
+        ("VStack {\n  Text(\"a)\n  Text(\"\\(1) is\")\n}", (2, 8)),
+    ] {
+        let error = compiled(source).err().expect(source);
+        assert_eq!((error.message.as_str(), (error.line, error.column)), ("unterminated string", at), "{source}");
+    }
+    for source in ["Text(\"a\nb\") #", "Text(\"a\")#"] {
+        assert_eq!(compiled(source).err().expect(source).message, "unexpected character '#'", "{source}");
+    }
+}
+
+#[test]
+fn a_condition_with_one_equals_sign_says_to_write_two() {
+    for (source, at) in [
+        ("state n = 0\nif n = 1 {\n    Text(\"a\")\n}", (2, 6)),
+        ("state n = 0\nText(\"a\").onTap {\n    if n = 1 { n = 2 }\n}", (3, 10)),
+        ("state n = 0\nif n == 0 {\n} else if n = 1 {\n}", (3, 13)),
+    ] {
+        let error = compiled(source).err().expect(source);
+        assert_eq!(error.message, "write == to compare; = assigns a value", "{source}");
+        assert_eq!((error.line, error.column), at, "{source}");
+    }
+}
+
+#[test]
+fn a_length_unit_after_a_number_is_named() {
+    for (source, unit, value, at) in [
+        ("Rect().padding(8pt)", "pt", "8", (1, 17)),
+        ("Rect().frame(width: 40dp, height: 8)", "dp", "40", (1, 23)),
+        ("Rect().padding(1.5em)", "em", "1.5", (1, 19)),
+        ("VStack(spacing: 2rem) {\n    Text(\"a\")\n}", "rem", "2", (1, 18)),
+    ] {
+        let error = compiled(source).err().expect(source);
+        assert_eq!(error.message, format!("a number takes no unit: write {value} instead of {value}{unit}"), "{source}");
+        assert_eq!((error.line, error.column), at, "{source}");
+        assert!(compiled(&source.replacen(unit, "", 1)).is_ok(), "{source}");
+    }
+    assert_eq!(compiled("Rect().padding(8 pt)").err().unwrap().message, "expected ',' or ')'");
+}

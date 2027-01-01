@@ -170,7 +170,7 @@ impl Selection {
     fn place(&mut self, snap: &Snapshot<'_, '_>, metrics: &Measurements) -> Option<(f64, f64)> {
         if self.direct {
             let spot = &self.spot;
-            let measured = super::interaction::measured_rows(snap, metrics, spot.instance, spot.inner, &spot.text)?;
+            let measured = super::interaction::measured_rows(snap, metrics, spot.instance, spot.inner, &spot.text, None)?;
             let top = measured.rows.first()?.y;
             let last = measured.rows.last()?;
             let height = last.y + last.height - top;
@@ -413,7 +413,10 @@ pub(super) fn check(selection: &mut Option<Selection>, snap: &Snapshot<'_, '_>, 
 impl LivePage {
     pub(super) fn selection_menu(&mut self) -> Option<Vec<u8>> {
         use loom_runtime::controls::edit_menu::EditCommand;
-        let offered = if let Some(actions) = self.page.offered_edits().ok()? {
+        let selectors = ["undo:", "redo:", "cut:", "copy:", "paste:", "delete:", "selectAll:"];
+        let offered = if let Some(actions) = super::code::offered(self, selectors) {
+            actions
+        } else if let Some(actions) = self.page.offered_edits().ok()? {
             actions
         } else {
             self.selected()?;
@@ -421,7 +424,6 @@ impl LivePage {
         };
         let mut w = Writer(Vec::new());
         w.count(offered.iter().filter(|&&allow| allow).count())?;
-        let selectors = ["undo:", "redo:", "cut:", "copy:", "paste:", "delete:", "selectAll:"];
         for ((command, selector), allowed) in EditCommand::EDITING.into_iter().zip(selectors).zip(offered) {
             if !allowed { continue }
             w.byte(command.opens_group().into())?;

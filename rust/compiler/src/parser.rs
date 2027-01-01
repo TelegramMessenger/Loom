@@ -46,6 +46,19 @@ fn module_paths_must_be_static_strings() {
     }
 }
 
+fn curve_in_with_animation(mut error: CompileError, source: &str) -> CompileError {
+    let line = error.line.checked_sub(1).and_then(|at| source.lines().nth(at as usize)).unwrap_or_default();
+    let before: String = line.chars().take((error.column as usize).saturating_sub(1)).collect();
+    let unclosed = line.chars().nth(before.chars().count()).is_none_or(|next| next == '{');
+    let argument = before.rsplit_once("withAnimation(").is_some_and(|(_, rest)| !rest.contains(')'));
+    if error.message == "expected ')'" && argument && !unclosed {
+        error.message =
+            "withAnimation takes a duration in seconds, as in withAnimation(0.3); for a curve, write .animation(.spring, value:) on the view that changes"
+                .into();
+    }
+    error
+}
+
 pub(crate) fn document(source: &str, lints: bool, record_spans: bool) -> Result<(FileAst, Vec<CompileError>, usize, bool)> {
     let mut lexer = Lexer::new(source, 0, 1);
     lexer.collect_warnings = lints;
@@ -54,7 +67,7 @@ pub(crate) fn document(source: &str, lints: bool, record_spans: bool) -> Result<
     let mut warnings = lexer.warnings;
     let mut parser = Parser::new(tokens, record_spans);
     parser.collect_warnings = lints;
-    let result = parser.file(false);
+    let result = parser.file(false).map_err(|e| curve_in_with_animation(e, source));
     if let Some(at) = comment {
         let hidden = match &result {
             Ok(file) => file.roots.is_empty() && !crate::codegen::is_module(file),
@@ -70,7 +83,7 @@ pub(crate) fn document(source: &str, lints: bool, record_spans: bool) -> Result<
         }
     }
     warnings.append(&mut parser.warnings);
-    Ok((result?, warnings, parser.tokens.len(), parser.completing))
+    Ok((result.map_err(|e| parser.unit_named(parser.explained(e)))?, warnings, parser.tokens.len(), parser.completing))
 }
 
 pub fn syntax_errors(source: &str, in_prelude: bool) -> Vec<CompileError> {
@@ -337,6 +350,20 @@ impl Parser {
         }
     }
 
+    fn unit_named(&self, mut error: CompileError) -> CompileError {
+        let place = (error.line, error.column);
+        let found = self.tokens.windows(2).find(|pair| (pair[1].loc.line, pair[1].loc.column) == place);
+        if let Some([number, unit]) = found
+            && let TokenKind::Number(value, _) = number.kind
+            && let TokenKind::Ident(name) = &unit.kind
+            && matches!(name.as_str(), "pt" | "dp" | "sp" | "em" | "rem")
+            && number.end + name.len() as u64 == unit.end
+        {
+            error.message = format!("a number takes no unit: write {value} instead of {value}{name}");
+        }
+        error
+    }
+
     fn misspelling(&self, index: usize, keyword: &str) -> (Location, String, String) {
         let word = &self.rare_words[&index];
         let message = format!("unknown keyword {word} (did you mean {keyword}?)");
@@ -359,6 +386,23 @@ impl Parser {
             end += 1;
         }
         self.tokens[end].loc
+    }
+
+    fn explained(&self, mut error: CompileError) -> CompileError {
+        let place = (error.line, error.column);
+        let equals = self.tokens.iter().position(|t| (t.loc.line, t.loc.column) == place);
+        if error.message == "expected '{'"
+            && let Some(at) = equals
+            && self.tokens[at].kind == TokenKind::Symbol("=")
+            && self.tokens[..at]
+                .iter()
+                .rev()
+                .take_while(|t| t.loc.line == error.line)
+                .any(|t| matches!(&t.kind, TokenKind::Ident(word) if word == "if"))
+        {
+            error.message = "write == to compare; = assigns a value".into();
+        }
+        error
     }
 
     fn hinted(&self, error: CompileError) -> CompileError {
@@ -770,6 +814,9 @@ impl Parser {
             if self.is_symbol(":") {
                 self.next();
                 annotations.insert(parameter, self.type_name()?);
+            }
+            if self.is_symbol("=") {
+                return Err(self.error("a func parameter takes no default value; only a component's parameter does"));
             }
             self.comma_or(")")?;
         }

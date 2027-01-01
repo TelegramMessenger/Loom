@@ -237,6 +237,11 @@ struct Interaction {
     marked_keys: Vec<(u16, InstanceId)>,
 }
 
+pub(crate) fn sends_with_command(values: crate::values::Values<'_>, props: &[crate::session::EvaluatedProperty]) -> Option<bool> {
+    let value = props.iter().rev().find(|p| p.key == 295 && p.action.is_none())?.value;
+    Some(matches!(value, crate::model::Value::String(id) if values.string(id).is_ok_and(|word| word == "command")))
+}
+
 fn typing_lines(session: &Session<'_>, kind: u8, props: &[crate::session::EvaluatedProperty]) -> (bool, bool, usize) {
     use crate::controls::{editing::FieldActions, field_label::{LINE_LIMIT, SECURE}};
     let values = session.values();
@@ -5117,6 +5122,10 @@ impl<'doc> Page<'doc> {
         Ok(Some((id, access::is_secret(&self.session, at)?)))
     }
 
+    pub fn types_private(&self) -> bool {
+        self.focus().is_none_or(|field| access::is_private(&self.session, field).unwrap_or(true))
+    }
+
     pub fn types_secret(&self) -> bool {
         self.focus().is_none_or(|field| access::is_secret(&self.session, field).unwrap_or(true))
     }
@@ -5433,6 +5442,7 @@ impl<'doc> Page<'doc> {
         let binding = props.iter().find(|p| p.key == 37).and_then(|p| p.binding);
         let changes = props.iter().any(|p| p.key == 36 && p.action.is_some());
         let text = self.layout.content(&self.session, instance)?.0;
+        let values = self.session.values();
         let typing = match &mut interaction.typing {
             Some(typing) if typing.identity == identity && typing.secure() == secure && typing.secret == (secure || has_secret_name) => typing,
             slot => slot.insert(Typing::field(identity, &text, multiline, limit, system, secure)),
@@ -5441,7 +5451,8 @@ impl<'doc> Page<'doc> {
         typing.follow(rules, &text).map_err(|_| Error::InvalidReference)?;
         typing.secret = secure || has_secret_name;
         typing.editor.edit.multiline = multiline;
-        typing.editor.edit.follow_limit(rules, limit, &text, has_secret_name).map_err(|_| Error::InvalidReference)?;
+        typing.send_command = sends_with_command(values, props).filter(|_| !typing.secret);
+        typing.editor.edit.follow_limit(limit, &text, has_secret_name);
         interaction.view.sync_field_allow(identity, &mut typing.editor.edit);
         let has_tokens = self.layout.has_tokens(&self.session, instance);
         if has_tokens
@@ -5465,6 +5476,7 @@ impl<'doc> Page<'doc> {
             .apply(rules, rows, system, input)
             .map_err(|_| Error::InvalidReference)?;
         typing.keep_side();
+        let limited = std::mem::take(&mut typing.editor.edit.limited) && props.iter().any(|p| p.key == 294 && p.action.is_some());
         outcome.stored = committed;
         if has_tokens && let Typed::Key { code, letter, flags } = input {
             outcome.returned &= !props.iter().any(|p| p.key == 35 && p.action.is_some());
@@ -5527,6 +5539,9 @@ impl<'doc> Page<'doc> {
             if changes {
                 events.push(Event::UserActivation { instance, property: 36, arguments: &value });
             }
+        }
+        if limited {
+            events.push(Event::UserActivation { instance, property: 294, arguments: &[] });
         }
         if submit {
             events.push(Event::UserActivation { instance, property: 35, arguments: &value });

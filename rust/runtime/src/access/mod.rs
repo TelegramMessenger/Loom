@@ -18,8 +18,9 @@ pub use actions::{OfferedAction, RowMoveRange, row_ranges, identified_actions, o
 pub use allowed::{Allowed, allowed};
 pub use code_cells::{CodeCell, CodeCells, code_cells};
 pub(crate) use code_cells::entry as code_entry;
-pub(crate) use fields::{has_secret_name, is_masked, is_secret};
-pub use fields::{SpokenField, spoken_field};
+pub use fields::is_secret;
+pub(crate) use fields::{has_secret_name, is_masked, is_private};
+pub use fields::{SpokenField, private_content, spoken_field};
 pub use hosted::{HostedPart, HostedTold, HostedValue};
 pub use links::{TextLink, is_shown_link, shown_rows, text_links};
 pub(crate) use links::answers_pointer;
@@ -61,6 +62,7 @@ pub(crate) mod key {
     pub const DISABLED: u16 = 58;
     pub const ON_MENU: u16 = 61;
     pub const SECURE: u16 = 63;
+    pub const CONTENT_TYPE: u16 = 291;
     pub const STEPS: u16 = 65;
     pub const MARKDOWN: u16 = 67;
     pub const ROLE: u16 = 69;

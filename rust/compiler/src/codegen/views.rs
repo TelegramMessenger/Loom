@@ -1010,6 +1010,7 @@ impl Codegen<'_> {
         check_secret_field(kind, &props, loc)?;
         check_secret_text(kind, &props, loc)?;
         check_scroll_insets(kind, &props, loc)?;
+        self.lint_repeated_handler(&props, loc, scope);
         let mut index = self.add(Node::new(kind, dedupe(props), child_indices));
         self.note_timeline(&modifiers[..split], index, scope);
         self.repeated.sites.push(index);
@@ -1221,7 +1222,10 @@ impl Codegen<'_> {
                     }
                 };
                 if let Some(ty) = comp.param_types.get(pname) {
-                    self.require_type(d, ty, &defaults, Some(loc), 0)?;
+                    self.require_type(d, ty, &defaults, Some(loc), 0).map_err(|mut e| {
+                        e.message = format!("the default of {pname} in component {}: {}", comp.name, e.message);
+                        e
+                    })?;
                 }
                 if !defaults.0.params.borrow().is_empty() {
                     self.spend(comp.params.len(), Some(loc))?;

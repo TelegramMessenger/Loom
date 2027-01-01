@@ -31,7 +31,7 @@ const COLOR_MODIFIERS: [&str; 14] = [
 ];
 const COLOR_LABELS: [&str; 4] = ["opacity", "alpha", "light", "dark"];
 
-const ACTION_MODIFIER_NAMES: [&str; 32] = [
+const ACTION_MODIFIER_NAMES: [&str; 33] = [
     "onAppear",
     "onDisappear",
     "onTextAction",
@@ -53,6 +53,7 @@ const ACTION_MODIFIER_NAMES: [&str; 32] = [
     "onFocus",
     "onLink",
     "onRemove",
+    "onLimit",
     "onScrub",
     "onPage",
     "onDrop",
@@ -146,6 +147,7 @@ fn action_key(name: &str) -> PropKey {
         "onSwipe" => OnSwipe,
         "onHover" => OnHover,
         "onRemove" => OnRemove,
+        "onLimit" => OnLimit,
         "onFocus" => OnFocus,
         "onScrub" => OnScrub,
         "onPage" => OnPage,
@@ -312,7 +314,7 @@ fn similar_modifiers(name: &str) -> String {
                     | "maskContent"
             )
         })
-        .chain(["frame", "fillWidth", "fillHeight", "fill", "lineBreak", "size", "color"])
+        .chain(["frame", "fillWidth", "fillHeight", "fill", "lineBreak", "size", "color", "weight"])
         .filter(|s| {
             let other = s.to_lowercase();
             other.starts_with(&lower)
@@ -364,7 +366,7 @@ fn unknown_action(what: &str, name: &str) -> String {
     let near: Vec<String> = scored.iter().take(3).map(|c| format!(".{}", c.0)).collect();
     let suggestion = if near.is_empty() { String::new() } else { format!(" (did you mean {}?)", near.join(", ")) };
     format!(
-        "unknown {what}{suggestion}; a block goes on .onTap, .onChange, .onMenu, .onLongPress, .onDoubleTap, .onMagnify, .onRotate, .onPress, .onScroll, .onLook, .onHover, .onDrag, .onSwipe, .onFocus, .onLink, .onTextAction, .onRemove, .onDrop, .onDropHover, .onScrub, .onPage, .onZoom, .onZoomOut, .reveal or .accessibilityAction"
+        "unknown {what}{suggestion}; a block goes on .onTap, .onChange, .onMenu, .onLongPress, .onDoubleTap, .onMagnify, .onRotate, .onPress, .onScroll, .onLook, .onHover, .onDrag, .onSwipe, .onFocus, .onLink, .onTextAction, .onRemove, .onLimit, .onDrop, .onDropHover, .onScrub, .onPage, .onZoom, .onZoomOut, .reveal or .accessibilityAction"
     )
 }
 
@@ -623,6 +625,46 @@ impl Codegen<'_> {
                     ));
                 }
                 props.push(Prop::new(PropKey::ScrollPath, self.prop_value(&Ast::Record(fields), scope)?));
+                return Ok(());
+            }
+            "tooltip" if m.args.iter().any(|a| a.label.as_deref() != Some("text") && a.label.is_some()) => {
+                let usage = "tooltip takes a text, or place: $slot and at: with side:, gap:, edge: and point:";
+                let mut fields = Vec::new();
+                for a in &m.args {
+                    let loc = a.loc.or(Some(m.loc));
+                    let (Some(label @ ("place" | "at" | "side" | "gap" | "edge" | "point")), ArgValue::Expr(value)) =
+                        (a.label.as_deref(), &a.value)
+                    else {
+                        return Err(error(usage, loc));
+                    };
+                    let value = match (label, value) {
+                        ("place", e) => {
+                            let PropValue::Constant(slot) = self.slot_target(e, usage, m.loc, scope)? else {
+                                return Err(error(usage, loc));
+                            };
+                            if let (Some(notes), Value::Int(slot)) = (&mut self.notes, &slot) {
+                                notes.placed.push(*slot as i32);
+                            }
+                            Ast::Literal(slot)
+                        }
+                        ("side", Ast::EnumCase(side))
+                            if !matches!(side.as_str(), "above" | "below" | "leading" | "trailing") =>
+                        {
+                            return Err(error("tooltip side: is one of .above, .below, .leading, .trailing", loc));
+                        }
+                        ("side", Ast::EnumCase(side)) => Ast::Literal(Value::string(side)),
+                        _ => value.clone(),
+                    };
+                    let name = if label == "place" { "slot" } else { label };
+                    if fields.iter().any(|(known, _)| known == name) {
+                        return Err(error(format!("tooltip repeats {label}"), loc));
+                    }
+                    fields.push((name.to_owned(), value));
+                }
+                if !["slot", "at"].iter().all(|required| fields.iter().any(|(label, _)| label == required)) {
+                    return Err(error(usage, Some(m.loc)));
+                }
+                props.push(Prop::new(PropKey::GeometryBinding, self.prop_value(&Ast::Record(fields), scope)?));
                 return Ok(());
             }
             "symbol" => {
@@ -1197,6 +1239,12 @@ impl Codegen<'_> {
                     && !matches!(v.as_str(), Some("inner" | "outer"))
                 {
                     return Err(error("a border's background is .inner or .outer", Some(loc)));
+                }
+                if k == PropKey::SubmitKey
+                    && let PropValue::Constant(v) = &value
+                    && !matches!(v.as_str(), Some("return" | "command"))
+                {
+                    return Err(error(".submitKey is .return or .command", Some(loc)));
                 }
                 if (k == PropKey::Prefix || k == PropKey::Suffix)
                     && matches!(&value, PropValue::Constant(Value::String(s)) if s.is_empty())

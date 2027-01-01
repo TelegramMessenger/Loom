@@ -284,6 +284,7 @@ fn root_command(data: &[u8]) -> LoomBridgeAnswer {
     packet(data, |root| match list(root)? {
         [Input::Text("documentScope")] => Some(keep(|_| 0, || Some(loom_runtime::DocumentScope::new()))),
         [Input::Text("flightDeck")] => Some(flight_deck::open()),
+        [Input::Text("popover")] => Some(popovers::open()),
         [Input::Text("send"), Input::Null, Input::List([Input::Int(10)])] => {
             loom_runtime::environment::SystemFacts::forget_all();
             Some(LoomBridgeAnswer::empty(crate::DONE))
@@ -354,6 +355,9 @@ pub(super) fn request(id: u64, data: &[u8]) -> LoomBridgeAnswer {
         }
         if let Some(deck) = find::<FlightDeck>(id) {
             return deck.ask(data, flight_deck::command);
+        }
+        if let Some(popover) = find::<super::popovers::HeldPopover>(id) {
+            return popover.ask(data);
         }
         return Reason::Stale.refused();
     };
@@ -729,10 +733,12 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         }
                         match event {
                             Control::MovePress { point, .. } if live.pressed_search.is_none() => {
-                                changed |= super::interaction::select_to(live, point, surface).is_some();
+                                changed |= live.page.typing().is_some_and(|field| field.lift_text(point))
+                                    || super::interaction::select_to(live, point, surface).is_some();
                             }
                             Control::Release { .. } | Control::CancelPress => {
-                                if let Some(typing) = live.page.typing() { typing.release_press(); }
+                                let held = ((modifiers >> 17) & 4) | ((modifiers >> 16) & 16);
+                                changed |= super::interaction::follow_press(live, &event, surface, held).is_some();
                             }
                             _ => {}
                         }
@@ -1129,6 +1135,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     return deadline(live);
                 }
                 [Input::Text("navigation"), ref args @ ..] => return screen_stack::request(live, args),
+                [Input::Text("modal"), ref args @ ..] => return modal::request(live, args),
                 [Input::Text("flight"), ref args @ ..] => flights::deliver(live, args, &mut flights)?,
                 [Input::Text("catch"), ref args @ ..] => flight_deck::catch(live, args, &mut flights)?,
                 [Input::Text("rule"), time, name, args, slot] => {
