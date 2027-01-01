@@ -116,6 +116,10 @@ pub fn string_start(units: &Units, cursor: usize) -> usize {
 const CALL_WINDOW: usize = 4096;
 
 pub fn signature_call(units: &Units, cursor: usize) -> Option<Call> {
+    scanned_call(units, cursor, false)
+}
+
+fn scanned_call(units: &Units, cursor: usize, through_list: bool) -> Option<Call> {
     let mut ignored = VecDeque::<Range<usize>>::new();
     let context = scan_context::<true>(units, cursor, |range| {
         while ignored.back().is_some_and(|last| last.start >= range.start) {
@@ -131,10 +135,15 @@ pub fn signature_call(units: &Units, cursor: usize) -> Option<Call> {
         Context::Text(start) => start,
         Context::Code => cursor,
     };
-    find_call(units, probe, false, Some(ignored.make_contiguous()))
+    find_call(units, probe, through_list, Some(ignored.make_contiguous()))
 }
 
 pub fn enclosing_call(units: &Units, cursor: usize, through_list: bool) -> Option<Call> {
+    let window = units.slice(cursor.saturating_sub(CALL_WINDOW)..cursor);
+    let slash = b'/' as u16;
+    if window.contains(&slash) && window.windows(2).any(|pair| pair == [slash, slash] || pair == [slash, b'*' as u16]) {
+        return scanned_call(units, cursor, through_list);
+    }
     find_call(units, cursor, through_list, None)
 }
 

@@ -59,3 +59,11 @@ fn a_comment_in_a_span_chain_keeps_span_modifiers() {
         assert_eq!(complete(&page), ["spoiler"], "{page}");
     }
 }
+
+#[test]
+fn a_comment_before_a_font_label_keeps_weight_choices() {
+    for gap in ["", " // Title size\n    ", " /* points */ "] {
+        let page = format!(r#"Text("Title").font(size: 15,{gap} weight: .sem‸ibold)"#);
+        assert_eq!(complete(&page), ["semibold"], "{page}");
+    }
+}
