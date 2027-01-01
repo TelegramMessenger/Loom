@@ -1167,7 +1167,7 @@ pub(super) fn control(v: Input<'_>) -> Option<Control<'_>> {
             threshold: scalar(threshold)?,
             modifiers: integer(modifiers)?,
         },
-        &[Input::Int(19 | 21), x, y, threshold, modifiers] => Control::DragEnd {
+        &[Input::Int(control::DRAG_END | 21), x, y, threshold, modifiers] => Control::DragEnd {
             point: point(x, y)?,
             threshold: scalar(threshold)?,
             modifiers: integer(modifiers)?,
