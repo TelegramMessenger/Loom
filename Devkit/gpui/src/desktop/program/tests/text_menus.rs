@@ -269,8 +269,9 @@ fn an_inner_page_keeps_its_own_prohibition_frame_after_frame() {
         film(r#"Media("inner").frame(width: 300, height: 40)"#, [300., 40.], |index, page| {
             match index {
                 0 => {
-                    let document = Within { bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment: &[], passes_through: false };
-                    let held = page.embed("inner", document, |_: Call<'_>| {}).unwrap();
+                    let environment = Environment::new(&[], &[]).unwrap();
+                    let document = Within { bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment, passes_through: false };
+                    let held = page.embed("inner", document, Inner(Heard::default(), "inner")).unwrap();
                     held.forbid_selection(is_forbidden);
                     inside = Some(held);
                 }
