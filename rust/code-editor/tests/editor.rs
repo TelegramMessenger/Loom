@@ -950,3 +950,27 @@ fn a_comment_that_changes_nothing_leaves_the_history() {
         assert_eq!(page.text(), blank);
     }
 }
+
+#[test]
+fn a_selection_closes_the_suggestions() {
+    for (before, characters) in [("", 0), ("\n", 1), ("\r\n", 1), ("👍 e\u{301} ", 4)] {
+        let text = format!("{before}VSta");
+        let at = text.encode_utf16().count();
+        for is_whole in [false, true] {
+            let mut page = Page::new(&text, at, "loom");
+            page.insert("c");
+            page.complete(at as i64 - 4, 5, &["VStack", "VStacks"]);
+            assert!(!page.list("completions").is_empty());
+            if is_whole {
+                page.edit("command", &[("name", word("selectAll"))]);
+            } else {
+                page.select(characters + 3, characters + 5);
+            }
+            assert!(page.list("completions").is_empty());
+            page.press("return", &[]);
+            assert!(!page.names().contains(&"choose"), "{:?}", page.told);
+            page.shortcut(6, &["cmd"], false);
+            assert_eq!(page.text(), format!("{text}c"));
+        }
+    }
+}

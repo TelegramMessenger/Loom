@@ -396,7 +396,8 @@ impl CodeEditor {
         self.goal = goal;
         self.match_brackets();
         let head = self.buffer.head();
-        self.popup.take_if(|popup| !(popup.list.range.location..=popup.list.range.max() + 1).contains(&head));
+        let selects = self.buffer.selection().length != 0;
+        self.popup.take_if(|popup| selects || !(popup.list.range.location..=popup.list.range.max() + 1).contains(&head));
         self.reveal_caret(page);
     }
 
