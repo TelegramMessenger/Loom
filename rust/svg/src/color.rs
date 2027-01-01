@@ -102,7 +102,73 @@ pub(crate) fn color(raw: &str, current: Option<u32>) -> Option<u32> {
         .map(|at| NAMED[at].1 << 8 | 0xff)
 }
 
+fn relative_rgb(body: &str) -> Option<u32> {
+    let (origin, mut rest) = body
+        .trim_ascii_start()
+        .split_once(|c: char| c.is_ascii_whitespace())?;
+    if origin.contains('(') {
+        return None;
+    }
+    let base = color(origin, None)?.to_be_bytes();
+    let channel = |name| match name {
+        "r" => Some(f64::from(base[0])),
+        "g" => Some(f64::from(base[1])),
+        "b" => Some(f64::from(base[2])),
+        _ => None,
+    };
+    let mut result = [0.0; 3];
+    for component in &mut result {
+        rest = rest.trim_ascii_start();
+        if let Some(after) = rest.strip_prefix("clamp(") {
+            let (args, tail) = after.split_once(')')?;
+            let (min, args) = args.split_once(',')?;
+            let (expression, max) = args.split_once(',')?;
+            let low = text::finite(min.trim_ascii())?;
+            let high = text::finite(max.trim_ascii())?;
+            let mut words = expression.split_ascii_whitespace();
+            let source = channel(words.next()?)?;
+            let op = words.next()?;
+            let delta = text::finite(words.next()?)?;
+            if words.next().is_some() {
+                return None;
+            }
+            let value = match op {
+                "+" => source + delta,
+                "-" => source - delta,
+                _ => return None,
+            };
+            *component = value.min(high).max(low);
+            rest = tail;
+        } else {
+            let (name, tail) = rest.split_at_checked(1)?;
+            *component = channel(name)?;
+            rest = tail;
+        }
+        if !rest.is_empty()
+            && !rest.starts_with('/')
+            && !rest.starts_with(|c: char| c.is_ascii_whitespace())
+        {
+            return None;
+        }
+    }
+    let alpha = rest.trim_ascii();
+    if !alpha.is_empty() && alpha.strip_prefix('/')?.trim_ascii() != "alpha" {
+        return None;
+    }
+    Some(rgba(
+        result[0],
+        result[1],
+        result[2],
+        f64::from(base[3]) / 255.0,
+    ))
+}
+
 fn function(name: &str, body: &str) -> Option<u32> {
+    if matches!(name, "rgb" | "rgba")
+        && let Some(relative) = body.trim_ascii_start().strip_prefix("from ")
+    {
+        return relative_rgb(relative);
+    }
     let mut items: [&str; 7] = [""; 7];
     let mut count = 0;
     let mut commas = false;

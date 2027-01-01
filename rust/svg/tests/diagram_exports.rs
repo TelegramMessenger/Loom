@@ -18,6 +18,16 @@ fn mermaid_flowchart_keeps_the_node_and_its_border() {
 }
 
 #[test]
+fn mermaid_quadrants_keep_their_relative_channel_offsets() {
+    let exported = r#"<svg viewBox="0 0 500 500" style="--_q2f:var(--mermaid-quadrant2Fill,rgb(from #ececfe clamp(0, r + 5, 255) clamp(0, g + 5, 255) clamp(0, b + 5, 255) / alpha))">
+        <rect x="5" y="5" width="245" height="245" fill="var(--_q2f)"/></svg>"#;
+    assert_eq!(
+        icon(exported),
+        icon(&exported.replace("var(--_q2f)", "#f1f1ff"))
+    );
+}
+
+#[test]
 fn mermaid_pie_slices_mix_the_series_color_with_the_background() {
     let exported = r#"<svg viewBox="0 0 524 450" style="--_pi1:var(--mermaid-pie1,color-mix(in srgb,var(--_bg) 50%,#e879f9));--_bg:var(--mermaid-background,#ffffff)">
         <g transform="translate(225,225)"><path d="M0,-185A185,185 0 0,1 160.21,92.5L0,0Z" fill="var(--_pi1)"/></g></svg>"#;
