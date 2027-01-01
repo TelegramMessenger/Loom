@@ -347,7 +347,7 @@ impl MenuKeyboard {
                 key.name == "down",
                 self.submenus,
             )),
-            "home" | "end" => MenuAction::Select(step(entries, None, key.name == "home", self.submenus)),
+            "home" | "end" if self.submenus => MenuAction::Select(step(entries, None, key.name == "home", true)),
             _ => MenuAction::Pass,
         })
     }
@@ -503,12 +503,12 @@ mod visibility_tests {
     fn home_and_end_choose_the_first_and_the_last_row_that_can_be_chosen() {
         let rows = [(true, false, true), (false, false, false), (true, false, false), (true, true, false), (true, false, false), (true, false, false), (false, false, false)];
         let entries = rows.map(|(enabled, separator, inert)| entry(enabled, separator, inert));
-        for (submenus, first, last) in [(true, 2, 5), (false, 1, 6)] {
-            for selected in [None, Some(2), Some(4), Some(5)] {
-                for (name, row) in [("home", first), ("end", last)] {
+        for selected in [None, Some(2), Some(4), Some(5)] {
+            for (name, row) in [("home", 2), ("end", 5)] {
+                for (submenus, action) in [(true, MenuAction::Select(Some(row))), (false, MenuAction::Pass)] {
                     let key = MenuKey { name, ..Default::default() };
-                    let action = MenuKeyboard::new(submenus).press(&AsciiMenuText, key, &entries, selected, Some(4), None, false);
-                    assert_eq!(action.unwrap(), MenuAction::Select(Some(row)), "{name} from {selected:?}");
+                    let pressed = MenuKeyboard::new(submenus).press(&AsciiMenuText, key, &entries, selected, Some(4), None, false);
+                    assert_eq!(pressed.unwrap(), action, "{name} from {selected:?}, submenus={submenus}");
                 }
             }
         }
