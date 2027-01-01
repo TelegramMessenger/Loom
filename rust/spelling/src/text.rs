@@ -352,6 +352,7 @@ fn is_address(run: &[u16]) -> bool {
     let mut slashes = 0;
     for (at, letter) in run.iter().enumerate() {
         match letter {
+            0x23 if matches!(&run[at + 1..], [0x20E3, ..] | [0xFE0F, 0x20E3, ..]) => continue,
             0x40 | 0x23 | 0x5C => return true,
             0x2F => {
                 slashes += 1;

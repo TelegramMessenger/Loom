@@ -620,6 +620,15 @@ fn the_information_emoji_separates_words_even_though_its_base_is_a_letter() {
 }
 
 #[test]
+fn the_number_sign_keycap_is_not_a_hashtag() {
+    let (folder, system) = (Folder::new(&[]), Arc::new(fake()));
+    let speller = folder.served(&system);
+    assert_eq!(ranges(&speller, "#️⃣wrold"), [3..8]);
+    assert_eq!(ranges(&speller, "#\u{20e3}мошина"), [2..8]);
+    assert_eq!(ranges(&speller, "#wrold #️⃣#wrold #️⃣@wrold"), []);
+}
+
+#[test]
 fn only_the_wrong_part_of_a_word_with_a_hyphen_is_marked_at_once() {
     let (folder, system) = (Folder::new(&[]), Arc::new(fake()));
     let speller = folder.served(&system);
