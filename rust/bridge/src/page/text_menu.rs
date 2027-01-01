@@ -56,7 +56,7 @@ pub(super) fn link_name<'a>(text: &'a str, link: Input<'a>) -> Option<Option<&'a
     Some(range.and_then(|range| shown_text::copy(text, range, true)).or(header))
 }
 
-fn menu(args: &[Input<'_>]) -> Option<Vec<u8>> {
+pub(super) fn menu(args: &[Input<'_>]) -> Option<Vec<u8>> {
     menu_without(args, &[])
 }
 

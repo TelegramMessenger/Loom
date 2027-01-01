@@ -686,6 +686,12 @@ impl LivePage {
             Some([text.get(..range.start)?, text.get(range.clone())?].map(|part| Input::Int(part.encode_utf16().count() as i64)))
         };
         let selection_only = only_selected(&snap, hit.instance);
+        let whole = 0..text.len();
+        let kept = std::mem::replace(&mut place.range, whole.clone());
+        let visible = place.shown(&snap, &self.metrics)?;
+        place.range = kept;
+        let covered = visible.iter().fold(vec![whole], |hidden, shown| hidden.into_iter().flat_map(|part| without(part, std::slice::from_ref(shown))).collect());
+        let covered = covered.iter().map(|range| Some(utf16(&text, range.start)?..utf16(&text, range.end)?)).collect::<Option<Vec<_>>>()?;
         let held = self.selected().and_then(|(held, _)| {
             let part = held.parts().find(|part| part.identity == identity && !part.range.is_empty())?;
             Some(utf16(&text, part.range.start)?..utf16(&text, part.range.end)?)
@@ -693,12 +699,6 @@ impl LivePage {
         if !is_anywhere && target.is_none() && held.is_none() { return None }
         let [chosen, linked] = [&word, &link].map(|range| range.as_ref().and_then(units));
         fn list<'a>(range: &'a Option<[Input<'static>; 2]>) -> Input<'a> { range.as_ref().map_or(Input::Null, |range| Input::List(range)) }
-        let whole = 0..text.len();
-        let kept = std::mem::replace(&mut place.range, whole.clone());
-        let visible = place.shown(&snap, &self.metrics)?;
-        place.range = kept;
-        let covered = visible.iter().fold(vec![whole], |hidden, shown| hidden.into_iter().flat_map(|part| without(part, std::slice::from_ref(shown))).collect());
-        let covered = covered.iter().map(|range| Some(utf16(&text, range.start)?..utf16(&text, range.end)?)).collect::<Option<Vec<_>>>()?;
         let parts = [list(&linked), Input::Null];
         let reply = if let Some(held) = &held {
             super::text_menu::held(held, &self.selected_string()?, link.clone().and_then(|link| text.get(link)), selection_only)?
