@@ -143,23 +143,31 @@ final class MacPageServicesTests: XCTestCase {
     }
 
     func testAPrivateFieldNeverGivesItsTextToADrag() throws {
-        for secret in [field + ".secure(true)", field + ".contentType(\"password\")"] {
+        for content in ["password", "oneTimeCode"] {
             drags = 0
-            try show(field, private: secret) { _, host, window in
+            try show(field, private: field + ".contentType(\"\(content)\")") { _, host, window in
                 selectAPrivateText(host)
-                let inside = try XCTUnwrap(host.subviews.isEmpty ? CGPoint(x: 20, y: host.bounds.midY) : nil)
-                try dragTheSelectionOut(host, window, from: host.convert(inside, to: nil))
-                XCTAssertEqual(drags, 0, secret)
+                try dragTheSelectionOut(host, window, from: place(of: 2, in: host, window))
+                var reply = try XCTUnwrap(host.session.handle?.observe([.string("editing"), .string("drag")]))
+                _ = (reply.integer(8), reply.count())
+                XCTAssertEqual(reply.byte(), 1, content)
+                XCTAssertEqual(drags, 0, content)
             }
         }
     }
 
-    func testAPageWithoutAFieldOffersNothing() throws {
-        try show("Text(\"alpha beta\").frame(width: 240, height: 80)") { _, host, window in
-            try dragTheSelectionOut(host, window)
-            XCTAssertNil(host.validRequestor(forSendType: .string, returnType: nil))
-            XCTAssertFalse(host.writeSelection(to: pasteboard, types: [.string]))
-            XCTAssertEqual(drags, 0)
+    func testAPageWithoutAFocusedFieldOffersNothing() throws {
+        for fields in [field, "Text(\"alpha beta\").frame(width: 240, height: 80)"] {
+            try show(fields) { app, host, window in
+                app.set(["name": "alpha beta"])
+                host.updateNow()
+                XCTAssertTrue(window.makeFirstResponder(host))
+                try dragTheSelectionOut(host, window, from: CGPoint(x: 40, y: 50))
+                XCTAssertNil(host.validRequestor(forSendType: .string, returnType: nil), fields)
+                XCTAssertNil(host.validRequestor(forSendType: nil, returnType: .string), fields)
+                XCTAssertFalse(host.writeSelection(to: pasteboard, types: [.string]), fields)
+                XCTAssertEqual(drags, 0, fields)
+            }
         }
     }
 }
