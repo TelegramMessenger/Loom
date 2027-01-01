@@ -16,21 +16,13 @@ fn run(source: &str, steps: &[&dyn Fn(&Page, &Heard)]) -> Vec<String> {
 #[test]
 fn a_delay_starts_at_the_call_and_not_at_the_last_frame_before_a_rest() {
     let source = r#"on run { after(0.5) { emit("fired") } } Rect().fillWidth().fillHeight()"#;
-    let heard = run(source, &[
-        &|page, _| page.wait(2.),
-        &|page, _| assert!(page.handle("run", &[])),
-        &|page, _| page.wait(0.4),
-        &|page, _| page.wait(0.15),
-    ][..3]);
-    assert_eq!(heard, Vec::<String>::new());
-    let heard = run(source, &[
-        &|page, _| page.wait(2.),
-        &|page, _| assert!(page.handle("run", &[])),
-        &|page, _| page.wait(0.4),
-        &|page, _| page.wait(0.15),
-        &|_, _| (),
-    ]);
-    assert_eq!(heard, ["fired"]);
+    let rest = |page: &Page, _: &Heard| page.wait(2.);
+    let call = |page: &Page, _: &Heard| assert!(page.handle("run", &[]));
+    let short = |page: &Page, _: &Heard| page.wait(0.4);
+    let last = |page: &Page, _: &Heard| page.wait(0.15);
+    let frame = |_: &Page, _: &Heard| ();
+    assert_eq!(run(source, &[&rest, &call, &short, &frame]), Vec::<String>::new());
+    assert_eq!(run(source, &[&rest, &call, &short, &last, &frame]), ["fired"]);
 }
 
 #[test]

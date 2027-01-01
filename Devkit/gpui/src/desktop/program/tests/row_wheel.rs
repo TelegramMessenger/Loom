@@ -37,7 +37,7 @@ fn offset(page: &Page) -> [f64; 2] {
 }
 
 fn revision(page: &Page) -> u64 {
-    page.read(|page| page.session.revision())
+    page.read(|page| page.session.revision()).unwrap()
 }
 
 #[test]
