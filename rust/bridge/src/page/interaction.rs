@@ -3173,10 +3173,7 @@ pub(crate) mod tests {
     }
 
     fn open(source: &str) -> u64 {
-        laid(test_page(source))
-    }
-
-    fn laid(id: u64) -> u64 {
+        let id = test_page(source);
         let handle = find::<PageHandle>(id).unwrap();
         let mut guard = handle.lock().unwrap();
         let live = guard.as_mut().unwrap();
@@ -8134,7 +8131,8 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         use loom_runtime::controls::keyboard::COMMAND;
         install_field_host();
         for field in ["TextField(\"Note\", text: $note).lineLimit(4)", "TokenField(\"To\", text: $note, tokens: [])"] {
-            let id = laid(hosted(&format!("state note = \"one two three\"\nVStack(spacing: 0) {{ {field}.frame(width: 200, height: 40) }}.frame(width: 200, height: 100, alignment: .top)")));
+            let id = open(&format!("state note = \"one two three\"\nVStack(spacing: 0) {{ {field}.frame(width: 200, height: 40) }}.frame(width: 200, height: 100, alignment: .top)"));
+            eprintln!("case {field}");
             let dropped = if field.starts_with("Token") { "big " } else { "a\nb " };
             assert!(drop_text(id, dropped, 40., 10.), "{field}");
             let whole = format!("one {dropped}two three");
@@ -8144,7 +8142,8 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             assert_eq!(slot_text(id, 0), "one two three", "{field}");
             assert!(crate::free(id));
         }
-        let id = laid(hosted("state other = \"abc def\"\nVStack(spacing: 0) { TextField(\"Other\", text: $other).allow(\"[a-c]\").frame(width: 200, height: 40) }.frame(width: 200, height: 100, alignment: .top)"));
+        eprintln!("case allow");
+        let id = open("state other = \"abc def\"\nVStack(spacing: 0) { TextField(\"Other\", text: $other).allow(\"[a-c]\").frame(width: 200, height: 40) }.frame(width: 200, height: 100, alignment: .top)"));
         assert!(!drop_text(id, "xyz", 40., 10.));
         assert_eq!(slot_text(id, 0), "abc def");
         assert!(crate::free(id));

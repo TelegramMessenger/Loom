@@ -285,7 +285,7 @@ fn a_passed_key_or_paste_acts_on_what_the_handler_changed() {
         &|page, _| press(page, "backspace"),
         &|page, heard| mark(heard, first_state(page)),
         &|page, _| presses(page, &["o", "l", "d"]),
-        &|_, _| field::paste_keyboard("new"),
+        &|_, _| field::paste_keyboard("new", false),
         &|page, heard| mark(heard, first_state(page)),
     ]);
     assert_eq!(heard, ["1234", "", "new"]);
@@ -384,7 +384,7 @@ const HANDLE: &str = r#"
 "#;
 
 fn pointers(steps: &[Step<'_>]) -> Vec<String> {
-    let cursor = |page: &Page, heard: &Heard| mark(heard, page.0.hands.cursor().to_string());
+    let cursor = |page: &Page, heard: &Heard| mark(heard, format!("{:?}", page.0.hands.cursor()));
     let seen = |page: &Page, y: f32, held| mouse_at(page, 20., y, held);
     let (top, middle, bottom) = (move |page: &Page, _: &Heard| seen(page, 20., false), move |page: &Page, _: &Heard| seen(page, 70., false), move |page: &Page, _: &Heard| seen(page, 150., false));
     let mut whole: Vec<Step<'_>> = vec![&top, &cursor, &middle, &cursor, &bottom, &cursor];
@@ -445,7 +445,7 @@ fn a_selection_dragged_off_its_text_keeps_the_text_pointer() {
             Rect().frame(width: 200, height: 100)
         }
     "#;
-    let cursor = |page: &Page, heard: &Heard| mark(heard, page.0.hands.cursor().to_string());
+    let cursor = |page: &Page, heard: &Heard| mark(heard, format!("{:?}", page.0.hands.cursor()));
     let heard = run(source, [200., 200.], &[
         &|page, _| mouse_at(page, 90., 25., false),
         &cursor,
