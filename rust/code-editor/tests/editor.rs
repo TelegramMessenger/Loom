@@ -974,3 +974,34 @@ fn a_selection_closes_the_suggestions() {
         }
     }
 }
+
+#[test]
+fn a_text_over_a_draft_takes_the_whole_range_it_names() {
+    for (text, at, from, to, result) in [
+        ("abc", 3, 2, 4, "ab日"),
+        ("ab\nc", 4, 3, 5, "ab\n日"),
+        ("ab\r\nc", 5, 4, 6, "ab\r\n日"),
+        ("a👍", 3, 1, 4, "a日"),
+        ("e\u{301}", 2, 0, 3, "日"),
+        ("", 0, 0, 1, "日"),
+        ("abc", 1, 1, 3, "a日c"),
+    ] {
+        let mut page = Page::new(text, at, "plain");
+        page.compose("に", None, Some(1..1));
+        page.compose("日", Some(from..to), None);
+        assert_eq!(page.text(), result);
+        page.shortcut(6, &["cmd"], false);
+        assert_eq!(page.text(), text);
+        page.shortcut(6, &["cmd", "shift"], false);
+        assert_eq!(page.text(), result);
+        page.shortcut(6, &["cmd"], false);
+        page.select(at, at);
+        page.compose("に", None, Some(1..1));
+        page.compose("日", Some(from..to), Some(1..1));
+        assert_eq!(page.text(), result);
+        page.compose("日", None, None);
+        assert_eq!(page.text(), result);
+        page.shortcut(6, &["cmd"], false);
+        assert_eq!(page.text(), text);
+    }
+}

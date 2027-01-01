@@ -337,9 +337,19 @@ impl CodeBuffer {
 
     /// Puts text of an input method in the place of its draft. All drafts of one word are one step of undo.
     pub fn compose(&mut self, text: &str, replacing: Option<NsRange>, selected: Option<NsRange>) {
-        if self.draft.is_some() {
+        if let Some(draft) = self.draft {
+            let (start, end) = (draft.location, draft.max());
+            let removed = self.done.last().map_or(0, |step| step.removed.len());
+            let wider = replacing.filter(|range| {
+                range.location < end && range.max() > start && (range.location < start || range.max() > end)
+            });
             self.undo();
             self.undone.clear();
+            if let Some(range) = wider {
+                let from = range.location.min(start);
+                let to = if range.max() > end { range.max() - draft.length + removed } else { start + removed };
+                self.select(NsRange::new(from, to - from));
+            }
             if selected.is_none() {
                 return self.insert(text, None);
             }
