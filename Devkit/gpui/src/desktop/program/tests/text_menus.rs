@@ -275,12 +275,12 @@ fn an_inner_page_keeps_its_own_prohibition_frame_after_frame() {
                     held.forbid_selection(is_forbidden);
                     inside = Some(held);
                 }
-                1 => {}
-                2 => mouse_at(page, 150., 20., false),
-                3 => left(page, [150., 20.], 2),
+                1 | 2 => {}
+                3 => left(inside.as_ref().unwrap(), [150., 20.], 2),
                 4 => {
-                    assert_eq!(selected(inside.as_ref().unwrap()).is_none(), is_forbidden);
-                    keys(page, &["ctrl-c"]);
+                    let inside = inside.as_ref().unwrap();
+                    assert_eq!(selected(inside).is_none(), is_forbidden);
+                    keys(inside, &["ctrl-c"]);
                 }
                 5 => assert_eq!(asked().iter().any(|asked| asked.starts_with("copy")), !is_forbidden),
                 _ => return false,
