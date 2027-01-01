@@ -363,6 +363,9 @@ impl CodeBuffer {
             }
         } else if let Some(range) = replacing {
             self.select(range);
+            if selected.is_none() {
+                return self.replace(self.selection, &units(text), None, true);
+            }
         }
         let Some(selected) = selected.filter(|_| !text.is_empty()) else { return self.type_text(text) };
         let start = self.selection.location;

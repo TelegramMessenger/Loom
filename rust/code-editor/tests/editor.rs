@@ -1049,3 +1049,22 @@ fn a_read_only_editor_has_no_suggestions() {
         assert!(!page.list("completions").is_empty());
     }
 }
+
+#[test]
+fn a_text_for_a_named_range_is_written_as_it_is() {
+    for text in ["", "x", "x\n", "x\r\n", "👍e\u{301}"] {
+        let at = text.encode_utf16().count();
+        for typed in ["(", "{", "[", "\""] {
+            let mut page = Page::new(text, at, "loom");
+            page.compose(typed, Some(at..at), None);
+            assert_eq!(page.text(), format!("{text}{typed}"));
+            page.shortcut(6, &["cmd"], false);
+            assert_eq!(page.text(), text);
+            page.shortcut(6, &["cmd", "shift"], false);
+            assert_eq!(page.text(), format!("{text}{typed}"));
+        }
+    }
+    let mut page = Page::new("x", 1, "loom");
+    page.insert("(");
+    assert_eq!(page.text(), "x()");
+}
