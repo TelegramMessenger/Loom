@@ -327,7 +327,6 @@ extension Screen {
             }
         }
         if flags & 16 != 0, let secret, secret.kind != .codeField { submit(secret, painter.texts.text(secret)) }
-        else if flags & 16 != 0 { returned?() }
         return flags & 1 != 0
     }
 }
