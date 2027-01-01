@@ -611,6 +611,7 @@ impl Typing {
                 let line = line(text);
                 let edit = &mut self.editor.edit;
                 match marked {
+                    Some(_) if text.is_empty() && !secure && edit.preedit_replaces_selection() && range == edit.marked() => edit.undo(),
                     Some([start, end]) => edit.mark_range(range, text, Some(start..end)),
                     None => {
                         edit.replace_range(rules, range, &line, EditKind::Typing)?;
