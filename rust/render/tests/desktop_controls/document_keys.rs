@@ -16,6 +16,7 @@ const TAB: u16 = 48;
 const RETURN: u16 = 36;
 
 const FIELDS: &str = r#"
+import ui
 state draft = ""
 state phrase = ""
 on fieldKey(name, id, send, modifiers) {
