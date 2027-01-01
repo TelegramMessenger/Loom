@@ -5259,10 +5259,12 @@ VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabl
     #[test]
     fn a_named_place_follows_a_motion_the_host_draws_with_or_without_a_fill() {
         let source = |seconds| format!(r##"state moved = 0
-            on move() {{ withAnimation({seconds}) {{ moved = 100 }} }}
+            state later = 0
+            on move() {{ withAnimation({seconds}) {{ moved = 100 }} withAnimation(60) {{ later = 100 }} }}
             VStack(alignment: .leading, spacing: 0) {{
                 ZStack {{}}.frame(width: 30, height: 20).offset(x: moved, y: 0).id("bare")
                 ZStack {{}}.frame(width: 30, height: 20).background("#ff0000").offset(x: moved, y: 0).id("filled")
+                ZStack {{}}.frame(width: 30, height: 20).offset(x: later, y: 0).id("later")
                 ZStack {{ ZStack {{}}.frame(width: 30, height: 20).id("nested") }}.offset(x: moved, y: 0)
             }}.fillWidth().fillHeight()"##);
         let turn = [Input::Int(1), Input::Text("move"), Input::List(&[])];
@@ -5280,10 +5282,10 @@ VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabl
                 }
                 assert!(crate::page_presented(id, crate::with_page_snapshot(id, |s| s.revision).unwrap()));
             }
-            for name in ["bare", "filled", "nested"] {
+            for name in ["bare", "filled", "nested", "later"] {
                 let rect = query(id, &[Input::Text("rect"), Input::Text(name), Input::Bool(false), Input::Null, Input::Double(0.)]).unwrap();
                 let x = f64::from_le_bytes(rect[..8].try_into().unwrap());
-                assert!(if ended { x == 100. } else { x > 10. && x < 90. }, "{name} {ended} {x}");
+                assert!(if ended && name != "later" { x == 100. } else { x > 10. && x < 90. }, "{name} {ended} {x}");
             }
             assert!(crate::free(id));
         }
