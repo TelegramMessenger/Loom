@@ -9,20 +9,8 @@ import LoomNavigation
 extension LoomPictureRect {
     var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 
-    init(_ keys: LoomLayerKeyframes?) {
-        let pose = keys?.pose ?? LoomLayerKeyframes.Pose()
-        self.init(x: pose.offset.x, y: pose.offset.y, width: pose.scale.width, height: pose.scale.height)
-    }
-
     init(_ rect: CGRect) {
         self.init(x: Double(rect.minX), y: Double(rect.minY), width: Double(rect.width), height: Double(rect.height))
-    }
-}
-
-extension LoomPictureTransform {
-    init(_ transform: LoomTransform) {
-        self.init(a: Double(transform.a), b: Double(transform.b), c: Double(transform.c), d: Double(transform.d),
-                  tx: Double(transform.tx), ty: Double(transform.ty))
     }
 }
 
@@ -82,9 +70,9 @@ final class LoomLayerRaster {
         n.frame = LoomPictureRect(layer.runFrame)
         n.anchorX = layer.anchorPoint.x
         n.anchorY = layer.anchorPoint.y
-        n.transform = LoomPictureTransform(layer.placedTransform)
-        n.played = LoomPictureRect(layer.keyframes)
-        let slide = layer.slid ?? .zero
+        let t = layer.placedTransform, pose = layer.keyframes?.pose ?? .init(), slide = layer.slid ?? .zero
+        n.transform = LoomPictureTransform(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty)
+        n.played = LoomPictureRect(x: pose.offset.x, y: pose.offset.y, width: pose.scale.width, height: pose.scale.height)
         n.slideX = slide.x
         n.slideY = slide.y
         n.scrollX = scroll.x
@@ -158,13 +146,8 @@ final class LoomLayerRaster {
         _ = canvas.layer.use { id in var b: [UInt8] = [3]; LoomBitmapContext.int(id, into: &b); b.append(op); write(&b); return LoomBitmapContext.render(b) }
     }
 
-    fileprivate static func measure(_ layer: SimpleLayer, scale: CGFloat, visible: CGRect?) -> LoomPictureHostArea {
+    static func measure(_ layer: SimpleLayer, scale: CGFloat, visible: CGRect?) -> LoomPictureHostArea {
         LoomLayerRaster().use(layer) { loom_picture_host_area($0, read, visible == nil, LoomPictureRect(visible ?? .zero), scale) }
-    }
-
-    static func area(_ layer: SimpleLayer, scale: CGFloat, visible: CGRect) -> CGRect {
-        let result = measure(layer, scale: scale, visible: visible).frame.rect
-        return result.isEmpty ? .null : result
     }
 
     func render(_ layer: SimpleLayer, scale: CGFloat, origin: CGPoint = .zero, stretch: CGSize = CGSize(width: 1, height: 1), opacity: Float = 1, snapshot: Bool = false) -> Bool {
@@ -213,21 +196,18 @@ final class LoomLayerRaster {
         let bounds = CGRect(origin: origin, size: document.pixelSize)
         guard let page = LoomLayerCanvas(covering: bounds) else { return nil }
         canvas = page
-        Self.draw(document, in: bounds, into: page, .identity, nearest: true, tint: nil, clip: nil)
+        Self.draw(document, in: bounds, into: page, .identity, nearest: true)
     }
 
-    static func snapshot(_ layer: SimpleLayer) -> LoomLayerStill? {
+    static func snapshot(_ layer: SimpleLayer) -> (image: LoomPixelImage, frame: CGRect)? {
         let area = measure(layer, scale: 1, visible: nil).frame.rect
-        return flattened(layer, area: area, scale: max(1, SimpleLayer.screenScale), snapshot: true).map { LoomLayerStill(image: $0.image, frame: $0.frame) }
+        return flattened(layer, area: area, scale: max(1, SimpleLayer.screenScale), snapshot: true)
     }
 
-    static func draw(_ picture: LoomPixelImage, in frame: CGRect, into canvas: LoomLayerCanvas, _ transform: LoomTransform, nearest: Bool, tint: LoomColor?, clip: (CGRect, CGFloat, CACornerMask)?, opacity: Float = 1) {
+    static func draw(_ picture: LoomPixelImage, in frame: CGRect, into canvas: LoomLayerCanvas, _ transform: LoomTransform, nearest: Bool, opacity: Float = 1) {
         guard frame.width > 0, frame.height > 0, let grid = LoomPixelGrid(picture) else { return }
-        let flags: UInt8 = (nearest ? 1 : 0) | (tint != nil ? 2 : 0) | (clip != nil ? 4 : 0)
         layerDraw(canvas, 3) { b in
-            LoomBitmapContext.grid(grid, into: &b); LoomBitmapContext.frame(frame, into: &b); Self.transform(transform, into: &b); b.append(flags)
-            if let tint { color(tint, into: &b) }
-            if let clip { corners(clip.0, clip.1, clip.2, into: &b) }
+            LoomBitmapContext.grid(grid, into: &b); LoomBitmapContext.frame(frame, into: &b); Self.transform(transform, into: &b); b.append(nearest ? 1 : 0)
             LoomBitmapContext.int(opacity.bitPattern, into: &b)
         }
     }
@@ -257,7 +237,7 @@ final class LoomLayerRaster {
     static func magnified(_ picture: LoomPixelImage, size: CGSize, scale: CGFloat) -> LoomPixelImage? {
         let bounds = CGRect(origin: .zero, size: size)
         guard size.width * scale != CGFloat(picture.width), let canvas = LoomLayerCanvas(covering: bounds, scale: scale) else { return nil }
-        draw(picture, in: bounds, into: canvas, canvas.device, nearest: true, tint: nil, clip: nil)
+        draw(picture, in: bounds, into: canvas, canvas.device, nearest: true)
         return canvas.image()
     }
 }
