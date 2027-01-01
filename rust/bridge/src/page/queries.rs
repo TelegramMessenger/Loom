@@ -475,12 +475,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         live.page.follow_session(live.surface, &mut live.metrics).ok()?;
     }
     let page = &mut live.page;
-    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "menuRows" | "menuGrowth" | "motionRow" | "renderedRows" | "keyboardRow" | "rect" | "frame" | "revision" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "scrollView" | "scrollInstance" | "scrollFrame" | "scrollEnqueue" | "segmentTurn" | "revealLocation" | "revealReady" | "wheelHandler" | "pinchHandler" | "wheelBlocked" | "wheelHit" | "measure" | "measureHost" | "offscreen" | "physicsBudget")))
+    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "menuRows" | "menuGrowth" | "motionRow" | "renderedRows" | "keyboardRow" | "frame" | "revision" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "scrollView" | "scrollInstance" | "scrollFrame" | "scrollEnqueue" | "segmentTurn" | "revealLocation" | "revealReady" | "wheelHandler" | "pinchHandler" | "wheelBlocked" | "wheelHit" | "measure" | "measureHost" | "offscreen" | "physicsBudget")))
         && let Some(end) = page.motion_end()
         && let Ok(time) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-        && (live.surface.now..=end).contains(&time.as_secs_f64())
+        && time.as_secs_f64() >= live.surface.now
+        && (time.as_secs_f64() <= end || matches!(request.first(), Some(Input::Text("rect"))))
     {
-        page.sample_motion(time.as_secs_f64());
+        page.sample_motion(time.as_secs_f64().min(end));
     }
     let mut w = Writer(Vec::new());
     match *request {
