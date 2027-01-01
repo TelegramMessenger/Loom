@@ -53,6 +53,24 @@ fn two_values(op: BinaryOp, a: &Ast, b: &Ast) -> Option<(String, String, String)
     Some((name, first, second))
 }
 
+pub(super) fn condition_text(e: &Ast) -> Option<String> {
+    match e {
+        Ast::Ident(..) | Ast::Field(..) => path_text(e),
+        Ast::Unary(crate::UnaryOp::Not, inner) => Some(format!("!{}", condition_text(inner)?)),
+        Ast::Binary(op, a, b) => {
+            let value = match &**b {
+                Ast::Literal(Value::String(s)) => format!("{s:?}"),
+                Ast::Literal(Value::Int(n)) => n.to_string(),
+                Ast::Literal(Value::Bool(v)) => v.to_string(),
+                Ast::EnumCase(name) => format!(".{}", &**name),
+                _ => return None,
+            };
+            Some(format!("{} {op:?} {value}", path_text(a)?))
+        }
+        _ => None,
+    }
+}
+
 fn path_text(e: &Ast) -> Option<String> {
     match e {
         Ast::Ident(name, _) => Some(name.clone()),
@@ -360,15 +378,15 @@ impl Codegen<'_> {
                     self.uses_focus = true;
                     code.push(Instr::Slot(self.file.state.len() as i32));
                 } else if !self.emit_module_constant(name, scope, code)? {
-                    return Err(error(format!("unknown name {name}"), Some(*l)));
+                    return Err(error(format!("unknown name {name}{}", self.similar_value(name, scope)), Some(*l)));
                 }
             }
             Ast::Binding(name, l) => {
                 if scope.module() != 0 && !scope.declares_own(name) {
-                    return Err(error(format!("unknown state {name}"), Some(*l)));
+                    return Err(error(format!("unknown state {name}{}", self.similar_state(name, scope)), Some(*l)));
                 }
                 let PropValue::Binding(slot) = self.binding_slot(e, *l, Some(scope), None)? else {
-                    return Err(error(format!("unknown state {name}"), Some(*l)));
+                    return Err(error(format!("unknown state {name}{}", self.similar_state(name, scope)), Some(*l)));
                 };
                 code.push(Instr::Slot(slot));
             }
@@ -777,7 +795,9 @@ impl Codegen<'_> {
         let Some(f) = Builtin::named(name) else {
             let refused = features::find(Kind::Function, name).and_then(|f| features::refusal(f, Status::Partly));
             let message = refused.unwrap_or_else(|| format!("unknown function {name}"));
-            return Err(error(format!("{message}{}", conversion_hint(name)), Some(l)));
+            let hint = conversion_hint(name);
+            let near = if hint.is_empty() { self.similar_function(name, scope.module()) } else { String::new() };
+            return Err(error(format!("{message}{near}{hint}"), Some(l)));
         };
         if let Some((key, arguments)) = args.split_first()
             && matches!(f, Builtin::L10n | Builtin::L10nPlural)

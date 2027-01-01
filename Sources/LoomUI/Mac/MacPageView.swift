@@ -1095,6 +1095,11 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
                 if tracks.contains(where: { $0.kind == 7 }) { mask.backgroundColor = CGColor.black }
                 layer.mask = mask
             }
+            if isField {
+                let isPrivate = !element.style.secretField.isEmpty && LoomCaptureMask.isAvailable
+                if isPrivate != LoomCaptureMask.blocks(layer) { if isPrivate { LoomCaptureMask.protect(layer) } else { layer.mask = nil } }
+                if isPrivate { layer.mask?.frame = layer.bounds }
+            }
             if mount.pose != nil || !tracks.isEmpty { playing[ObjectIdentifier(child)] = (control, nil, mount.pose, tracks, nativeAnchor(of: control)) }
         }
         let now = Date().timeIntervalSince1970
@@ -1153,7 +1158,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         guard page?.closed == false else { return false }
         var p = convert(place ?? event.locationInWindow, from: nil)
         if kind == 3, !bounds.contains(p) { p = CGPoint(x: bounds.midX, y: bounds.midY) }
-        let input: [LoomApp.Value] = [.int(kind), .double(p.x), .double(p.y)] + extra
+        let input: [LoomApp.Value] = kind == 7 ? [.int(kind)] : [.int(kind), .double(p.x), .double(p.y)] + extra
         guard let answer = session.pointer(input, window: event.locationInWindow, flags: event.modifierFlags.rawValue, time: Date().timeIntervalSince1970, threshold: dragThreshold) else {
             page?.sourceFailed(PageFailure(.refused, .action))
             return true
@@ -1206,12 +1211,24 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         noteReveal()
         needsLayout = true
     }
-    package override func mouseDown(with event: NSEvent) { if !hostTakes(event) { pointer(0, event, [.int(event.clickCount)]) } }
+    package override func mouseDown(with event: NSEvent) {
+        if hostTakes(event) { return }
+        guard event.modifierFlags.contains(.control), !goesToField(event) else { pointer(0, event, [.int(event.clickCount)]); return }
+        pointer(7, event, [])
+        (windowPress, pressesEntry) = (nil, false)
+        if event.clickCount == 1 { _ = opensMenu(event) }
+    }
     package override func rightMouseDown(with event: NSEvent) {
-        if onHostSecondaryPointer?(event, convert(event.locationInWindow, from: nil)) == true { return }
+        if onHostSecondaryPointer?(event, convert(event.locationInWindow, from: nil)) != true, !opensMenu(event) { super.rightMouseDown(with: event) }
+    }
+    private func opensMenu(_ event: NSEvent) -> Bool {
         menuEvent = event
         defer { menuEvent = nil }
-        if !opensTextMenu(event), !pointer(15, event, []) { super.rightMouseDown(with: event) }
+        return opensTextMenu(event) || pointer(15, event, [])
+    }
+    private func goesToField(_ event: NSEvent) -> Bool {
+        let point = convert(event.locationInWindow, from: nil)
+        return session.handle?.observe([.string("fieldTakesPress"), .double(point.x), .double(point.y)])?.firstFlag == true
     }
     private func shownText(_ instance: Int) -> TextBox? {
         var unused: UInt8 = 0, style = Style()
@@ -1514,7 +1531,8 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextInp
     }
     package func paste(_ text: String) -> Bool {
         guard session.hasHandler("paste"), let id = focusedFieldId else { return false }
-        return handleTaking("paste", [.string(id), .string(focusedField == nil && typedField?.isSecret == true ? "" : text)])
+        let isSecret = focusedField.map { $0.style.secure || !$0.style.secretField.isEmpty } ?? (typedField?.isSecret == true)
+        return handleTaking("paste", [.string(id), .string(isSecret ? "" : text)])
     }
     package func textInputResponder(id: String) -> LoomPlatformResponder? {
         if let field = hostField(id: id) { return field.element.style.disabled ? nil : field.input.responder }

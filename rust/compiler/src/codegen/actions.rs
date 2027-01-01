@@ -71,7 +71,7 @@ impl Codegen<'_> {
         }
         match self.slots.get(name) {
             Some(&s) if scope.module() == 0 => Ok(s),
-            _ => Err(error(format!("unknown state {name}"), Some(l))),
+            _ => Err(error(format!("unknown state {name}{}", self.similar_state(name, scope)), Some(l))),
         }
     }
 
@@ -388,6 +388,15 @@ impl Codegen<'_> {
                     ops.push(ActionOp::Animate { duration, curve: None, ops: self.action_ops(inner, &scope)? });
                 }
                 Stmt::IfElse(c, t, o) => {
+                    let chain = std::iter::successors(Some(o.as_slice()), |next| match next {
+                        [Stmt::IfElse(_, _, rest)] => Some(rest.as_slice()),
+                        _ => None,
+                    });
+                    let later = chain.filter_map(|next| match next {
+                        [Stmt::IfElse(c, ..)] => Some(c),
+                        _ => None,
+                    });
+                    self.lint_repeated_condition(c, later, &scope);
                     if self.unrolling > 0
                         && let Some(value) = self.constant(c, &scope)?
                     {

@@ -123,6 +123,8 @@ pub struct Parser {
     rereads: bool,
     completing: bool,
     pub(crate) found_unclosed_brace: bool,
+    stray_modifier: Option<usize>,
+    spelled: Vec<(usize, &'static str)>,
     misspelled: Vec<(usize, &'static str)>,
     rare_words: BTreeMap<usize, String>,
     collect_warnings: bool,
@@ -199,6 +201,8 @@ impl Parser {
             rereads: false,
             completing: false,
             found_unclosed_brace: false,
+            stray_modifier: None,
+            spelled: Vec::new(),
             misspelled: Vec::new(),
             collect_warnings: false,
             warnings: Vec::new(),
@@ -388,9 +392,47 @@ impl Parser {
         self.tokens[end].loc
     }
 
+    fn spelled_operator(&self, at: usize) -> Option<(&'static str, &'static str)> {
+        let word = |index: usize| match &self.tokens.get(index)?.kind {
+            TokenKind::Ident(kept) if !kept.is_empty() => Some(kept.as_str()),
+            _ => self.spelled.iter().find(|(taken, _)| *taken == index).map(|(_, word)| *word),
+        };
+        let line = |index: usize| self.tokens.get(index).map(|token| token.loc.line);
+        let previous = at.checked_sub(1)?;
+        if word(previous) == Some("not") && line(previous) == line(at) {
+            return Some(("not", "!"));
+        }
+        [at, previous].into_iter().find_map(|index| {
+            let before = self.tokens.get(index.checked_sub(1)?)?;
+            let after_value = matches!(
+                before.kind,
+                TokenKind::Ident(_) | TokenKind::Number(..) | TokenKind::String(_) | TokenKind::Symbol(")" | "]")
+            ) && Some(before.loc.line) == line(index);
+            match word(index)? {
+                "and" if after_value => Some(("and", "&&")),
+                "or" if after_value => Some(("or", "||")),
+                _ => None,
+            }
+        })
+    }
+
     fn explained(&self, mut error: CompileError) -> CompileError {
         let place = (error.line, error.column);
         let equals = self.tokens.iter().position(|t| (t.loc.line, t.loc.column) == place);
+        if error.message == "expected identifier"
+            && let Some(at) = self.stray_modifier
+            && equals == Some(at)
+            && let Some(TokenKind::Ident(name)) = self.tokens.get(at + 1).map(|t| &t.kind)
+        {
+            error.message =
+                format!(".{name} has no view before it: write a modifier after the view it changes; an if takes none");
+        }
+        if (error.message.starts_with("expected ") || error.message.starts_with("unknown keyword or "))
+            && let Some(at) = equals
+            && let Some((word, sign)) = self.spelled_operator(at)
+        {
+            error.message = format!("write {sign} instead of {word}");
+        }
         if error.message == "expected '{'"
             && let Some(at) = equals
             && self.tokens[at].kind == TokenKind::Symbol("=")
@@ -422,6 +464,11 @@ impl Parser {
 
     fn take_ident(&mut self, offset: usize) -> Option<String> {
         let keeps = self.rereads || self.errors.is_some();
+        if let Some(TokenKind::Ident(word)) = self.tokens.get(self.p + offset).map(|t| &t.kind)
+            && let Some(word) = ["and", "or", "not"].into_iter().find(|known| known == word)
+        {
+            self.spelled.push((self.p + offset, word));
+        }
         match &mut self.tokens.get_mut(self.p + offset)?.kind {
             TokenKind::Ident(s) if keeps => Some(s.clone()),
             TokenKind::Ident(s) => Some(std::mem::take(s)),
@@ -1082,6 +1129,7 @@ impl Parser {
         while !self.is_symbol("}") {
             self.check_block_continues()?;
             let (start, depth) = (self.p, self.depth);
+            self.note_stray_modifier();
             match self.view() {
                 Ok(view) => out.push(view),
                 Err(error) => self.recover(error, start, depth)?,
@@ -1089,6 +1137,12 @@ impl Parser {
         }
         self.next();
         Ok(self.finished_list(out))
+    }
+
+    fn note_stray_modifier(&mut self) {
+        if self.is_symbol(".") && self.peek_ident(1).is_some() && !self.has_surplus_brace() {
+            self.stray_modifier = Some(self.p);
+        }
     }
 
     pub fn view(&mut self) -> Result<View> {
@@ -1246,7 +1300,17 @@ impl Parser {
             self.next();
             let ml = self.loc();
             let name = self.ident()?;
-            let mut args = if self.is_symbol("(") { self.arg_list()? } else { Vec::new() };
+            let mut args = if self.is_symbol("(") {
+                self.arg_list()?
+            } else if self.is_symbol(":") {
+                return Err(self.error(format!(
+                    "a modifier takes its value in ( ), not after ':'; write .{name}(…)"
+                )));
+            } else if self.is_symbol("-") && self.is_symbol_at(":", 2) && self.peek_ident(1).is_some() {
+                return Err(self.error("a modifier name has no '-' and takes its value in ( ), as in .cornerRadius(8)"));
+            } else {
+                Vec::new()
+            };
             if name == "mask" && args.is_empty() && self.is_symbol("{") {
                 let views = self.view_block()?;
                 modifiers.push(Modifier { name, args, loc: ml, views: Some(views) });
