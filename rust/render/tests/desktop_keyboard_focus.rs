@@ -393,7 +393,7 @@ fn glass_controls_take_the_same_keys() {
     let control = screen.screen.place("tabs");
     let ring = screen.focus_ring().unwrap().frame;
     assert_eq!((ring.x, ring.y, ring.width, ring.height), (control.x - 3., control.y - 3., control.width + 6., control.height + 6.));
-    assert_eq!(screen.told().iter().filter(|row| row.focused).map(|row| row.label.as_str()).collect::<Vec<_>>(), ["Three"]);
+    assert_eq!(screen.told().iter().filter(|row| row.is_focused).map(|row| row.label.as_str()).collect::<Vec<_>>(), ["Three"]);
     assert_eq!(screen.press(&["tab", "space"]), ["glass"]);
     let glass = screen.screen.page.focused_identity().unwrap();
     assert_eq!(screen.screen.page.glass_press_pose(glass, screen.screen.now), None);
