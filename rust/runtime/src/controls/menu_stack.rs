@@ -340,7 +340,16 @@ impl MenuStack {
                 None => Due::Nothing,
             },
             Next::Hover(level) => match self.levels[level].hover.take() {
-                Some((_, row)) if row < self.levels[level].rows.len() => Due::Hover { level, row },
+                Some((_, row)) if row < self.levels[level].rows.len() => {
+                    let flags = self.flags(level).collect::<Vec<_>>();
+                    let spot = spot(level, &flags);
+                    if spot.inside && spot.row != Some(row) {
+                        self.levels[level].armed = None;
+                        Due::Nothing
+                    } else {
+                        Due::Hover { level, row }
+                    }
+                }
                 _ => Due::Nothing,
             },
             Next::Cancel(i) => {
