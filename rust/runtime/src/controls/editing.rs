@@ -554,8 +554,11 @@ impl Editing {
                 }
                 let end = range.start + new.encode_utf16().count();
                 edit.end_group();
-                edit.replace_range(rules, Some(range.clone()), &new, EditKind::Other)?;
+                let changed = edit.replace_range(rules, Some(range.clone()), &new, EditKind::Other)?;
                 edit.select(range.start, end);
+                if changed {
+                    edit.redo_this_selection();
+                }
             }
             "undo:" | "redo:" => {
                 if !permissions.editable {

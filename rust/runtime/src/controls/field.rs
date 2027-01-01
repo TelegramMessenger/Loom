@@ -342,6 +342,12 @@ impl TextEdit {
         self.append_undo(old, [self.anchor(), self.caret()]);
     }
 
+    pub(super) fn redo_this_selection(&mut self) {
+        if let Some((_, after)) = self.undo.back_mut() {
+            *after = [self.state.anchor, self.state.caret];
+        }
+    }
+
     fn record(&mut self, old: Snapshot, kind: EditKind, range: Range<usize>) {
         if self.group.is_some() || self.state.text == old.text {
             return;
