@@ -916,6 +916,7 @@ fn a_command_of_the_edit_menu_runs_once_and_the_menu_keeps_no_input_after_it() {
     assert_eq!(heard, [r#"typed Text("h")"#, r#"typed Text("hi")"#, r#"typed Text("hihi")"#, r#"typed Text("x")"#, "tapped", r#"typed Text("y")"#]);
 }
 
+mod copy_menu;
 mod finger;
 
 #[cfg(feature = "desktop-tools")]
