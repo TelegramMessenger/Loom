@@ -6,13 +6,12 @@ import LoomCore
 
 public struct HostPicture {
     let id: UInt32
-    var next: Double?
     var scale = 1.0
     var animated = false
     var source: UInt64 = 0
 
-    public init(id: UInt32, next: Double? = nil, scale: Double = 1.0) {
-        (self.id, self.next, self.scale) = (id, next, scale)
+    public init(id: UInt32, scale: Double = 1.0) {
+        (self.id, self.scale) = (id, scale)
     }
 }
 
@@ -88,21 +87,19 @@ public final class Images {
     private var notes: [String: Note] = [:], leaving: Set<String> = []
     private var frame = 0, isPainting = false
     private(set) var handles: [String: UInt32] = [:]
-    var symbols: [SystemSymbol.Look: SystemSymbol?] = [:]
+    var symbols: [SystemSymbol.Look: CGSize?] = [:]
     private var registeredImages: [String: (revision: Int, image: LoomLottieImage, session: UInt64)] = [:]
     private var registryObserver: NSObjectProtocol?, awaitingData: Set<String> = []
     typealias ThemePicture = (pixels: [UInt8], width: Int, scale: Double)
 
     enum NamedPicture { case vector(LoomVector), bitmap(ThemePicture) }
 
-    private(set) var generation = 0
     private var iconSet: LoomIconCatalog?
     var inkPalette: Palette?
     private var themed: ((String) -> ThemePicture?)?
     private var themePictures: [String: (picture: OwnedDerivedImage, scale: Double)?] = [:]
     private var named: ((String) -> NamedPicture?)?
     private var namedArts: [String: (art: Art, picture: OwnedDerivedImage?)?] = [:]
-    let bitmapScale = 2.0
     public var probe: (UInt32) -> (state: UInt32, size: CGSize) = { (loom_image_state($0), CGSize(width: Double(loom_image_width($0)), height: Double(loom_image_height($0)))) }
     var close: (UInt32) -> Void = loom_image_close
     private var session = loom_image_session()
@@ -137,8 +134,7 @@ public final class Images {
             guard let text = Images.pageOwner?.rustHostText(String(cString: host)), text.generation == generation else { return }
             let items = text.emoji.filter { !$0.id.isEmpty && !$0.id.contains("\n") }
             let visible = CGRect(x: request.x, y: request.y, width: request.width, height: request.height)
-            let draw = Images.pageOwner?.hostedPage == nil ? text.pictureTiles : text.tiles
-            let tiles = draw?(visible, request.scale, Ink(request.r, request.g, request.b, request.a)) ?? []
+            let tiles = text.tiles?(visible, request.scale, Ink(request.r, request.g, request.b, request.a)) ?? []
             var places = tiles.map { LoomPageTextImage(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: $0.frame.height, handle: $0.picture.id, in_line: false, covered: false) }
             places += items.map { LoomPageTextImage(x: $0.rect.minX, y: $0.rect.minY, width: $0.rect.width, height: $0.rect.height, handle: 0, in_line: true, covered: $0.spoiler) }
             withExtendedLifetime(tiles) {
@@ -186,7 +182,6 @@ public final class Images {
         Set(themePictures.keys).union(namedArts.keys).forEach { asking($0, false) }
         if session == loom_image_session() {
             handles.values.forEach(close)
-            for case let symbol? in symbols.values { loom_image_symbol_close(symbol.id) }
         }
     }
 
@@ -280,7 +275,6 @@ public final class Images {
             leaving.insert(name)
             guard let art = arts.removeValue(forKey: name) else { continue }
             notes[name] = Note(art, frame: frame)
-            generation += 1
         }
         letGoUnlessDrawn()
     }
@@ -328,7 +322,6 @@ public final class Images {
         Set(themePictures.keys).union(namedArts.keys).forEach(drop)
         registrationsChanged()
         (iconSet, themed, self.named, arts, notes, leaving) = (icons, pictures, named, [:], [:], [])
-        generation += 1
     }
 
     private func themePicture(_ name: String) -> Art? {
@@ -355,7 +348,7 @@ public final class Images {
     private func load(_ name: String) -> Art? {
         if let file = lookup(name) { return .bitmap(open(file), scale: 1) }
         guard let (file, entry) = icon(name) else { return nil }
-        guard file.pathExtension.lowercased() == "svg" else { return .bitmap(open(file), scale: bitmapScale) }
+        guard file.pathExtension.lowercased() == "svg" else { return .bitmap(open(file), scale: 2) }
         do {
             return .vector(try LoomSVG.compile(String(contentsOf: file, encoding: .utf8)).vector, entry)
         } catch {
@@ -397,10 +390,8 @@ public final class Images {
         return asked?.handles == true
     }
 
-    static func hostMode(_ mode: String) -> String { mode.isEmpty ? "fill" : mode }
-
     func hosted(_ name: String, _ size: CGSize, mode: String) -> HostPicture? {
-        hostMode = Images.hostMode(mode)
+        hostMode = mode.isEmpty ? "fill" : mode
         defer { hostMode = "fill" }
         return host?(name, size)
     }

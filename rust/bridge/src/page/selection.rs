@@ -704,16 +704,17 @@ impl LivePage {
         if shift && self.selection.as_ref().is_some_and(|selection| selection.joins && !selection.is_empty()) {
             self.reach_point(point);
             let selection = self.selection.as_mut()?;
-            selection.press = None;
+            (selection.press, selection.dragged) = (Some(point), false);
             return self.selection.take();
         }
         if shift && let Some(mut selection) = self.selection.take()
             && (!selection.range.is_empty() || spot.as_ref().is_some_and(|h| h.instance == selection.spot.instance))
         {
+            (selection.anchor, selection.unit) = (selection.range.clone(), CHARACTER);
             if let Some(local) = self.page.text_point(point, selection.spot.instance) {
                 selection.extend(local, true);
             }
-            selection.press = None;
+            (selection.press, selection.dragged) = (Some(point), false);
             return Some(selection);
         }
         let spot = spot?;
@@ -721,12 +722,13 @@ impl LivePage {
         let (_, way) = selectable(&snap, spot.instance)?;
         let unit = find_text::unit(clicks as isize, way == Way::Whole);
         let p = spot.point;
+        let own = if unit == WORD { self.metrics.own_link(&spot, snap.session) } else { None };
         let mut selection = Selection { press: Some(point), ..Selection::new(spot, unit, self.display_link, &snap, &self.metrics)? };
         let (top, height) = selection.place(&snap, &self.metrics)?;
         if !selection.covers(p, top, height) { return None }
         let at = selection.offset(selection.line(p)?, p.x, unit != CHARACTER);
         let link = if unit == WORD {
-            selection.link_range(&snap, at)
+            own.unwrap_or_else(|| selection.link_range(&snap, at))
         } else { None };
         selection.anchor = link.unwrap_or_else(|| selection.span(at));
         selection.range = selection.anchor.clone();
@@ -782,6 +784,7 @@ impl LivePage {
             clicks => find_text::unit(clicks as isize, whole == Some(Way::Whole)),
         };
         let spot = snap.layout.text_spot(snap.session, instance, point).ok()??;
+        let own = if mode > 0 && unit == WORD && matches!(given, Input::Null) { self.metrics.own_link(&spot, snap.session).flatten() } else { None };
         let mut s = Selection::new(spot, unit, false, &snap, &self.metrics)?;
         let (top, height) = if matches!(letters, Input::Null) {
             s.place(&snap, &self.metrics)?
@@ -822,12 +825,32 @@ impl LivePage {
         let covered = s.covers(point, top, height);
         if mode != LOOK && !covered { return None }
         let at = s.offset(s.line(point)?, point.x, unit != CHARACTER);
-        s.anchor = given.filter(|_| unit == WORD).unwrap_or_else(|| s.span(at));
+        s.anchor = given.filter(|_| unit == WORD).or(own).unwrap_or_else(|| s.span(at));
         s.range = s.anchor.clone();
         s.press = Some(point);
         let answer = s.answer(covered);
         if mode != LOOK { self.selection = Some(s); }
         answer
+    }
+
+    pub(super) fn text_at(&mut self, way: Input<'_>, x: Input<'_>, y: Input<'_>) -> Option<Vec<u8>> {
+        let id = super::row_ways::rows(&self.page, &[way])?.pop()??;
+        let point = Point { x: number(x)?, y: number(y)? };
+        let snap = self.page.snapshot().ok()?;
+        let instance = snap.layout.mounted_instance(id)?;
+        let found = self.metrics.own_point(&snap.layout.text_spot(snap.session, instance, point).ok()??, snap.session)??;
+        let has_links = loom_runtime::access::has_links(snap.session, snap.layout, instance).ok()?;
+        let facts = [found.is_on_letters, found.is_inside, found.press == Some(super::TextPress::Hidden), has_links, found.touches_spoiler];
+        let mut w = Writer(Vec::new());
+        w.string(&found.text)?;
+        w.byte(facts.iter().enumerate().map(|(bit, &is_so)| u8::from(is_so) << bit).sum())?;
+        if let (Some(super::TextPress::Link(target)), Some(link)) = (found.press, found.link) {
+            w.string(&target)?;
+            w.string(&link.title)?;
+            (w.count(link.bytes.start)?, w.count(link.bytes.end)?);
+            w.floats(&[link.frame.x, link.frame.y, link.frame.width, link.frame.height])?;
+        }
+        Some(w.0)
     }
 
     pub(super) fn mark_asked(&mut self, id: InstanceId, mark: MarkedText, rects: Vec<Frame>) -> Option<()> {

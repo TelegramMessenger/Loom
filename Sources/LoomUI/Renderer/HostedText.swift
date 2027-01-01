@@ -16,15 +16,6 @@ public final class HostedText {
     typealias Tile = (picture: FlightPicture, frame: CGRect)
     typealias Tiles = (_ visible: CGRect, _ scale: Double, _ ink: Ink) -> [Tile]?
 
-    struct Placed: SelectableText {
-        let hosted: HostedText
-        let origin: CGPoint
-
-        var text: String { hosted.text }
-        var area: CGRect { CGRect(origin: origin, size: hosted.size) }
-        func span(of link: Mark) -> Range<Int> { link.start..<link.end }
-    }
-
     struct Action {
         let id: String
         let payload: Value
@@ -52,7 +43,7 @@ public final class HostedText {
     let splitsLetters: Bool
     let steps: [Step]
     private let editor: LoomHostTextLayout.Editor?
-    let tiles: Tiles?, pictureTiles: Tiles
+    let tiles: Tiles?
     let links: [(text: String, target: String, range: Range<Int>, frames: [CGRect])]
     let actions: [Action]
     let spoilers: [CGRect], spoilerInk: Ink?
@@ -83,11 +74,12 @@ public final class HostedText {
                 }
             }
         }
-        let pictures = LoomHostTextTiles(layout) { FlightPicture($0) }
-        pictureTiles = { visible, scale, ink in
-            pictures.tiles(in: visible, scale: CGFloat(scale), color: .loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a))
+        if layout.splitsLetters || layout.decoration == nil && layout.backgroundFills.isEmpty && layout.fills.isEmpty && layout.lineFills.allSatisfy(\.isEmpty) {
+            tiles = nil
+        } else {
+            let pictures = LoomHostTextTiles(layout) { FlightPicture($0) }
+            tiles = { pictures.tiles(in: $0, scale: CGFloat($1), color: .loomSRGB(red: $2.r, green: $2.g, blue: $2.b, alpha: $2.a)) }
         }
-        tiles = layout.splitsLetters || layout.decoration == nil && layout.backgroundFills.isEmpty && layout.fills.isEmpty && layout.lineFills.allSatisfy(\.isEmpty) ? nil : pictureTiles
         let drawn = layout.frames(of: layout.links.map(\.range) + layout.actions.compactMap(\.range))
         links = zip(layout.links, drawn).compactMap { link, frames in
             guard let range = string.bytes(link.range) else { return nil }
@@ -149,10 +141,16 @@ public final class HostedText {
                                                    height: e.frame.height - s.padding.top - s.padding.bottom))
     }
 
-    func marks(at point: CGPoint, slop: CGFloat) -> [Mark] {
-        func holds(_ rect: CGRect) -> Bool { rect.insetBy(dx: 0, dy: -slop).contains(point) }
-        return links.filter { $0.frames.contains(where: holds) }.map { Mark(start: $0.range.lowerBound, end: $0.range.upperBound, link: $0.target) }
-            + (spoilers.contains(where: holds) ? [Mark(start: 0, end: 0, spoiler: true, shown: 0)] : [])
+    func linkFrame(_ frames: [CGRect], in e: Element) -> CGRect {
+        let origin = origin(in: e)
+        return frames.reduce(CGRect.null) { $0.union($1) }.offsetBy(dx: origin.x, dy: origin.y)
+    }
+
+    func text(at p: CGPoint, in e: Element) -> PointedText {
+        let origin = origin(in: e), p = CGPoint(x: p.x - origin.x, y: p.y - origin.y)
+        let link = links.first { $0.frames.contains { $0.insetBy(dx: 0, dy: -1).contains(p) } }
+        return PointedText(text: text, isInside: p.x >= 0 && p.y >= 0 && p.x <= size.width && p.y <= size.height, isConcealed: spoilers.contains { $0.contains(p) },
+                           touchesSpoiler: spoilers.contains { $0.insetBy(dx: 0, dy: -1).contains(p) }, link: link.map { ($0.target, nil, $0.range, linkFrame($0.frames, in: e)) })
     }
 }
 

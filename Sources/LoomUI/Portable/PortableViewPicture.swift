@@ -38,7 +38,7 @@ extension LoomView {
 
 private extension Element {
     var showsItsPictureUnchanged: Bool {
-        kind == .image && style.checkmark.isEmpty && style.tint == nil && style.hoverTint == nil && style.hoverImage.isEmpty && style.pressTint == nil && style.pressImage.isEmpty
+        kind == .image && style.checkmark.isEmpty && style.tint == nil && !style.hasStateLook
             && !style.linearGray && LoomImageTransform.nine(style.contentMode) == nil
     }
 }
@@ -113,8 +113,8 @@ private struct LoomViewPicture {
     }
 
     private mutating func draw(_ layer: SimpleLayer, at origin: CGPoint, clip: CGRect, opacity: Double) {
-        let area = LoomLayerRaster.area(layer, scale: drawing.scale, visible: clip.offsetBy(dx: -origin.x, dy: -origin.y))
-        guard let flat = LoomLayerRaster.flattened(layer, area: area, scale: drawing.scale, forCapture: true) else { return }
+        let area = LoomLayerRaster.measure(layer, scale: drawing.scale, visible: clip.offsetBy(dx: -origin.x, dy: -origin.y)).frame.rect
+        guard !area.isEmpty, let flat = LoomLayerRaster.flattened(layer, area: area, scale: drawing.scale, forCapture: true) else { return }
         draw(flat.image, tint: nil, in: flat.frame.offsetBy(dx: origin.x, dy: origin.y), clip: clip, opacity)
     }
 

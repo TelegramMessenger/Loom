@@ -467,6 +467,17 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         return selection(e, [.double(Double(p.x - origin.x)), .double(Double(p.y - origin.y))]) != nil
     }
 
+    func text(_ e: Element, at p: CGPoint = .zero) -> PointedText? {
+        if let hosted = (runtime.delegate as? Screen)?.type.hosted(e) { return hosted.text(at: p, in: e) }
+        guard let way = path(e), var reply = observe([.string("textAt"), .list(way), .double(Double(p.x)), .double(Double(p.y))]),
+              let text = reply.text(), let facts = reply.byte() else { return nil }
+        var found = PointedText(text: text, isOnLetters: facts & 1 != 0, isInside: facts & 2 != 0, isConcealed: facts & 4 != 0, hasLinks: facts & 8 != 0, touchesSpoiler: facts & 16 != 0)
+        if let target = reply.text(), let header = reply.text(), let start = reply.count(), let end = reply.count(), let frame = reply.rect() {
+            found.link = (target, start < end ? nil : header, start < end ? start..<end : nil, frame)
+        }
+        return found
+    }
+
     var selectedText: String? { var reply = observe([.string("selectionCopy")]); return reply?.text() }
 
     func selection(_ e: Element, _ ask: [Value] = []) -> (text: TextSelection, isCovered: Bool)? {
@@ -579,7 +590,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         !element.style.body.isNull && path(element).flatMap { observe([.string("bodyHidden"), .list($0)]) }?.firstFlag == true
     }
     func camera(of container: Element) -> Affine? {
-        guard !container.style.physics.isNull, let way = path(container), var r = observe([.string("bodyCamera"), .list(way)]),
+        guard container.style.hasPhysics, let way = path(container), var r = observe([.string("bodyCamera"), .list(way)]),
               let x = r.double(), let y = r.double(), let zoom = r.double() else { return nil }
         return Affine(a: zoom, d: zoom, tx: x, ty: y)
     }
@@ -803,7 +814,7 @@ final class RustHostedPage: ElementBodies, HostTextCache {
     @discardableResult
     func readMotion(turnedAt time: Double? = nil, hover: Bool = false) -> Bool {
         (lastScroll, glideOwner) = (nil, nil)
-        guard let page, let bytes = try? page.use({ loom_page_motion($0) }).bytes(), let motion = LoomRustScroll.read(motion: bytes) else { framesCurrent = false; return false }
+        guard let motion = page?.motion else { framesCurrent = false; return false }
         framesCurrent = framesCurrent && !isMoving && (hover || frameRevision == motion.revision && motion.flags & 17 == 0)
         frameRevision = motion.revision
         let runtime = session
@@ -912,7 +923,7 @@ extension Screen {
         if let selection = painter.selection {
             if runtime.hasPendingChanges { _ = runtime.flush() }
             painter.selection = selection.element.flatMap { e in
-                fieldIsVisible(e) ? held.selection(e).flatMap { $0.text.text.utf8.elementsEqual(type.selectable(e).text.utf8) ? $0.text : nil } : nil
+                fieldIsVisible(e) ? held.selection(e).flatMap { type.hosted(e)?.text.utf8.elementsEqual($0.text.text.utf8) != false ? $0.text : nil } : nil
             }
         }
         guard held.mark(painter.selection, painter.selectionInk(of:), type.hosted) else { return failure("marked text") }

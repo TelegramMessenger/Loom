@@ -278,10 +278,6 @@ crate::border! {
     answer loom_editor_frames = crate::text_editor::frames;
 }
 
-crate::border! {
-    fill loom_cli_run = crate::language_server::run;
-}
-
 use loom_wire_bytes::sha256;
 
 #[unsafe(no_mangle)]
@@ -2743,38 +2739,6 @@ mod page_tests {
         assert!(loom_bridge_free(page.id));
         refused(ask(&scope), 3);
         refused(step(&cfg), 3);
-    }
-
-    #[test]
-    fn host_observations_share_the_frame_revision_and_preserve_page_state() {
-        let doc = document();
-        let cfg = packet(list(&[]), list(&[list(&[int(0), int(40)])]));
-        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
-        let observe = |slots: &[Vec<u8>]| {
-            let mut request = b"LPI1".to_vec();
-            request.extend(list(&[vec![2], list(slots)]));
-            loom_page_observe(page.id, request.as_ptr(), request.len())
-        };
-        let read = || {
-            let ans = observe(&[int(0)]);
-            assert_eq!(ans.state, DONE);
-            let mut data = vec![0; ans.length];
-            assert!(loom_bridge_read(ans.id, data.as_mut_ptr(), data.len()));
-            assert!(loom_bridge_free(ans.id));
-            data
-        };
-        let first = read();
-        assert!(first.starts_with(b"LPO1"));
-        assert!(first.ends_with(&int(40)));
-        assert_eq!(observe(&[int(-1)]).state, REFUSED);
-        assert_eq!(read(), first);
-        let update = packet(list(&[list(&[int(0), int(0), int(51)])]), list(&[]));
-        frame(crate::page::step(page.id, Some(&update), crate::page::Output::Display));
-        let next = read();
-        assert!(next.ends_with(&int(51)));
-        assert_ne!(first[4..12], next[4..12]);
-        assert!(loom_bridge_free(page.id));
-        assert_eq!(observe(&[]).state, REFUSED);
     }
 
     #[test]

@@ -249,7 +249,7 @@ struct FilteredControl {
 
 #[derive(Clone, Copy)]
 enum ControlEntry {
-    Static(StaticControl),
+    Static(u32),
     Filtered(FilteredControl),
 }
 
@@ -258,6 +258,7 @@ struct ControlTemplates {
     doc_tag: (u64, bool),
     slots: TemplateSlots,
     entries: Vec<ControlEntry>,
+    fixed: Vec<StaticControl>,
     plain: Vec<(PlainShape, u32)>,
     indices: Vec<u16>,
 }
@@ -268,6 +269,7 @@ impl ControlTemplates {
             self.doc_tag = tag;
             self.slots.clear();
             self.entries.clear();
+            self.fixed.clear();
             self.plain.clear();
             self.indices.clear();
         }
@@ -459,7 +461,8 @@ fn build_control_template(
         target.is_text = element_kind == Element::Text;
         target.declines_focus |= element_kind == Element::ColorPicker;
         templates.indices.truncate(start);
-        ControlEntry::Static(StaticControl {
+        let index = templates.fixed.len() as u32;
+        templates.fixed.push(StaticControl {
             kind: element_kind,
             prop_count: doc_props.len() as u16,
             node,
@@ -468,7 +471,8 @@ fn build_control_template(
             z,
             mirrored_if_rtl,
             has_id_prop,
-        })
+        });
+        ControlEntry::Static(index)
     } else {
         let len = (templates.indices.len() - start) as u16;
         ControlEntry::Filtered(FilteredControl {
@@ -1621,8 +1625,12 @@ impl ControlPage {
             } else {
                 None
             };
-            let (mut node, mut focus, has_id_prop) = match entry {
-                Some(ControlEntry::Static(tpl))
+            let fixed = match entry {
+                Some(ControlEntry::Static(at)) => self.templates.fixed.get(at as usize),
+                _ => None,
+            };
+            let (mut node, mut focus, has_id_prop) = match fixed {
+                Some(tpl)
                     if tpl.kind == n.kind && tpl.prop_count as usize == props.len() =>
                 {
                     let mut node = tpl.node;
@@ -1638,7 +1646,7 @@ impl ControlPage {
                     }
                     (node, tpl.focus, tpl.has_id_prop)
                 }
-                other => {
+                _ => {
                     let mut node = HitNode {
                         frame: n.frame,
                         parent: item.parent,
@@ -1726,7 +1734,7 @@ impl ControlPage {
                         allows: &mut self.allows,
                         embed_states: &mut self.embed_states,
                     };
-                    let (z, has_id_prop) = match other {
+                    let (z, has_id_prop) = match entry {
                         Some(ControlEntry::Filtered(tpl))
                             if tpl.kind == n.kind && tpl.prop_count as usize == props.len() =>
                         {
@@ -2803,6 +2811,17 @@ impl ControlPage {
 
     fn drawn_part(&self, instance: u32, part: Frame) -> Option<Frame> {
         self.slid_part(instance, part, None)
+    }
+
+    pub(crate) fn drawn_inset_frame(&self, instance: u32, insets: crate::layout::box_model::Insets) -> Option<Frame> {
+        let f = self.nodes.get(instance as usize)?.frame;
+        let frame = Frame {
+            x: f.x + insets.leading,
+            y: f.y + insets.top,
+            width: (f.width - insets.horizontal()).max(0.),
+            height: (f.height - insets.vertical()).max(0.),
+        };
+        self.drawn_part(instance, frame)
     }
 
     fn slid_part(&self, instance: u32, part: Frame, slide: Option<crate::page::Scroll>) -> Option<Frame> {
@@ -4978,9 +4997,20 @@ mod tests {
         assert_ne!(add(&mut templates, Element::Rect, &[48]), rect);
         assert_ne!(add(&mut templates, Element::Rect, &[58]), rect);
         assert_eq!(templates.entries.len(), 5);
+        assert_eq!(templates.fixed.len(), 5);
+        for _ in 0..128 {
+            let slot = add(&mut templates, Element::Scroll, &[58]);
+            assert!(matches!(templates.entries[slot as usize - 1], ControlEntry::Filtered(_)));
+        }
+        assert_eq!(templates.fixed.len(), 5);
+        assert_eq!(add(&mut templates, Element::Rect, &[1]), rect);
+        assert!(size_of::<ControlEntry>() <= 16);
         templates.sync((1, false));
-        assert_eq!(add(&mut templates, Element::Rect, &[1]), 1);
-        assert_eq!(templates.entries.len(), 1);
+        assert!(templates.fixed.is_empty());
+        assert_eq!(add(&mut templates, Element::Scroll, &[]), 1);
+        assert_eq!(add(&mut templates, Element::Rect, &[1]), 2);
+        assert_eq!(templates.fixed.len(), 1);
+        assert!(matches!(templates.entries[1], ControlEntry::Static(0)));
     }
 
     #[test]
@@ -5498,6 +5528,24 @@ mod tests {
             .to_vec();
         assert_eq!(changes, [Change::Consumed]);
         assert!(!page.row_flights[0].controls().0.run.motion.wants_open());
+    }
+
+    #[test]
+    fn elastic_policy_reads_bools_and_edge_names() {
+        let constants = crate::binary::Constants::default();
+        let mut arena = crate::values::Arena::default();
+        let [off, leading, bottom] = ["off", "leading", "bottom"].map(|s| arena.push_text(s).unwrap());
+        let values = Values { constants: &constants, arena: &arena };
+        for (value, expected) in [
+            (Value::Bool(false), (false, false)),
+            (Value::Bool(true), (true, true)),
+            (off, (false, false)),
+            (leading, (true, false)),
+            (bottom, (false, true)),
+            (Value::Null, (true, true)),
+        ] {
+            assert_eq!(elastic_policy(values, value).unwrap(), expected);
+        }
     }
 }
 
