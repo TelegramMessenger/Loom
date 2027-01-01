@@ -47,7 +47,7 @@ pub use interaction::{TypingHost, set_dictionary, set_typing_host};
 pub(crate) mod library;
 pub use library::{
     PageFonts, PageStyle, PageText, PageTexts, letters_arrived, letters_measured, page_fonts,
-    PageLetter, PageLetters, PageLine, PageSpots, set_page_spots, set_page_texts, set_text_queries,
+    PageLetter, PageLetters, PageLine, PagePoint, PageSpots, PointedLink, set_page_spots, set_page_texts, set_text_queries,
 };
 mod list_moves;
 mod measurements;
@@ -1338,6 +1338,17 @@ impl Measurements {
         Some((spots.press)(host, spot.clone(), session))
     }
 
+    fn own_point(&self, spot: &TextSpot, session: &Session<'_>) -> Option<Option<PagePoint>> {
+        let host = self.hosted.as_ref()?;
+        let (spots, _fonts) = host.own_spots(host.measures(spot.instance, session))?;
+        Some((spots.point)(host, spot.clone(), session))
+    }
+
+    fn own_link(&self, spot: &TextSpot, session: &Session<'_>) -> Option<Option<std::ops::Range<usize>>> {
+        let found = self.own_point(spot, session)?;
+        Some(found.and_then(|found| found.link).map(|link| link.bytes).filter(|bytes| !bytes.is_empty()))
+    }
+
     fn covered(&mut self, spot: &TextSpot, session: &Session<'_>) -> bool {
         if spot.uncovered > 0. || spot.spans == Value::Null && !spot.text.contains("||") {
             return false;
@@ -1369,29 +1380,6 @@ impl TextHost for Measurements {
 
     fn opening_scene(&mut self, session: &Session<'_>, instance: usize, frame: loom_runtime::model::Frame) -> Option<std::sync::Arc<dyn loom_runtime::host::SceneHost>> {
         loom_render::scene_pictures::opening_scene(session, instance, frame)
-    }
-
-    fn projected_leaf(&mut self, session: &Session<'_>, instance: u32, frame: loom_runtime::model::Frame, text: Option<(f64, bool)>) -> Option<Size> {
-        let host = self.hosted.as_mut()?;
-        let item = session.instances().get(instance as usize)?;
-        if text.is_some() && host.measures(instance, session) { return None; }
-        host.reset_scratch();
-        host.scratch.extend_from_slice(&instance.to_le_bytes());
-        host.scratch.extend_from_slice(&item.node.0.to_le_bytes());
-        let row = std::iter::successors(Some(item), |item| session.instances().get(item.parent? as usize))
-            .find_map(|item| item.row_index);
-        host.scratch.extend_from_slice(&row.unwrap_or(u32::MAX).to_le_bytes());
-        let (operation, width) = match text {
-            Some((width, breaks)) => (if breaks { 0 } else { 3 }, width),
-            None => (1, 0.),
-        };
-        host.scratch.push(operation);
-        for value in [frame.x, frame.y, frame.width, frame.height, width] {
-            host.scratch.extend_from_slice(&value.to_le_bytes());
-        }
-        let ([w, h], broke, _) = host.asker.ask_with(host::PROJECTED_LEAF, &mut host.scratch, input::text_size)?;
-        if text.is_some() { host.last_broke = Some((item.identity, broke)); }
-        Some(Size { width: w, height: h })
     }
 
     fn pointer_action(&self) -> Option<&loom_runtime::controls::text_actions::TextActionHit> {
@@ -3129,22 +3117,7 @@ pub(crate) fn observe(id: u64, request: Option<&[u8]>) -> LoomBridgeAnswer {
                     _ => None,
                 };
             }
-            let &[Input::Bool(metadata), slots] = request else {
-                return queries::answer(id, live, request, reason);
-            };
-            let slots = list(slots)?;
-            let snapshot = live.page.snapshot().ok()?;
-            let session = snapshot.session;
-            let values = session.values();
-            let mut w = frame::Writer(b"LPO1".to_vec());
-            w.put(&snapshot.revision.to_le_bytes())?;
-            let meta = metadata.then_some(session.document().meta).flatten();
-            w.value(values, meta.unwrap_or(loom_runtime::model::Value::Null), 0)?;
-            w.count(slots.len())?;
-            for &slot in slots {
-                w.value(values, *session.state().get(integer::<usize>(slot)?)?, 0)?;
-            }
-            Some(w.0)
+            queries::answer(id, live, request, reason)
         })
     })
 }
@@ -3923,11 +3896,12 @@ fn compile_plan_returns_a_page_document() {
     assert_eq!(compile_plan(5, b"test"), crate::REFUSED_ANSWER);
     assert_eq!(compile_plan(4, b"teststate ="), crate::REFUSED_ANSWER);
     assert_eq!(compile_plan(4, b"test"), crate::REFUSED_ANSWER);
+    assert_eq!(compile_plan(6, b"notice"), crate::REFUSED_ANSWER);
 }
 
 #[test]
 fn bundled_layout_plans_open_as_pages() {
-    assert_eq!(LAYOUT_PLANS.len(), 9);
+    assert_eq!(LAYOUT_PLANS.len(), 12);
     for &(name, expected) in LAYOUT_PLANS {
         let length = name.len() as u64;
         let refused = compile_plan(length - 1, name.as_bytes());
@@ -3936,9 +3910,16 @@ fn bundled_layout_plans_open_as_pages() {
         let bytes = find::<Vec<u8>>(answer.id).unwrap();
         assert!(crate::free(answer.id));
         assert_eq!(bytes.as_slice(), expected, "{name}");
-        let opened = open(Some(&bytes), 2, Some(&motion_tests::packet(None, None)));
-        assert_eq!(opened.state, crate::DONE, "{name}");
-        assert!(crate::free(opened.id));
+        let config = motion_tests::packet(None, None);
+        if name.ends_with("Layout") {
+            let opened = open(Some(&bytes), 2, Some(&config));
+            assert_eq!(opened.state, crate::DONE, "{name}");
+            assert!(crate::free(opened.id));
+        } else {
+            let asked = requirements(Some(&bytes), 2, Some(&config));
+            assert!(find::<Vec<u8>>(asked.id).unwrap().starts_with(b"LPM1"), "{name}");
+            assert!(crate::free(asked.id));
+        }
     }
 }
 

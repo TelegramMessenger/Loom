@@ -89,16 +89,6 @@ public final class LoomCoreTextBackend {
         self.widthLimit = widthLimit
     }
 
-    public func removeAll() {
-        lock.withLock {
-            layouts.removeAll()
-            previousLayouts.removeAll()
-            widths.removeAll()
-            previousWidths.removeAll()
-            layoutCost = 0
-        }
-    }
-
     public func width(_ text: String, font: FontSpec, trailingWhitespace: Bool, palette: LoomTheme) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let key = WidthKey(text: text, font: font, trailingWhitespace: trailingWhitespace, palette: palette.identity,
@@ -441,14 +431,6 @@ public final class LoomCoreTextBackend {
                                spoilerColor: spoilerColor, emojis: emojis, lineFills: lineFills, onSpoilerReveal: onSpoilerReveal)
         }
 
-        public func paragraph(width: CGFloat, lineLimit: Int? = nil, truncationReserve: CGFloat = 0, topLeadingCutout: CGSize? = nil) -> TextSystem.AttributedParagraphShape {
-            TextSystem.shapeAttributedParagraph(self, width: width, lineLimit: lineLimit, truncationReserve: truncationReserve, topLeadingCutout: topLeadingCutout)
-        }
-
-        public func ellipsis(font: LoomFont, color: LoomColor) -> LoomShapedLine {
-            LoomCoreTextBackend.line("…", font: font, ink: color)
-        }
-
         func removingStrikethrough() -> Self {
             #if LOOM_PORTABLE && !canImport(CoreText)
             var copy = source
@@ -494,38 +476,24 @@ public final class LoomCoreTextBackend {
         }
 
         public var numberOfLines: Int { lines.count }
-
-        public var firstLine: (line: LoomShapedLine, frame: CGRect)? {
-            guard let line = lines.first, let origin = origins.first else { return nil }
-            return (line, CGRect(x: 0, y: origin.y, width: ceil(LoomTypesetter.lineWidth(line)), height: lineHeight))
-        }
-
-        public var firstLineWidth: CGFloat { firstLine?.frame.width ?? 0 }
-
-        public func penOffset(_ line: LoomShapedLine, width: CGFloat) -> CGFloat {
-            line.pen(flush: alignment == .center ? 0.5 : 0, width: width)
-        }
     }
 }
 
+#if !LOOM_PORTABLE || canImport(CoreText)
 extension LoomCoreTextBackend.Label: LoomParagraphText {
+    public func ellipsis(font: LoomFont, color: LoomColor) -> LoomShapedLine {
+        LoomCoreTextBackend.line("…", font: font, ink: color)
+    }
+
     public func layParagraph(ask: LoomLabelAsk, options: LoomBlockOptions, blocks: [LoomLayoutBlock],
                              mark: (_ at: Int) -> LoomShapedLine) -> LoomParagraphFlow? {
-        #if LOOM_PORTABLE && !canImport(CoreText)
-        return paragraphText.layParagraph(ask: ask, options: options, blocks: blocks, mark: mark)
-        #else
         guard let laid = LoomTypesetter.Breaker(storage, offset: 100).lay(ask, options: [options], blocks: blocks,
                                                                           makeMark: { at, _ in mark(at) }) else { return nil }
         let rows = zip(laid.lines, laid.rows).map { line, row in
             LoomParagraphFlow.Row(line: line, location: row.location, length: row.length, x: CGFloat(row.x), y: CGFloat(row.y), boxed: row.boxed)
         }
-        return LoomParagraphFlow(rows: rows, boxes: laid.boxes, width: CGFloat(laid.found.width), turnedWidth: CGFloat(laid.found.turnedWidth),
-                                 height: CGFloat(laid.found.height), boxWidth: CGFloat(laid.found.boxWidth), truncated: laid.found.truncated)
-        #endif
-    }
-
-    public func foregroundColor(at location: Int, effectiveRange: inout NSRange) -> LoomColor? {
-        LoomCoreTextBackend.storedColor(storage.attribute(LoomCoreTextBackend.storedColorKey, at: location, effectiveRange: &effectiveRange))
+        return LoomParagraphFlow(rows: rows, boxes: laid.boxes, width: CGFloat(laid.found.width), height: CGFloat(laid.found.height),
+                                 boxWidth: CGFloat(laid.found.boxWidth), truncated: laid.found.truncated)
     }
 
     public func forEachDecorationRun(in range: NSRange, _ body: (NSRange, LoomDecorationRun) -> Void) {
@@ -535,6 +503,7 @@ extension LoomCoreTextBackend.Label: LoomParagraphText {
         }
     }
 }
+#endif
 
 extension LoomCoreTextBackend.Label.Span {
     func fields(fallback: LoomColor?, usesDefault: Bool) -> [NSAttributedString.Key: Any] {

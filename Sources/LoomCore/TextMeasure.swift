@@ -195,8 +195,8 @@ public enum LoomTextMeasure {
         let monospaced: Bool, digits: Bool, explicitWeight: Bool, explicitSize: Bool
 
         init?(_ input: inout LoomRustReader) {
-            guard let flags = input.byte(), let size = input.double(), let kern = input.double(), let weight = input.utf8(), let design = input.utf8(),
-                  let features = input.utf8(), let name = input.utf8(), let style = input.utf8() else { return nil }
+            guard let flags = input.byte(), let size = input.double(), let kern = input.double(), let weight = input.text(), let design = input.text(),
+                  let features = input.text(), let name = input.text(), let style = input.text() else { return nil }
             (self.size, self.kern, self.weight, self.design, self.features, self.name, self.style) = (size, kern, weight, design, features, name, style)
             (monospaced, digits, explicitWeight, explicitSize) = (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0, flags & 8 != 0)
         }
@@ -221,7 +221,7 @@ public enum LoomTextMeasure {
             let data = LoomRustPacket(.list([.string(name)] + args), compact: true).bytes
             var input = LoomRustReader((try? loom_text_question(LoomRichMarkdown.search, data, data.count).bytes()) ?? [])
             guard let width = input.double(), let scale = input.double(), let limit = input.integer(8), let cut = input.byte(),
-                  let runs = input.items(minimum: 41, { input in input.utf8().flatMap { text in FontKey(&input).map { (text: text, font: $0) } } }) else { return nil }
+                  let runs = input.items(minimum: 41, { input in input.text().flatMap { text in FontKey(&input).map { (text: text, font: $0) } } }) else { return nil }
             (self.width, self.scale, self.runs) = (width, scale, runs)
             lineLimit = limit == 0 ? nil : Int(limit)
             truncation = cut == 1 ? .middle : cut == 2 ? .start : .end
@@ -380,20 +380,16 @@ public enum LoomTextMeasure {
         guard let question = Question("text.lines", [source, font, maxWidth ?? .null]) else { return .null }
         let string = question.words(nil)
         guard string.length > 0, let base = string.font else { return .list([]) }
-        let baseline = Double(LoomTextBaseline.first(base))
-        let breaker = LoomTypesetter.Breaker(string.bridged), characters = string.string as NSString
-        var lines: [Value] = []
-        var start = 0
-        while start < string.length {
-            let count = breaker.count(at: start, width: question.width)
-            let line = breaker.line(at: start, count: count)
-            let ink = line.imageBounds
+        var ask = LoomLabelAsk()
+        (ask.length, ask.width, ask.cutsOnlyWhenTextRemains) = (-1, Double(question.width), true)
+        guard let laid = LoomTypesetter.Breaker(string.bridged).lay(ask, onlyLines: true) else { return .null }
+        let baseline = Double(LoomTextBaseline.first(base)), characters = string.string as NSString
+        return .list(laid.lines.map { line -> Value in
+            let range = line.characterRange, ink = line.imageBounds
             let rect = ink.isNull ? nil : CGRect(x: ink.minX, y: -ink.maxY, width: ink.width, height: ink.height)
-            lines.append(lineValue(text: characters.substring(with: NSRange(location: start, length: count)), index: start, length: count,
-                                   width: Double(LoomTypesetter.lineWidth(line)), baseline: baseline, ink: rect))
-            start += count
-        }
-        return .list(lines)
+            return lineValue(text: characters.substring(with: range), index: range.location, length: range.length,
+                             width: Double(LoomTypesetter.lineWidth(line)), baseline: baseline, ink: rect)
+        })
     }
 
     static func ink(_ text: String, font: Value, scale: Value) -> Value {
