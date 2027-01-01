@@ -87,8 +87,8 @@ final class SearchClickStageTests: FieldClickStageTestCase {
         let (view, page) = try showFields(#"""
         Rect().frame(width: 100, height: 40).pressScale(0.5).onTap {}.id("key")
         """#)
-        let key = try XCTUnwrap(view.element(id: "key")), point = CGPoint(x: 50, y: 20)
-        func drawn() -> [UInt8]? { page.picture(of: key, scale: 1)?.pixels }
+        let point = CGPoint(x: 50, y: 20)
+        func drawn() -> [UInt8]? { page.picture(of: view.runtime.root, scale: 1)?.pixels }
         let rest = drawn(), host = TestRenderWindow(), shown = RenderWindows.current
         XCTAssertNotNil(rest)
         RenderWindows.current = host

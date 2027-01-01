@@ -173,6 +173,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             runtime.root.forEachInSubtree { e in if e.kind == .tokenField, e.textLayout is TokenList { type.tokens(e).presented() } }
         }
         bindPrivateText(time)
+        endStoppedInput()
         if let page = hostedPage { checkSpelling(page) }
         if document.uses(.physics) { painter.bodies = hostedPage }
         if document.uses(.pointerTransform) { hostTilt([]) }
@@ -342,6 +343,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if runtime.hasPendingChanges { hostingView?.hostIsBehind = true }
         if !runtime.lazyForEaches.isEmpty { keepElements() }
         hostedPage.wake { _ = layout(in: shownSize) }
+        endStoppedInput()
     }
 
     public func wakeForReading() { if frameRoot?.drawing != true || !usesWheelFrames || runtime.hasPendingChanges { wakeHostedPage() } }
@@ -523,7 +525,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var hoveredRows = 0
     var drawnPlaces: (Int, Int, Int?, Bool) = (0, 0, 0, false)
     var stirred = false
-    private var selectingText = false, selectionGrew = false
+    private var selectingText = false, selectionGrew = false, clearing = false
     private var traced = ""
     private var longPress: (() -> Void)?
     private var pendingRowPress: (() -> Void)?
@@ -1442,7 +1444,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         endGlide()
         releaseBar()
         pressedSpoiler = nil
-        (selectingText, selectionGrew) = (false, false)
+        (selectingText, selectionGrew, clearing) = (false, false, false)
         cancelReorder()
         painter.leftPress = nil
         cancelPressedChild(endsScrub: endsScrub)
@@ -1525,6 +1527,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if startsLook(at: p, modifiers: modifiers) { return resign() }
         pointerPress = nil
         buttonPressCancelled = false
+        clearing = false
         (selectingText, selectionGrew) = (false, false)
         (painter.pressed, painter.leftPress) = (nil, nil)
         gestures.pressedPoint = p
@@ -1558,7 +1561,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         painter.pressed = e
-        if clears(e, at: local) { return }
+        clearing = clears(e, at: local)
+        if clearing { return }
         if Field.takes(e) {
             // A press on a person is the page's own to answer: the field takes the keyboard only once the person is chosen.
             if let hit = token(e, at: local) {
@@ -1642,7 +1646,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if spoiler(at: p) === e { uncover(e) }
             return
         }
-        painter.pressed = nil
+        (painter.pressed, clearing) = (nil, false)
     }
 
     private func offerSelection() {
@@ -2038,6 +2042,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return pressedChild.pointerPinchTarget(kind)
         }
         return activePointerTarget { LoomPinchRule.action(kind, on: $0) != nil }
+    }
+
+    private func endStoppedInput() {
+        if let pressed = painter.pressed, pressed.kind == .button || clearing, pressed.style.disabled || isBusy(pressed) {
+            cancelLongPress()
+            painter.pressed = nil
+            buttonPressCancelled = true
+        }
     }
 
     private func layout(in viewport: CGSize) -> Element {
