@@ -2319,3 +2319,6 @@ fn only_an_app_document_turns_full_screen() {
         .unwrap();
     }
 }
+
+#[cfg(test)]
+mod keys;

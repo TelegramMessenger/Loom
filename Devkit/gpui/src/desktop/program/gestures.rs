@@ -73,6 +73,7 @@ impl Page {
             page.touch([0.; 2], 0, &[Input::Int(control::CANCEL_SCROLL)]);
             page.silence();
         }
+        self.release_held();
     }
 
     fn finger_target(&self, at: [f64; 2], in_scroll: bool) -> touch::LoomHostFingerTarget {

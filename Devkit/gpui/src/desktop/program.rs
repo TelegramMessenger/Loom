@@ -257,6 +257,7 @@ impl Page {
         let view = opening.view;
         let page = Self::new(loom_bridge::open_page(opening)?, view, own, false);
         page.with(|page| page.set_keeps_tooltip(true));
+        page.with(|page| page.set_heeds_focus_calls(true));
         page.tick();
         page.command(&[Input::Text("projectChanges"), Input::List(&[])]);
         page.command(&[Input::Text("resume")]);
