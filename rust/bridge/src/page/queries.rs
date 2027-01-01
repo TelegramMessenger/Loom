@@ -5279,7 +5279,8 @@ VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabl
                     let live = guard.as_mut().unwrap();
                     let surface = super::super::Surface { now: now - 20., ..live.surface };
                     for name in ["follow", "move"].into_iter().take(if call { 2 } else { 0 }) {
-                        let event = super::super::event(Input::List(&turn(name)), &mut std::iter::empty()).unwrap();
+                        let turn = turn(name);
+                        let event = super::super::event(Input::List(&turn), &mut std::iter::empty()).unwrap();
                         super::super::perform(live, surface, &[event], &[], super::super::Output::Advance).unwrap();
                     }
                     super::super::perform(live, surface, &[], &[], super::super::Output::Advance).unwrap();
