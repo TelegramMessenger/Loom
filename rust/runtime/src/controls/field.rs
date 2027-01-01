@@ -269,6 +269,9 @@ impl TextEdit {
     pub(super) fn preedit_replaces_selection(&self) -> bool {
         self.origin.as_ref().is_some_and(|old| old.anchor != old.caret && self.source == Some(old.selection()))
     }
+    pub(super) fn preedit_replaces_text(&self) -> bool {
+        self.origin.is_some() && self.source.as_ref().is_some_and(|source| !source.is_empty())
+    }
     pub fn committed_text(&self) -> &str {
         self.origin.as_ref().map_or(self.text(), |s| &s.text)
     }

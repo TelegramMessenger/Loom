@@ -694,7 +694,7 @@ impl Typing {
                 let edit = &mut self.editor.edit;
                 match navigation(code) {
                     Some("escape") if edit.marked().is_some() => {
-                        if !secure && edit.preedit_replaces_selection() {
+                        if !secure && edit.preedit_replaces_text() {
                             edit.undo();
                         } else {
                             edit.cancel();
