@@ -382,7 +382,9 @@ fn apply_cleaned<'s>(
         if key.is_empty() {
             continue;
         }
-        let lower = if key.bytes().any(|b| b.is_ascii_uppercase() || !b.is_ascii()) {
+        let lower = if !key.starts_with("--")
+            && key.bytes().any(|b| b.is_ascii_uppercase() || !b.is_ascii())
+        {
             Cow::Owned(text::lowercased(&key))
         } else {
             key
@@ -429,6 +431,59 @@ pub(crate) fn apply_inline_style<'a>(
             Cow::Owned(cleaned) => apply_owned(&cleaned, out, warnings),
         },
         Text::Shared(style) => apply_owned(&without_comments(style), out, warnings),
+    }
+}
+
+fn variable<'a>(mut value: &'a str, root: &'a Attributes) -> Option<&'a str> {
+    for _ in 0..MAXIMUM_NESTING {
+        if value.len() > 512 {
+            return None;
+        }
+        let Some(body) = value.strip_prefix("var(") else {
+            return (!value.contains("var(")).then_some(value);
+        };
+        let body = body.strip_suffix(')')?;
+        let (key, fallback) = body.split_once(',').map_or((body, None), |(key, rest)| {
+            (key, Some(rest.trim_ascii()))
+        });
+        let key = key.trim_ascii();
+        if !key.starts_with("--") || key.len() == 2 || !is_name(key) {
+            return None;
+        }
+        value = root.others.get(key).map(AsRef::as_ref).or(fallback)?;
+    }
+    None
+}
+
+pub(crate) fn resolve_root_defaults(tree: &mut [Element], root: usize) {
+    let Some(style) = tree[root].attrs.text(Name::Style) else {
+        return;
+    };
+    if !style.contains("--") || tree.iter().enumerate().any(|(i, e)| {
+        i != root && e.attrs.get(Name::Style).is_some_and(|s| s.contains("--"))
+    }) {
+        return;
+    }
+    let mut defaults = Attributes::default();
+    apply_inline_style(style, &mut defaults, &mut Vec::new());
+    for element in tree {
+        for name in [
+            Name::Fill,
+            Name::Stroke,
+            Name::StrokeWidth,
+            Name::Filter,
+            Name::FontSize,
+        ] {
+            if let Some(raw) = element.attrs.get(name)
+                && raw.starts_with("var(")
+                && let Some(value) = variable(raw, &defaults)
+                && is_valid(name.text(), value)
+                && (!is_paint_property(name.text()) || is_paint(name.text(), value))
+            {
+                let resolved = value.to_string();
+                Rc::make_mut(&mut element.attrs).set(name, resolved);
+            }
+        }
     }
 }
 
