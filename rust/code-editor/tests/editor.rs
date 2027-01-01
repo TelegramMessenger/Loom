@@ -910,3 +910,27 @@ fn the_lines_that_differ_from_the_applied_text_are_marked_after_every_edit() {
     page.insert("y");
     assert_eq!(marks(&page), 0);
 }
+
+#[test]
+fn redo_of_a_line_edit_keeps_the_end_of_the_selection_that_moves() {
+    for (text, at, key) in [("abc\ndef", 7, "up"), ("abc\r\ndef", 8, "up"), ("👍e\u{301}\ndef", 8, "up"), ("abc\ndef", 0, "down")] {
+        for is_comment in [false, true] {
+            let mut page = Page::new(text, at, "loom");
+            page.press(key, &["shift", "cmd"]);
+            if is_comment {
+                page.shortcut(44, &["cmd"], false);
+            } else {
+                page.press("tab", &[]);
+            }
+            let done = (page.text().to_string(), page.editor.typing());
+            page.press("left", &["shift"]);
+            let direct = page.selection();
+            page.shortcut(6, &["cmd"], false);
+            assert_eq!(page.text(), text);
+            page.shortcut(6, &["cmd", "shift"], false);
+            assert_eq!((page.text().to_string(), page.editor.typing()), done);
+            page.press("left", &["shift"]);
+            assert_eq!(page.selection(), direct, "{text:?} {key} {is_comment}");
+        }
+    }
+}

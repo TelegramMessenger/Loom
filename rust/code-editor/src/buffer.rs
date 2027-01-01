@@ -44,6 +44,7 @@ struct Step {
     before: NsRange,
     anchor: usize,
     after: NsRange,
+    after_anchor: usize,
     is_typed: bool,
 }
 
@@ -419,6 +420,7 @@ impl CodeBuffer {
         let Some(step) = self.undone.pop() else { return };
         self.write(&step.inserted, NsRange::new(step.location, step.removed.len()));
         self.select(step.after);
+        self.anchor = step.after_anchor;
         self.done.push(step);
     }
 
@@ -435,9 +437,13 @@ impl CodeBuffer {
 
     fn apply_line_edit(&mut self, edit: CodeEdit) {
         let backwards = self.anchor > self.selection.location;
+        let writes = edit.text.is_some();
         self.apply(edit, false);
         if backwards {
             self.anchor = self.selection.max();
+            if writes && let Some(last) = self.done.last_mut() {
+                last.after_anchor = self.anchor;
+            }
         }
     }
 
@@ -475,6 +481,7 @@ impl CodeBuffer {
             if let Some(last) = self.done.last_mut() {
                 last.inserted.extend_from_slice(inserted);
                 last.after = after;
+                last.after_anchor = after.location;
             }
             (self.selection, self.anchor) = (after, after.location);
         } else {
@@ -486,6 +493,7 @@ impl CodeBuffer {
                 before,
                 anchor,
                 after: self.selection,
+                after_anchor: self.anchor,
                 is_typed: typed,
             });
             if self.done.len() > Self::UNDO_LIMIT {
