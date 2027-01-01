@@ -387,6 +387,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
     if let [Input::Text("markText"), way, Input::List(ask)] = request {
         return live.select_at(*way, ask);
     }
+    if let [Input::Text("textAt"), way, x, y] = request {
+        return live.text_at(*way, *x, *y);
+    }
     if let [Input::Text("textMenu"), args @ .., way @ Input::List(_)] = request {
         return live.menu_on(*way, args);
     }
@@ -1872,14 +1875,19 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 if let Some(wake) = wake { w.floats(&[wake])? }
             }
         }
-        [Input::Text("turnScrollBar"), Input::Int(id), target, now] => {
+        [Input::Text("turnScrollBar"), Input::Int(id), target, now, ref rest @ ..] => {
             use loom_runtime::page::AccessAction;
+            let animated = match rest {
+                [] => true,
+                [Input::Bool(animated)] => *animated,
+                _ => return None,
+            };
             let action = match target {
                 Input::Text("increment") => AccessAction::Increment,
                 Input::Text("decrement") => AccessAction::Decrement,
                 value => AccessAction::ScrollTo(number(value).filter(|v| v.is_finite())?),
             };
-            if !page.turn_told(id as u64, action, number(now)?, &mut live.metrics).ok()? { return None }
+            if !page.turn_told(id as u64, action, number(now)?, animated, &mut live.metrics).ok()? { return None }
             w.byte(1)?;
         }
         [Input::Text("searchState"), way, x, y] => {
