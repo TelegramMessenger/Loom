@@ -16,6 +16,7 @@ final class HostWindow: LoomRenderWindow {
             if let flights = oldValue.flights { screen?.take(flights) }
         }
     }
+    var shown: [Screen] { screen.map { [$0] } ?? [] }
     var menu: DocumentMenu?
     var tookWheelPress = false
     var movesByBackground = false
