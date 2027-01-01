@@ -4100,17 +4100,11 @@ pub(crate) mod tests {
 
     #[test]
     fn a_reader_does_not_reach_a_removed_token_by_its_old_name() {
-        use Input::{Bool, Int, Text};
+        use Input::{Int, Text};
         let id = token_field(40, "", "");
-        send_to_field(id, &[Int(16), Text("name"), Int(0)]);
         let (_, identity, part) = token_named(id, 1);
-        let chips = told(id, false).unwrap();
-        let number = |i: usize| chips[1][i].parse::<f64>().unwrap();
-        let (x, y) = (Input::Double(number(7) + number(9) - 14.5), Input::Double(number(8) + number(10) / 2.));
-        send_to_field(id, &[Int(0), x, y, Int(1)]);
-        send_to_field(id, &[Int(16), Input::Null, x, y, Int(1), Bool(false)]);
-        send_to_field(id, &[Int(1), x, y, Input::Null, Bool(false), Int(1)]);
-        eprintln!("DEBUG reader {:?} {:?}", told(id, false).map(|rows| rows.into_iter().take(3).collect::<Vec<_>>()), field_state(id));
+        token_action(id, 1, 0);
+        press_in_field(id, "backspace", 0);
         assert_eq!(field_state(id).0, "remove 2, ");
         let surface = [200, 100, 0, 1, 1, 8, 1, 1].map(Int);
         requested(id, &[Text("render"), Input::List(&surface), Input::List(&[])]);
