@@ -704,11 +704,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         requestHostFrame(212)
     }
 
-    public func takeTheme(of other: Screen) {
-        (theme, chosenTheme) = (other.theme, other.chosenTheme)
-        dress(tokenState)
-    }
-
     func wear(_ palette: Palette) {
         let keepsLayout = !isOpen || palette.hasFonts(of: theme)
         theme = palette
