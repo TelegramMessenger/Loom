@@ -243,7 +243,12 @@ public extension LoomListHost {
         row.forEachDescendant { offset += 1; if (last || part == nil) && matches($0) { part = ($0, offset) } }
         guard let (item, index) = part else { return nil }
         item.renderObject = LoomRowReference(ref.handle + [.int(index)])
-        withExtendedLifetime(row) { item.adoptSlot((root as? LoomView)?.drawnFrameInRoot(item) ?? item.frameInRoot(from: LoomView.pose(item).map(item.frame.applying) ?? item.frame, pose: LoomView.pose), under: nil) }
+        #if os(macOS) && !LOOM_PORTABLE
+        let frame = (root as? LoomView)?.drawnFrameInRoot(item) ?? item.frameInRoot(from: LoomView.pose(item).map(item.frame.applying) ?? item.frame, pose: LoomView.pose)
+        #else
+        let frame = (root as? LoomView)?.drawnFrameInRoot(item) ?? item.frameInRoot(from: item.frame)
+        #endif
+        withExtendedLifetime(row) { item.adoptSlot(frame, under: nil) }
         return item
     }
     func realizedRows<T>(_ items: ArraySlice<T>, id: KeyPath<T, AnyHashable>, key: (T) -> Int?) -> [AnyHashable: Element] {
