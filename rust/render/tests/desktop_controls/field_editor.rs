@@ -1,7 +1,7 @@
 //! What the tests of the Swift editor of Linux and Windows expect of a text field, asked of the page.
 
 use crate::{
-    desktop_input::{Host, Screen},
+    desktop_input::{Host, Screen, at},
     pointer::surface,
 };
 use loom_runtime::{
@@ -12,6 +12,7 @@ use loom_runtime::{
         keyboard::COMMAND,
         typing::{Found, InputTarget, Rows, Typed},
     },
+    layout::tree::Kind,
     session::Input,
 };
 
@@ -394,6 +395,49 @@ fn a_press_beside_a_field_focuses_it() {
     screen.tap(20., 100.);
     assert!(!screen.edits());
     assert_eq!(screen.take(), ["tap"]);
+}
+
+#[test]
+fn a_press_moves_the_keys_from_field_to_field_and_each_hears_it_once() {
+    let mut screen = show(
+        r#"state first = ""
+        state last = ""
+        VStack(spacing: 0) {
+            TextField("First", text: $first).frame(width: 300, height: 40).onFocus { emit("first", focused) }
+            TextField("Last", text: $last).frame(width: 300, height: 40).onFocus { emit("last", focused) }
+        }.fillHeight()"#,
+    );
+    let top = screen.surface.viewport.height / 2. - 40.;
+    for (y, text) in [(top + 20., "a"), (top + 60., "b"), (top + 60., "c"), (top + 20., "d")] {
+        screen.tap(150., y);
+        screen.typed(Typed::Text(text));
+    }
+    let values = ["first", "last"].map(|name| screen.page.session().values().text(screen.value(name)).unwrap().to_owned());
+    assert_eq!(values, ["ad", "bc"]);
+    assert_eq!(screen.take(), ["first true", "first false", "last true", "last false", "first true"]);
+}
+
+#[test]
+fn a_field_under_selectable_text_takes_the_press_and_a_cover_above_natives_keeps_the_menu_away() {
+    for (field, focuses) in [(r#"TextField("Name")"#, true), (r#"SearchField("Find")"#, true), (r#"SearchField("Find").disabled(true)"#, false)] {
+        let mut screen = Screen::open(
+            &format!(r#"ZStack {{ Rect().frame(width: 200, height: 100).onTap {{ emit("behind") }}; {field}.id("field").frame(width: 200, height: 100); Text("Readable text").selectable() }}"#),
+            surface(200., 100.),
+        );
+        for clicks in 1..=2 {
+            screen.down_again(100., 50., clicks);
+            screen.up(100., 50.);
+        }
+        assert_eq!(screen.page.focused_identity().is_some(), focuses, "{field}");
+        assert_eq!(screen.take(), Vec::<String>::new(), "{field}");
+    }
+    for (cover, opens) in [("", true), (".aboveNatives()", false)] {
+        let source = format!(r##"state text = ""
+            ZStack {{ SearchField("Find", text: $text).frame(width: 200, height: 100); Rect().fill("#336699").frame(width: 200, height: 100).onTap {{ emit("button") }}{cover} }}"##);
+        let mut screen = Screen::open(&source, surface(200., 100.));
+        let found = screen.page.field_at(Kind::SearchField as u8, at(100., 50.)).unwrap();
+        assert_eq!(found.is_some(), opens, "{cover}");
+    }
 }
 
 #[test]

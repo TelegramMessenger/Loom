@@ -131,6 +131,34 @@ VStack(spacing: 0) {
 }
 
 #[test]
+fn a_tooltip_asks_for_a_frame_when_it_starts_to_wait_and_when_it_leaves() {
+    let mut screen = open_tip(r#"VStack(spacing: 0) { Rect().frame(width: 200, height: 100).tooltip("Tip"); Rect().frame(width: 200, height: 100) }"#, 200., 200.);
+    move_to(&mut screen, 20., 150., false);
+    assert_eq!(screen.page.tooltip_due(), None);
+    screen.frame_at(0.05);
+    move_to(&mut screen, 20., 20., false);
+    let due = screen.page.tooltip_due();
+    assert!(due.is_some());
+    let shown = screen.page.revision().unwrap();
+    screen.frame_at(0.1);
+    move_to(&mut screen, 25., 20., false);
+    assert_eq!((screen.page.tooltip_due(), screen.page.revision().unwrap()), (due, shown));
+    screen.frame_at(1.5);
+    assert_eq!(tip_text(&screen).as_deref(), Some("Tip"));
+    let shown = screen.page.revision().unwrap();
+    move_to(&mut screen, 30., 20., false);
+    assert_eq!((screen.page.tooltip_due(), screen.page.revision().unwrap()), (None, shown));
+    screen.frame_at(1.6);
+    move_to(&mut screen, 30., 150., false);
+    assert_eq!(tip_text(&screen), None);
+    assert_ne!(screen.page.revision().unwrap(), shown);
+    let gone = screen.page.revision().unwrap();
+    screen.frame_at(1.7);
+    move_to(&mut screen, 40., 150., false);
+    assert_eq!(screen.page.revision().unwrap(), gone);
+}
+
+#[test]
 fn tooltip_shows_after_pointer_rests() {
     let mut screen = buttons();
     screen.frame_at(0.8);

@@ -8564,6 +8564,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         };
         let escape = || {
             press_in_field(id, "escape", 0);
+            crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap()
         };
         let heard = || crate::with_page_snapshot(id, |s| s.session.values().text(s.session.state()[1]).unwrap().to_owned()).unwrap();
         let before = top();
@@ -8574,9 +8575,10 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         wheel();
         assert_eq!(top(), before);
         assert!(is_open(id));
-        escape();
+        assert!(escape());
         assert!(!is_open(id));
         assert_eq!(heard(), "");
+        assert!(!escape());
         escape();
         assert_eq!(heard(), "escape");
         wheel();
@@ -8597,7 +8599,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(!is_open(id));
         assert!(crate::free(id));
 
-        for key in [36, 53, 125] {
+        for key in ["return", "escape", "down"] {
             let child = field_under_a_menu("TextField(\"Name\", text: $name)");
             install_field_host();
             let root = open("Rect().frame(width: 320, height: 240)");
@@ -8605,11 +8607,11 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             type_reply(root, Typed::Key { code: 125, letter: None, flags: 0 });
             assert!(!rows_told(root).is_empty());
             assert!(crate::free(child));
-            type_reply(root, Typed::Key { code: key, letter: None, flags: 0 });
+            press_in_field(root, key, 0);
             assert!(!is_open(root));
             assert_eq!(rows_told(root), []);
-            assert_eq!(command(&type_reply(root, Typed::Key { code: key, letter: None, flags: 0 })), None);
-            assert_eq!(command(&type_reply(root, Typed::Text("a"))), None);
+            assert_eq!(command(&tell_menu(root, &[Int(11), Input::Text(key), Null, Int(0)])), None);
+            assert_eq!(command(&tell_menu(root, &[Int(12), Input::Text("a")])), None);
             assert!(crate::free(root));
         }
     }
@@ -8622,7 +8624,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let root = open("Rect().frame(width: 320, height: 240)");
         let turn = |dark: i64| {
             let surface = [Int(320), Int(240), Int(0), Int(1), Int(1), Int(8 + dark), Null, Int(1)];
-            hosted_input(child, &surface, 0., 0., &[]).unwrap();
+            hosted_input(child, &surface, 0., 0., &[List(&[Int(2), Double(5.), Double(230.), Null, Input::Bool(false)])]).unwrap();
         };
         let card = || find::<PageHandle>(root).unwrap().lock().unwrap().as_mut().unwrap().page.edit_menus().open().unwrap().tokens.unwrap()[1];
         let own = |page: u64| find::<PageHandle>(page).unwrap().lock().unwrap().as_mut().unwrap().page.menu_tokens()[1];

@@ -1879,6 +1879,42 @@ fn a_slot_follows_the_scroll_path_of_its_parent_between_page_updates() {
 }
 
 #[test]
+fn a_slot_takes_the_place_its_path_gives_after_any_scroll() {
+    use super::{Output, PageHandle, find, motion_tests::test_page, perform, queries};
+    use loom_runtime::page::Event;
+    let slot = |media: &str| {
+        let id = test_page(&format!(r#"import scroll
+        on jump() {{ scroll.toOffset("scroll", 200, false) }}
+        ZStack(alignment: .topLeading) {{
+            ScrollView {{ Rect().frame(height: 2000).fillWidth() }}.fillWidth().fillHeight().id("scroll")
+            {media}
+        }}.fillWidth().fillHeight()"#));
+        let read = move || {
+            let bytes = queries::query(id, &[Input::Text("mediaSlots")]).unwrap();
+            let component = |i: usize| f64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
+            ([25, 33, 41, 49, 57].map(component), bytes[65] & 128 != 0)
+        };
+        let before = read();
+        let handle = find::<PageHandle>(id).unwrap();
+        {
+            let mut guard = handle.lock().unwrap();
+            let live = guard.as_mut().unwrap();
+            perform(live, live.surface, &[Event::Handler("jump", &[])], &[], Output::Advance).unwrap();
+        }
+        let after = read();
+        assert!(crate::free(id));
+        [before, after]
+    };
+    let [(before, _), (after, _)] = slot(r#"Media("part").frame(width: 20, height: 20).offset(y: 900).scrollPath(offset: 0, at: [0, 200], y: [900, 20])"#);
+    assert_eq!((before[1], after[1]), (900., 20.));
+    let [(before, _), (after, is_faded)] = slot(r#"Media("view").frame(width: 20, height: 20).scrollPath(offset: 0, at: [0, 200], opacity: [1, 0])"#);
+    assert_eq!((before[4], after[4], is_faded), (1., 0., true));
+    let [before, after] = slot(r#"Media("plain").frame(width: 20, height: 20)
+            Rect().frame(width: 10, height: 10).scrollPath(offset: 0, at: [0, 200], y: [0, 20])"#);
+    assert_eq!(([before.0[4], after.0[4]], [before.1, after.1]), ([1., 1.], [false, false]));
+}
+
+#[test]
 fn mirrored_media_keeps_its_offset_in_the_control_frame() {
     use super::{Output, motion_tests::test_page, queries, step};
     for scale in [".scaleX(-1)", ".scaleY(-1)", ".scale(x: -1, y: -1)"] {
