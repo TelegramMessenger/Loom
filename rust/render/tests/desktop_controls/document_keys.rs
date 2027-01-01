@@ -37,6 +37,10 @@ fn show() -> Screen {
 }
 
 impl Screen {
+    fn said(&self, name: &str) -> String {
+        self.page.session().values().text(self.value(name)).unwrap()
+    }
+
     fn focused(&mut self, id: &str) {
         let at = self.page.named_instance(id).unwrap() as usize;
         self.typed(Typed::Focus(Some(at), None));
@@ -88,12 +92,12 @@ fn a_paste_reaches_the_document_first_and_never_carries_text_into_a_secret_field
     screen.focused("draft");
     screen.typed(Typed::Paste("take"));
     assert_eq!(screen.take(), ["paste draft take"]);
-    assert_eq!(screen.text_of("draft"), "");
+    assert_eq!(screen.said("draft"), "");
     screen.typed(Typed::Paste("abc"));
     assert_eq!(screen.take(), ["paste draft abc"]);
-    assert_eq!(screen.text_of("draft"), "abc");
+    assert_eq!(screen.said("draft"), "abc");
     screen.focused("password");
     screen.typed(Typed::Paste("take"));
     assert_eq!(screen.take(), ["paste password "]);
-    assert_eq!(screen.text_of("phrase"), "take");
+    assert_eq!(screen.said("phrase"), "take");
 }
