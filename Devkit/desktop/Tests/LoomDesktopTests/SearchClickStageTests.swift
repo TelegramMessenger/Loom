@@ -85,12 +85,12 @@ final class SearchClickStageTests: FieldClickStageTestCase {
 
     func testAReleasedPressLooksRestedWithoutAnotherEvent() throws {
         let (view, page) = try showFields(#"""
-        Rect().frame(width: 100, height: 40).pressScale(0.5).onTap {}.id("key")
+        Rect().fill("#c02020").frame(width: 100, height: 40).pressScale(0.5).onTap {}.id("key")
         """#)
         let point = CGPoint(x: 50, y: 20)
         func drawn() -> [UInt8]? { page.picture(of: view.runtime.root, scale: 1)?.pixels }
         let rest = drawn(), host = TestRenderWindow(), shown = RenderWindows.current
-        XCTAssertNotNil(rest)
+        XCTAssertEqual(rest?.contains { $0 != 0 }, true)
         RenderWindows.current = host
         defer { RenderWindows.current = shown }
         stage.screen.down(point, button: 0, clicks: 1, modifiers: 0)

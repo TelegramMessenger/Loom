@@ -401,7 +401,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if precise, painter.swipes.tracksRow { answer.consumed = true }
             if painter.swipes.tracksReveal { claimedWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) }
         }
-        if begins, precise, answer.consumed || answer.moved {
+        if begins, precise, !heard, answer.consumed || answer.moved {
             wheelPath.holdsRust = true
             if let element = glideTarget?.element, element.kind == .scroll { Self.touchedScroll = element }
         }
