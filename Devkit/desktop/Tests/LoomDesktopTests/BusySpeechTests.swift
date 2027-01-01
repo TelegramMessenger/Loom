@@ -127,7 +127,7 @@ final class BusySpeechTests: ScreenTestCase {
     func testTheTreeOfABusyPageInAWindowWithAnInnerPageAndACover() throws {
         let window = try open("state modal = false\nstate waiting = true\nVStack { Button(\"Send\") {}.busy(waiting); Media(\"screen:child\").frame(width: 200, height: 100).accessibility(role: modal ? \"none\" : \"\") }")
         let child = try open("state waiting = true\nVStack { Text(\"Row\"); VStack { Button(\"Save\") {} }.busy(waiting) }")
-        let other = try open("VStack { Toggle(\"Mute\", isOn: false) }")
+        let other = try open("state muted = false\nVStack { Toggle(\"Mute\", isOn: $muted) }")
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(size, scale: 1, time: 0)
         other.frame(size, scale: 1, time: 0)
