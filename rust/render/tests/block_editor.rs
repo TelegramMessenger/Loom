@@ -616,6 +616,11 @@ fn a_button_retries_with_less_padding_before_cutting_the_drawn_label() {
     let empty = fit(&mut label, 12.);
     assert!(!empty.attachments[0].truncated);
     assert_eq!(empty.attachments[0].width, 0.);
+    assert_eq!(empty.attachments[0].visible, 0);
+    let area = label.used().unwrap();
+    let mut steps = Vec::new();
+    label.draw(area, 1., ORIGIN, &[], &[], &mut steps).unwrap();
+    assert!(steps.is_empty());
 }
 
 #[test]
@@ -695,5 +700,130 @@ fn button_labels_show_text_after_a_line_break() {
         assert_eq!(letters.x, 0.);
         assert_eq!(packed.frames[index].width, drawn.width + 14.);
         assert!(!packed.attachments[index].truncated);
+    }
+}
+
+#[test]
+fn a_button_keeps_fractional_emoji_spaces_while_textkit_rounds_each_attachment() {
+    let mut label = button_label("Go");
+    let field = Settings {
+        one_line: true,
+        ..settings(354.)
+    };
+    let emoji = Arc::new(Style {
+        font: label.settings().plain.clone(),
+        attachment: Some(Attachment {
+            width: 16.75,
+            height: 16.,
+            offset: 0.,
+        }),
+        ..Style::default()
+    });
+    label.replace(0..0, &[0xfffc; 2], [(1, emoji.clone()), (1, emoji)]);
+    for _ in 0..2 {
+        label.set(field.clone());
+        let ordinary = label.used().unwrap();
+        assert_eq!((label.glyph(1).x, label.glyph(2).x), (16., 32.));
+        let packed = fit_buttons(
+            &BUTTON_ROW,
+            std::slice::from_mut(&mut label),
+            ButtonAlignment::Left,
+            368.,
+            false,
+            |_| BUTTON_STYLE,
+        );
+        assert_eq!(label.settings(), &field);
+        let mut steps = Vec::new();
+        let drawn = label.used().unwrap();
+        label
+            .draw(drawn, 1., Point::default(), &[], &[], &mut steps)
+            .unwrap();
+        let [HostTextStep::Letters(word)] = steps.as_slice() else {
+            panic!("{steps:?}")
+        };
+        assert_eq!(word.text, "Go");
+        assert_eq!((label.glyph(1).x, label.glyph(2).x), (16.75, 33.5));
+        assert_eq!(word.x, 33.5);
+        assert_eq!(packed.frames[0].width, ordinary.width + 1.5 + 14.);
+    }
+}
+
+#[test]
+fn a_button_measures_and_draws_its_ellipsis_in_the_last_style() {
+    let head = Arc::new(Style {
+        font: settings(368.).plain,
+        color: Some([1., 0., 0., 1.]),
+        ..Style::default()
+    });
+    let tail = Arc::new(Style {
+        font: Arc::new(Font {
+            size: 36.,
+            ascender: 24.,
+            descender: -6.,
+            ..Font::default()
+        }),
+        kern: 1.25,
+        color: Some([0., 0., 1., 1.]),
+        ..Style::default()
+    });
+    let title = |text: &str, end: Arc<Style>| {
+        let mut label = Layout::new(settings(368.));
+        let units = text.encode_utf16().collect::<Vec<_>>();
+        label.replace(0..0, &units, [(units.len() - 1, head.clone()), (1, end)]);
+        label
+    };
+    let expected = title("aa…", tail.clone()).used().unwrap();
+    let emoji = Arc::new(Style {
+        attachment: Some(Attachment {
+            width: 30.,
+            height: 30.,
+            offset: 6.,
+        }),
+        ..(*tail).clone()
+    });
+    let draw = |label: &mut Layout| {
+        let mut steps = Vec::new();
+        let area = label.used().unwrap();
+        label
+            .draw(area, 1., Point::default(), &[], &[], &mut steps)
+            .unwrap();
+        steps
+    };
+    for mut label in [
+        title("aaaaaaa", tail.clone()),
+        title("aaaaaa\u{fffc}", emoji),
+    ] {
+        let packed = fit_buttons(
+            &BUTTON_ROW,
+            std::slice::from_mut(&mut label),
+            ButtonAlignment::Left,
+            expected.width + 2. * BUTTON_ROW.minimum_padding + 0.5,
+            false,
+            |_| BUTTON_STYLE,
+        );
+        let fit = &packed.attachments[0];
+        assert!(fit.truncated);
+        assert_eq!(fit.visible, 2);
+        assert_eq!(fit.width, expected.width);
+        assert_eq!(label.used(), Some(expected));
+        let steps = draw(&mut label);
+        let [HostTextStep::Letters(prefix), HostTextStep::Letters(mark)] = steps.as_slice() else {
+            panic!("{steps:?}")
+        };
+        assert_eq!(prefix.text, "aa");
+        assert_eq!(prefix.color, head.color);
+        assert_eq!(mark.text, "…");
+        assert_eq!(mark.font.size, tail.font.size);
+        assert_eq!(mark.kern, tail.kern);
+        assert_eq!(mark.color, tail.color);
+        label.set(label.settings().clone());
+        let ordinary = draw(&mut label);
+        let Some(HostTextStep::Letters(mark)) = ordinary.last() else {
+            panic!("{ordinary:?}")
+        };
+        assert_eq!(mark.text, "…");
+        assert_eq!(mark.font.size, head.font.size);
+        assert_eq!(mark.kern, head.kern);
+        assert_eq!(mark.color, head.color);
     }
 }

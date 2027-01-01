@@ -459,6 +459,19 @@ fn the_block_editors_button_row_uses_the_widths_of_its_shaped_labels() {
     assert_eq!(narrow.attachments[1].padding, 6.);
     assert!(!narrow.attachments[1].truncated);
     assert_eq!(narrow.total_height, row.height * 2. + row.spacing);
+    let mut spaced = label("Open");
+    let emoji = Arc::new(editor::Style {
+        attachment: Some(editor::Attachment {
+            width: 16.75,
+            height: font.ascender - font.descender,
+            offset: -font.descender,
+        }),
+        ..(*style).clone()
+    });
+    spaced.replace(0..0, &[0xfffc; 2], [(1, emoji.clone()), (1, emoji)]);
+    let packed = fit(std::slice::from_mut(&mut spaced), 368., 0.);
+    assert_eq!(packed.attachments[0].width, 33.5 + short);
+    assert_eq!(spaced.glyph(2).x, 33.5);
     let titles = ["Open\nthe settings", "\nOpen", "Open\u{2028}the settings"];
     let mut labels = titles.map(&label);
     let packed = fit(&mut labels, 368., 0.);

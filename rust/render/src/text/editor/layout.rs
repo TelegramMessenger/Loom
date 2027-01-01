@@ -397,12 +397,17 @@ impl Layout {
     }
 
     pub fn set(&mut self, settings: Settings) {
+        self.configure(settings, false);
+    }
+
+    fn configure(&mut self, settings: Settings, label: bool) {
+        let same_mode = std::mem::replace(&mut self.text.label, label) == label;
         let old = std::mem::replace(&mut self.settings, settings);
-        let is_same = old == self.settings && old.rules.is_none();
+        let is_same = same_mode && old == self.settings && old.rules.is_none();
         if is_same || self.given.is_some() {
             return;
         }
-        let kept = old.lays_like(&self.settings);
+        let kept = same_mode && old.lays_like(&self.settings);
         for (index, entry) in self.entries.iter_mut().enumerate() {
             let range = self.starts[index]..self.starts[index] + entry.length;
             let known = entry.known.as_ref();
@@ -841,12 +846,15 @@ impl Layout {
                 .collect::<Vec<_>>();
             self.replace(0..length, &title, styles);
         }
-        self.set(Settings {
-            width,
-            one_line: true,
-            plain: self.settings.plain.clone(),
-            ..Settings::default()
-        });
+        self.configure(
+            Settings {
+                width,
+                one_line: true,
+                plain: self.settings.plain.clone(),
+                ..Settings::default()
+            },
+            true,
+        );
         let Some(place) = self.place(0) else {
             return (0., 0);
         };
