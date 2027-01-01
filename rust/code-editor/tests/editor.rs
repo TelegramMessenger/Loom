@@ -1068,3 +1068,19 @@ fn a_text_for_a_named_range_is_written_as_it_is() {
     page.insert("(");
     assert_eq!(page.text(), "x()");
 }
+
+#[test]
+fn backspace_keeps_a_closing_character_that_carries_a_mark() {
+    for end in ["", "\n", "\r\n"] {
+        for (mark, rest) in [("\u{301}", ")\u{301}"), ("\u{1F3FD}", ")\u{1F3FD}"), ("\u{200D}", ")\u{200D}"), ("", "")] {
+            let text = format!("(){mark}{end}");
+            let mut page = Page::new(&text, 1, "loom");
+            page.press("delete", &[]);
+            assert_eq!(page.text(), format!("{rest}{end}"), "{text:?}");
+            page.shortcut(6, &["cmd"], false);
+            assert_eq!(page.text(), text);
+            page.shortcut(6, &["cmd", "shift"], false);
+            assert_eq!(page.text(), format!("{rest}{end}"));
+        }
+    }
+}
