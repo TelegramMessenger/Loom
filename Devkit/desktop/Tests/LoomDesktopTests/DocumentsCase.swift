@@ -23,6 +23,7 @@ extension Desktop {
         view.backgroundToken = "clear"
         LoomView.setInterfaceRightToLeft(screen.rightToLeft)
         view.frame = host.root.bounds
+        view.autoresizingMask = [.width, .height]
         host.root.addSubview(view)
         host.makeFirstResponder(view)
         stage.show()
