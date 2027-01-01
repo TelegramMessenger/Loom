@@ -644,6 +644,20 @@ fn letters_under_a_closed_spoiler_are_never_copied() {
 }
 
 #[test]
+fn a_covered_spoiler_with_a_link_has_no_menu() {
+    let link = r#".onLink { emit("link", url) }.frame(height: 20)"#;
+    for (source, covered, has_menu) in [
+        (r#"Text("hidden word")"#, &[][..], true),
+        (r#"Text("||hidden word||")"#, &[[0, 11]][..], false),
+    ] {
+        let shown = Shown { source: if covered.is_empty() { "hidden word" } else { "||hidden word||" }, text: "hidden word", is_right_to_left: false, covered };
+        let page = Direct::open(&format!("{source}{link}"), &[shown]);
+        let menu = page.query(&[Value::String("textMenuAt"), Value::Double(9.), Value::Double(10.)]);
+        assert_eq!(menu.is_some(), has_menu, "{source}");
+    }
+}
+
+#[test]
 fn a_joined_selection_stays_while_its_letters_do() {
     let source = r#"state first = "one two"
         state last = "three four"
