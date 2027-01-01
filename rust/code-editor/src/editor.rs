@@ -702,8 +702,11 @@ impl CodeEditor {
 
     fn shortcut(&mut self, code: i64, held: &[Value], page: &mut EditorAnswer) {
         let keys = Keys::new(held);
-        let is_next = code == 5 && self.matches.is_some();
-        if keys.command == keys.control || keys.option || keys.shift && code != 6 && !is_next || !self.is_focused && !is_next {
+        let is_searching = self.matches.is_some();
+        let is_next = code == 5 && is_searching;
+        // The search field keeps the shortcuts for its own text, except the ones that go to a match.
+        let is_elsewhere = is_searching && !self.is_focused && !is_next;
+        if keys.command == keys.control || keys.option || is_elsewhere || keys.shift && code != 6 && !is_next {
             return page.tell("pass", Vec::new());
         }
         match code {
