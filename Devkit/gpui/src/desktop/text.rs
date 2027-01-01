@@ -17,7 +17,7 @@ use std::{
     hash::{BuildHasherDefault, Hash, Hasher},
     ops::Range,
     rc::Rc,
-    sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, atomic::{AtomicBool, Ordering}},
+    sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, atomic::{AtomicBool, AtomicU64, Ordering}},
 };
 use unicode_bidi::{BidiClass, BidiDataSource, BidiInfo, HardcodedBidiData, Level, ParagraphBidiInfo, ParagraphInfo, bidi_class, data_source::BidiMatchedOpeningBracket};
 
@@ -549,8 +549,13 @@ impl State {
         self.recent.clear();
         self.recent_order.clear();
         self.clear_emoji_cache();
-        self.generation = self.generation.wrapping_add(1);
+        self.generation = next_generation();
     }
+}
+
+fn next_generation() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 pub(in crate::desktop) fn generation() -> u64 {
@@ -574,7 +579,7 @@ pub(super) use zoomed::kept_emoji;
 
 pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| {
-        if s.system.as_ref().is_none_or(|old| !Rc::ptr_eq(old, &system)) {
+        if s.system.as_ref().is_none_or(|old| !Arc::<TextSystem>::ptr_eq(old, &system)) {
             s.forget_measured();
         }
         s.system = Some(system);
@@ -705,7 +710,7 @@ pub fn count() -> u32 {
 
 pub fn reset() {
     STATE.with_borrow_mut(|s| {
-        let generation = s.generation.wrapping_add(1);
+        let generation = next_generation();
         let mut blocks = std::mem::take(&mut s.blocks);
         #[cfg(feature = "desktop")]
         blocks.retain(|id, _| s.retained.contains_key(id));
@@ -3086,11 +3091,6 @@ fn shape_spans(system: &WindowTextSystem, text: &str, spans: &[Span], private: b
     })
 }
 
-#[ffi_export]
-pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
-    measure_breaks(text.to_str())
-}
-
 fn measure_breaks(text: &str) -> u32 {
     STATE.with_borrow_mut(|s| {
         let blocks = text.as_bytes().chunks_exact(64).zip(s.broken.as_bytes().chunks_exact(64)).take_while(|(a, b)| a == b).count() * 64;
@@ -3108,11 +3108,6 @@ fn measure_breaks(text: &str) -> u32 {
         }
         s.breaks.len() as u32
     })
-}
-
-#[ffi_export]
-pub fn loom_text_break(index: u32) -> u32 {
-    STATE.with_borrow(|s| s.breaks.get(index as usize).map_or(0, |(_, units)| *units))
 }
 
 #[derive_ReprC]
@@ -3421,8 +3416,8 @@ pub mod tests {
     }
 
     fn breaks(text: &str) -> Vec<usize> {
-        let count = loom_text_breaks(std::ffi::CString::new(text).unwrap().as_ref().into());
-        (0..count).map(|i| loom_text_break(i) as usize).collect()
+        measure_breaks(text);
+        STATE.with_borrow(|s| s.breaks.iter().map(|&(_, units)| units as usize).collect())
     }
 
     fn whole_breaks(text: &str) -> Vec<usize> {
@@ -3669,14 +3664,14 @@ pub mod tests {
     fn the_order_of_a_text_is_kept_only_until_the_next_text() {
         let text = c"שלום 12";
         let kept = || STATE.with_borrow(|s| s.order.clone());
-        loom_text_breaks(text.into());
+        measure_breaks("שלום 12");
         loom_text_levels(text.into());
         let order = kept().unwrap();
         assert!(Arc::ptr_eq(&order, &ReadingOrder::of("שלום 12").unwrap()));
         assert_eq!(ReadingOrder::of("12 שלום").unwrap().paragraphs[0].level, Level::rtl());
         loom_text_levels(c"abc שלום".into());
         assert!(Arc::ptr_eq(&order, &kept().unwrap()));
-        loom_text_breaks(c"".into());
+        measure_breaks("");
         assert!(kept().is_none());
     }
 
@@ -4235,11 +4230,13 @@ pub mod tests {
         };
         let shaped = shape_layout("abcdef", ".SystemUIFont", 14., 400., 0, 0., true);
         assert!(shaped > 0);
+        assert_eq!(breaks("abandon ability"), [8, 15]);
         let first = make(true);
         let held = block(first).unwrap();
         STATE.with_borrow(|s| {
             assert!(s.texts.is_empty() && s.sources.is_empty() && s.recent.is_empty());
             assert!(s.text.is_empty() && s.spans.is_empty() && s.clusters.is_empty());
+            assert!(s.broken.is_empty() && s.breaks.is_empty());
         });
         let public = make(false);
         let second = make(true);
@@ -5485,10 +5482,10 @@ pub mod tests {
         assert!(count_short > 0 && count_short < count_long);
         assert_eq!(STATE.with_borrow(|s| (s.clusters.as_ptr(), s.clusters.capacity())), (clusters_ptr, clusters_cap));
 
-        let breaks_long = loom_text_breaks(long_text.into());
+        let breaks_long = measure_breaks(long_text.to_str().unwrap());
         assert!(breaks_long > 5);
         let (breaks_ptr, breaks_cap) = STATE.with_borrow(|s| (s.breaks.as_ptr(), s.breaks.capacity()));
-        let breaks_short = loom_text_breaks(short_text.into());
+        let breaks_short = measure_breaks(short_text.to_str().unwrap());
         assert!(breaks_short > 0 && breaks_short < breaks_long);
         assert_eq!(STATE.with_borrow(|s| (s.breaks.as_ptr(), s.breaks.capacity())), (breaks_ptr, breaks_cap));
 

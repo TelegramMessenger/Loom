@@ -587,7 +587,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         live.page.follow_session(live.surface, &mut live.metrics).ok()?;
     }
     let page = &mut live.page;
-    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "menuRows" | "menuGrowth" | "motionRow" | "renderedRows" | "keyboardRow" | "frame" | "revision" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "scrollView" | "scrollInstance" | "scrollFrame" | "scrollEnqueue" | "segmentTurn" | "revealLocation" | "revealReady" | "wheelHandler" | "pinchHandler" | "wheelBlocked" | "wheelHit" | "measure" | "measureHost" | "offscreen" | "physicsBudget")))
+    if !matches!(request.first(), Some(Input::Text("popoverAnchor" | "pageMenu" | "menuRows" | "menuGrowth" | "motionRow" | "renderedRows" | "keyboardRow" | "frame" | "revision" | "rowHandles" | "namedLayer" | "pinRows" | "heldRow" | "scrollView" | "scrollInstance" | "scrollFrame" | "scrollEnqueue" | "segmentTurn" | "revealLocation" | "revealReady" | "wheelHandler" | "swipeHandler" | "pinchHandler" | "wheelBlocked" | "wheelHit" | "measure" | "measureHost" | "offscreen" | "physicsBudget")))
         && let Some(end) = page.motion_end()
         && let Ok(time) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         && time.as_secs_f64() >= live.surface.now
@@ -1132,10 +1132,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             for track in tracks { track.write(&mut w)?; }
         }
         [Input::Text("mediaSlots"), Input::List(kinds)] => super::media_slots::write(page, live.surface.now, kinds, &mut w)?,
-        [Input::Text("visiblePlayback"), Input::List(players), x, y, width, height, Input::Int(owner), distance] => {
+        [Input::Text("visiblePlayback"), Input::List(players), x, y, width, height, slid, distance] => {
             let viewport = loom_motion::Rect::new(number(x)?, number(y)?, number(width)?, number(height)?);
-            let slide = super::Slide { instance: u32::try_from(owner).ok()?, distance: number(distance)? };
-            super::media_slots::visible_playback(page, players, viewport, slide.scroll(), &mut w)?;
+            super::media_slots::visible_playback(page, players, viewport, slide(slid, distance)?, &mut w)?;
         }
         [Input::Text("mediaInside"), target] => {
             let at = match target {
@@ -1888,21 +1887,23 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let point = Point { x: number(x)?, y: number(y)? };
             w.byte(page.search_clears(field, point, live.surface.grid.factor).ok()?.into())?;
         }
-        [Input::Text("tokenRect"), way, Input::Int(id), Input::List(removed)] => {
+        [Input::Text("tokenRect"), way, Input::Int(id)] => {
             let field = row_ways::rows(page, &[way])?.pop()??;
-            let removed = removed.iter().copied().map(integer).collect::<Option<Vec<usize>>>()?;
-            if let Some(frame) = page.snapshot().ok()?.layout.token_rect(field, id, &removed) {
+            if let Some(frame) = page.snapshot().ok()?.layout.token_rect(field, id) {
                 w.floats(&[frame.x, frame.y, frame.width, frame.height])?;
             }
         }
-        [Input::Text("tokenAt"), Input::Text(name), x, y] => {
+        [Input::Text("tokenAt"), way, x, y] => {
+            let field = row_ways::rows(page, &[way])?.pop()??;
             let s = page.snapshot().ok()?;
-            let instance = unique(&s, name, None, reason)?;
-            if loom_runtime::controls::field_capture::protected_ancestor(s.session, instance as usize) { return None; }
             let point = Point { x: number(x)?, y: number(y)? };
-            let hit = s.layout.token_at(s.session, instance, point).ok()?;
-            w.byte(hit.is_some().into())?;
-            if let Some((token, _)) = hit { w.u64(token.id as u64)?; }
+            let instance = s.layout.mounted_instance(field)?;
+            if let Some((token, clears)) = s.layout.token_at(s.session, instance, point).ok()? {
+                w.byte(clears.into())?;
+                if !s.session.protected_ancestor(instance) {
+                    w.u64(token.id as u64)?;
+                }
+            }
         }
         [Input::Text("tokenFocus"), way, selected] => {
             let field = match way {
@@ -2358,6 +2359,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         }
         [Input::Text("wheelHandler"), x, y, slid, distance] => {
             let index = page.wheel_handler(Point { x: number(x)?, y: number(y)? }, slide(slid, distance)?).ok()??;
+            w.u64(super::element_name(page, index)?)?;
+        }
+        [Input::Text("swipeHandler"), x, y, slid, distance] => {
+            let index = page.swipe_target(Point { x: number(x)?, y: number(y)? }, false, slide(slid, distance)?).ok()??;
             w.u64(super::element_name(page, index)?)?;
         }
         [Input::Text("pinchHandler"), x, y, Input::Bool(rotate), slid, distance] => {

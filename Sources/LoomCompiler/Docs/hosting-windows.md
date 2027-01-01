@@ -45,16 +45,11 @@ On release call `ending(width:at:cancelled:flings:)` with a positive stage width
 
 A document with a `modal` state opens as a sheet when its destination names a window (`over:`, and `covering:` for a part of it). The document is the frame of the sheet: the dimming, the box `modal.container`, the header and the footer. The content stands in its `Media("modal:content")`, as a child document or a hosted view set in the mount closure. Without the `modal` state the page lies over the window as before.
 
-- **Facts.** `modal` is a record and every field may be missing: `motion` (`"bottom"`, `"scale"`, `"rect"` with `from`, `"alpha"`, `"none"`, `"background"`), `animated`, `overlay`, `redirects` (presses outside the box reach what is below), `priority`, `closable`, `focus` (`true`, `false`, or `nil` to leave the keyboard alone), `keys` (`false` with `focus: nil` makes a preview that takes Escape alone) and `wait` (`true` until the content is ready to be shown).
+- **Facts.** `modal` is a record and every field may be missing: `motion` (`"bottom"`, `"scale"`, `"rect"` with `from`, `"alpha"`, `"none"`, `"background"`), `animated`, `overlay`, `redirects` (presses outside the box reach what is below, and the sheet does not grow from what was pressed), `priority`, `closable`, `focus` (`true`, `false`, or `nil` to leave the keyboard alone), `keys` (`false` with `focus: nil` makes a preview that takes Escape alone: the pointer, Return, typing and accessibility stay with the window below), `morphs` (`false` keeps the sheet from returning to its control) and `wait` (`true` until the content is ready to be shown).
   The frame also reads `bw` and `bh`, the size of its place, and tells the sheet `full`, `blur`, `dimAlpha` and `footer`.
 - **Order, keys and focus.** The sheet joins the stack of its window with every other sheet. Escape and Return reach the one on top. The first field of the content takes the keyboard, and closing gives it back to whoever had it.
-- **Events.** `PageEvents.action` hears what the frame emits (`background`, `cancel`, `accept`, `close`) and `modal` with `appeared`, `resized` and `closed`. Escape and Return arrive as the calls `askEscape` and `askReturn` of the library `modal`: reply `true` at once to take the key. An Escape nobody takes becomes `close`, unless `closable` is `false`.
+- **Events.** `PageEvents.action` hears what the frame emits (`background`, `cancel`, `accept`, `close`) and `modal` with `opens`, `appears`, `appeared`, `resized` (width and height), `closes` and `closed`. Escape and Return arrive as the calls `askEscape` and `askReturn` of the library `modal`: reply `true` at once to take the key, or `"next"` to leave it to the focused view and not to a sheet below. `askFocus` asks before the first field takes the keyboard: reply `true` after giving it to another view. An Escape nobody takes becomes `close`, unless `closable` is `false`.
 - **Closing.** `page.close()` plays the exit first. The page ends, and its view leaves the window, when the exit has played.
-
-### Noninteractive previews
-
-For a `LoomDocumentModal` preview that can be cancelled with Escape, set `traits.focus = nil` and `traits.handlesAllEvents = false`. Keep the defaults for `handlesEvents`, `redirectsMouse` and `contentBelow`.
-The preview reserves Escape alone. Pointer events, Return, typing and accessibility navigation remain available to the window underneath. A regular sheet with `focus = nil` and the default `handlesAllEvents = true` still blocks interaction behind it.
 
 ### Drawer
 
@@ -88,7 +83,6 @@ as a full-height panel at the leading edge (trailing in right-to-left) above ano
   `mirror("sourceControl", onto: button)` drives a view of another window from the overlay's document; `beforeNextWait { … }` runs once before the main run loop next waits (after the current event's updates have drawn).
 - **Fallbacks.** `LoomOverlayWindow.reducesMotion` reads Reduce Motion. `LoomWindowPop.show(window, content:)` fades the window in over 0.2 s while its content shrinks from 1.04 over 0.3 s, `hide(window, content:, completion:)` grows it to 1.04 while fading out over 0.3 s, then orders it out and restores alpha; with Reduce Motion they only fade.
   `fadeInTitlebar(of: window)` fades the traffic-light buttons and title in over 0.2 s.
-  On Linux and Windows `show` and `hide` take a `LoomPresentedWindow` and play in what the app draws in it, from the window's first frame on; its title bar and frame belong to the system and come and go at once.
 - **Snapshots of other views.** `LoomSnapshotImages.capture(view, maximumPointSize: 72)` renders a view of any window once into a `CGImage`; `LoomSnapshotImages` serves such images by name (`set(image, for: "source")`, with an optional `fallback` source) to `Image("source")`.
 - **A window transition.** A document that samples analytic springs (`motion.springSamples`, `motion.springSettle`, the `stdlib` topic) into linear keyframes, with `width`/`height`/`cornerRadius`/`shadowOpacity` tracks on a bubble and its shadow (the shadow path follows them), and the `mask` tracks on the element whose keyframes the borrowed content mirrors,
   reproduces a sampled Core Animation window transition frame for frame; tracks take up to 512 keyframes (about 4 s at 120 Hz).

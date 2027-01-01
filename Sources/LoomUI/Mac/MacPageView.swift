@@ -70,7 +70,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     package var runtime: LoomRustSession { session }
     package var loomIsVisible: Bool { showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible) }
     var showsMotion: Bool { frameClock.isVisible }
-    private var playing: Set<ObjectIdentifier> = []
+    private var playing: Set<ObjectIdentifier> = [], shownLayers: [ObjectIdentifier: Bool] = [:]
     private var shaderGeneration = 0
     private var shaders: [UInt64: LoomLayer] = [:]
     private var finishShaders: () -> Void = {}
@@ -378,6 +378,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
 
     private func show(_ document: Document, on page: Page, _ context: LoomUIContext) {
+        watchMediaData()
         renderer.glassFactory = context.makeGlass
         renderer.glassGroupFactory = context.makeGlassGroup
         display.providesTextFields = context.makeNativeControl != nil && context.nativeControls.contains(.textField)
@@ -446,7 +447,13 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
 
     package required init?(coder: NSCoder) { nil }
-    deinit { releaseSlots(); releaseReusableMedia(); releaseShaders(); holdSecureEntry(false) }
+    deinit {
+        releaseSlots()
+        releaseReusableMedia()
+        releaseShaders()
+        holdSecureEntry(false)
+        if session.keepsTimers { session.cancelScheduledActions() }
+    }
 
     package override var isFlipped: Bool { true }
     package override func makeBackingLayer() -> CALayer { session.document.isBlank ? super.makeBackingLayer() : LoomRootLayer() }
@@ -495,7 +502,16 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         needsLayout = true
         if window == nil { DispatchQueue.main.async { [weak self] in self?.updateNow() } }
     }
-    package func loomRuntimeWillScheduleActions(_ runtime: LoomRustSession) {}
+    package func loomRuntimeWillScheduleActions(_ runtime: LoomRustSession) {
+        guard !endsTimersWithWindow else { return }
+        endsTimersWithWindow = true
+        NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)), name: NSWindow.willCloseNotification, object: nil)
+    }
+    private var endsTimersWithWindow = false
+    @objc private func windowWillClose(_ notification: Notification) {
+        guard let window, notification.object as? NSWindow === window else { return }
+        session.endTimers()
+    }
 
     func apply(_ environment: LoomApp.Environment, context: LoomUIContext?) {
         userInterfaceLayoutDirection = environment.direction == .rightToLeft ? .rightToLeft : .leftToRight
@@ -590,7 +606,10 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         renderer.space = LoomRasterSpace.of(window)
         if let window { LoomWindowScale.shared.attach(self, to: window) }
         setFrames(false)
-        if window != nil { needsLayout = true } else { closeWindowOverlays() }
+        if window != nil { needsLayout = true } else {
+            closeWindowOverlays()
+            endActionsOutsideAWindow()
+        }
         watchFocus()
         windowAttachment &+= 1; onWindowChange?(.attachment(window))
     }
@@ -1061,10 +1080,27 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         stillSlots = Set(slots.mounts.filter { isStill($0.value) }.keys)
         defer { pendingChildViews.bind(slots) }
         return slots.update(handle, [.int(Int(NodeKind.media.rawValue))], session.document, childDocuments, still: stillSlots,
-                            follows: { ($0.renderObject as? LoomNativeControl)?.followsAncestorOpacity == true }, remove: releaseSlot)
+                            follows: { ($0.renderObject as? LoomNativeControl)?.followsAncestorOpacity == true }, remove: retireSlot)
     }
     private func isStill(_ mount: LoomPageSlots.Mount) -> Bool {
         (mount.element.renderObject as? LoomNativeControl).map { !$0.followsAncestorMotion && !$0.followsAncestorTransforms } == true
+    }
+
+    private func move(_ control: LoomNativeControl, of element: Element, to frame: CGRect, isStill: Bool) {
+        let motion = isStill || isLiveResizing ? nil : element.style.hostedMotion
+        LoomNativeMotion.move(control, to: frame, curve: control is LoomNativeMotionControl ? motion?.move : motion?.glide)
+    }
+
+    private func retireSlot(_ element: Element) {
+        guard isCommitted, !isLiveResizing, let motion = element.style.hostedMotion, motion.exit != nil, let control = element.renderObject as? LoomNativeControl,
+              !(control is LoomHostFramedControl), control.view.superview === self else { return releaseSlot(element) }
+        element.renderObject = nil
+        playing.remove(ObjectIdentifier(control))
+        (control as? LoomNativePlaybackControl)?.setPlayable(false)
+        control.view.layer.map { followedTargets.release($0) }
+        motion.leave(control.view) { [weak self] view in
+            self?.slots.mounts.values.contains { ($0.element.renderObject as? LoomNativeControl)?.view === view } == true
+        }
     }
 
     private func releaseSlot(_ element: Element) {
@@ -1072,6 +1108,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             element.renderObject = nil
             playing.remove(ObjectIdentifier(hosted))
             hosted.setPlayable(false)
+            if shownLayers.removeValue(forKey: ObjectIdentifier(hosted)) == true { (hosted as? LoomHostedMotionLayer)?.setShown(false) }
             hosted.mount(in: nil)
             hosted.layer.removeFromSuperlayer()
             return
@@ -1165,6 +1202,21 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         return control.view
     }
 
+    private func watchMediaData() {
+        NotificationCenter.default.removeObserver(self, name: LoomMediaData.didChange, object: nil)
+        guard session.document.has(.media) else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(mediaDataChanged(_:)), name: LoomMediaData.didChange, object: nil)
+    }
+    @objc private func mediaDataChanged(_ notification: Notification) {
+        guard let id = notification.userInfo?[LoomMediaData.changedIDKey] as? String else { return }
+        for element in slots.elements where LoomMediaSource(element.style.image)?.dataID == id {
+            (element.renderObject as? LoomNativeControl)?.update(element, theme: text.theme, animated: true)
+            if let hosted = element.renderObject as? LoomHostedLayer {
+                LoomLayerTransaction.still { hosted.update(element, size: hosted.layer.bounds.size, scale: text.scale, space: LoomRasterSpace.of(window), theme: text.theme) }
+            }
+        }
+    }
+
     private func releaseSlots() {
         playTracks([:], in: &slotTracks, frameTime: 0, stepped: 0)
         for element in slots.mounts.values.map(\.element) + artworks.values { releaseSlot(element) }
@@ -1190,7 +1242,10 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         for element in slots.mounts.values.map(\.element) + artworks.values {
             if let control = element.renderObject as? LoomNativePlaybackControl {
                 play(control, inBackground: control.playsInBackgroundWindow, isSeen: LoomHostedPlayback.shows(element, in: bounds) { $0.frame }, control.setPlayable)
-            } else if let hosted = element.renderObject as? LoomHostedLayer, hosted.playsMedia {
+                continue
+            }
+            if let motion = element.renderObject as? LoomHostedMotionLayer, shownLayers.updateValue(isVisible, forKey: ObjectIdentifier(motion)) != isVisible { motion.setShown(isVisible) }
+            if let hosted = element.renderObject as? LoomHostedLayer, hosted.playsMedia {
                 let layer = hosted.layer, followsAncestor = hosted.playbackVisibleAncestorID != nil
                 let isSeen = isVisible && layer.superlayer != nil && FlatLevels.overlaps(layer.convert(layer.bounds, to: content), visible)
                 play(hosted, inBackground: hosted.playsInBackgroundWindow || followsAncestor && !isCovered, again: followsAncestor, isSeen: isSeen, hosted.setPlayable)
@@ -1207,7 +1262,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         if let presented, landed.contains(presented.host), var reply = session.handle?.observe([.string("mediaInside"), .string(presented.id)]) {
             while let key = reply.integer(8) { if let element = slots.mounts[key]?.element { inside.insert(ObjectIdentifier(element)) } }
         }
-        guard let hosted = hostSlots(factory: { $0.kind == .textField ? makeHostField : media }, child: { makeChildDocumentControl($0) }, isReleased: releasedNatives.contains, { control, mount, frame, last in
+        guard let hosted = hostSlots(factory: { $0.kind == .textField ? makeHostField : media }, child: { makeChildDocumentControl($0) }, isReleased: releasedNatives.contains, { control, mount, frame, last, isNew in
             let child = control.view, element = mount.element, isField = element.kind == .textField
             if child.layer == nil { child.wantsLayer = true }
             let home = inside.contains(ObjectIdentifier(element)) ? presented?.host ?? self : self, moves = child.superview !== home
@@ -1218,7 +1273,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             if let framed = control as? LoomHostFramedControl {
                 if last != frame || moves { framed.slotChanged(place) }
             } else {
-                if child.frame != place { child.frame = place }
+                if child.frame != place { move(control, of: element, to: place, isStill: last == nil || moves || isField) }
                 clips = HostedClipPlan.clip(control, at: frame, ancestors: element.parent, isFlipped: isFlipped) { $0.frame }
             }
             let level = mount.flags & 8 != 0 ? 2 : mount.isRaised && (display.raisesInScrolls || mount.scrolls.last?.1.isEmpty == true) ? 1 : 0
@@ -1227,6 +1282,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
             if control.followsAncestorOpacity { followedOpacity.apply(mount.level * Float(element.parent?.style.opacity ?? 1), to: child) }
             else if let opacity = mount.pathOpacity { followedOpacity.apply(Float(opacity), to: child) }
             else { followedOpacity.reset(child) }
+            if isNew, isCommitted, !isLiveResizing, !isField, !(control is LoomHostFramedControl) { element.style.hostedMotion?.appear(control) }
             let tracks = mount.tracks.filter { $0.kind != 9 || control.followsAncestorOpacity }
             if layer.mask == nil, tracks.contains(where: { $0.kind == 7 || $0.kind == 8 }) {
                 let mask = CAShapeLayer()
@@ -1310,7 +1366,8 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
 
     @discardableResult private func pointer(_ kind: Int, _ event: NSEvent, _ extra: [LoomApp.Value], at place: NSPoint? = nil) -> Bool {
         if !isCommitted { updateNow() }
-        return isCommitted && pointer(kind, at: convert(place ?? event.locationInWindow, from: nil), window: event.locationInWindow, flags: event.modifierFlags.rawValue, extra)
+        let point = convert(place ?? event.locationInWindow, from: nil)
+        return isCommitted && pointer(kind, at: point, window: point, flags: event.modifierFlags.rawValue, extra)
     }
     package func takeFocus() {
         if acceptsFirstResponder { window?.makeFirstResponder(self) }
@@ -1624,7 +1681,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
         let p = convert(event.locationInWindow, from: nil)
         let answer = session.pointer([.int(29), .double(p.x), .double(p.y), .double(event.scrollingDeltaX), .double(event.scrollingDeltaY),
                                       .int(Int(event.eventPhase.rawValue)), .int(Int(event.eventMomentum.rawValue)), .bool(LoomPlatformView.isScrollInverted)],
-                                     window: event.locationInWindow, flags: UInt(event.eventModifiers.rawValue), time: Date().timeIntervalSince1970)
+                                     window: p, flags: UInt(event.eventModifiers.rawValue), time: Date().timeIntervalSince1970)
         if answer?.changed == true { needsLayout = true }
         return answer.map { $0.flags & 4 != 0 } == true
     }

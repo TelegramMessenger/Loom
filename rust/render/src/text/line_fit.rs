@@ -35,12 +35,9 @@ impl Cluster for Shaped {
     fn allowed(self) -> bool { self.allowed != 0 }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Scalar {
-    pub value: u32,
-    pub opens: u8,
-    pub closes: u8,
+#[derive(Clone, Copy)]
+struct Scalar {
+    value: u32,
 }
 
 pub fn hard_break(value: u32) -> bool {
@@ -56,6 +53,29 @@ fn french_mark(value: u32) -> bool {
 }
 
 impl Scalar {
+    fn last(units: &[u16]) -> Self {
+        let pair = units.get(units.len().saturating_sub(2)..).unwrap_or_default();
+        let value = char::decode_utf16(pair.iter().copied()).last().map_or(0, |letter| {
+            letter.map_or_else(|lone| lone.unpaired_surrogate().into(), u32::from)
+        });
+        Self { value }
+    }
+
+    fn opens(self) -> bool {
+        matches!(self.value, 0x28 | 0x5b | 0x7b | 0xab | 0x2018 | 0x201a | 0x201b | 0x201c | 0x201e | 0x201f |
+            0x2039 | 0x2329 | 0x3008 | 0x300a | 0x300c | 0x300e | 0x3010 | 0x3014 | 0x3016 |
+            0x3018 | 0x301a | 0x301d | 0xfe17 | 0xfe35 | 0xfe37 | 0xfe39 | 0xfe3b | 0xfe3d |
+            0xfe3f | 0xfe41 | 0xfe43 | 0xfe47 | 0xfe59 | 0xfe5b | 0xfe5d | 0xff08 | 0xff3b |
+            0xff5b | 0xff5f | 0xff62)
+    }
+
+    fn closes(self) -> bool {
+        matches!(self.value, 0x29 | 0x5d | 0x7d | 0xbb | 0x2019 | 0x201d | 0x203a | 0x232a | 0x3009 | 0x300b |
+            0x300d | 0x300f | 0x3011 | 0x3015 | 0x3017 | 0x3019 | 0x301b | 0x301e | 0x301f |
+            0xfe18 | 0xfe36 | 0xfe38 | 0xfe3a | 0xfe3c | 0xfe3e | 0xfe40 | 0xfe42 | 0xfe44 |
+            0xfe48 | 0xfe5a | 0xfe5c | 0xfe5e | 0xff09 | 0xff3d | 0xff5d | 0xff60 | 0xff63)
+    }
+
     fn ideograph(self) -> bool {
         matches!(self.value, 0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff |
             0xf900..=0xfaff | 0x20000..=0x3ffff)
@@ -89,22 +109,20 @@ impl Scalar {
         let Some(next) = next else { return self.ideograph() };
         let stop = matches!(self.value, 0x3001 | 0x3002 | 0xff01 | 0xff0c | 0xff0e | 0xff1a | 0xff1b | 0xff1f);
         let latin = stop && char::from_u32(next.value).is_some_and(|c| c.is_ascii_alphanumeric());
-        (latin || self.ideograph() || next.ideograph()) && self.opens == 0 && !self.joiner()
-            && next.closes == 0 && !next.joiner() && !next.nonstarter()
+        (latin || self.ideograph() || next.ideograph()) && !self.opens() && !self.joiner()
+            && !next.closes() && !next.joiner() && !next.nonstarter()
     }
 }
 
-pub fn prepare(
-    clusters: &mut [Shaped],
-    kept: usize,
-    units: &[u16],
-    offset: isize,
-    breaks: &[isize],
-    fallback: &[Scalar],
-) -> Option<bool> {
-    if kept > clusters.len() || offset < 0 || !fallback.is_empty() && fallback.len() != clusters.len() {
-        return None;
-    }
+pub fn prepare(clusters: &mut [Shaped], units: &[u16], breaks: Option<&[isize]>) -> Option<bool> {
+    let scalars = match breaks {
+        Some(_) => Vec::new(),
+        None => {
+            let ends = clusters.iter().map(|c| c.location.checked_add(c.length));
+            ends.map(|end| Some(Scalar::last(units.get(..usize::try_from(end?).ok()?)?))).collect::<Option<_>>()?
+        }
+    };
+    let breaks = breaks.unwrap_or_default();
     let mut tabs = false;
     let mut next = 0;
     let mut after_space = false;
@@ -113,15 +131,13 @@ pub fn prepare(
         if c.length <= 0 || c.location < 0 {
             return None;
         }
-        if i >= kept {
-            let first = *units.get((c.location - offset) as usize)?;
-            let last = *units.get((end - offset - 1) as usize)?;
-            c.hard = hard_break(last.into()) as u8;
-            c.blank = (c.whitespace() && !kept_space(first.into())) as u8;
-        }
+        let first = *units.get(c.location as usize)?;
+        let last = *units.get(end as usize - 1)?;
+        c.hard = hard_break(last.into()) as u8;
+        c.blank = (c.whitespace() && !kept_space(first.into())) as u8;
         tabs |= c.tab();
-        if let Some(scalar) = fallback.get(i) {
-            c.allowed = scalar.allows_break(c.whitespace(), fallback.get(i + 1)) as u8;
+        if let Some(scalar) = scalars.get(i) {
+            c.allowed = scalar.allows_break(c.whitespace(), scalars.get(i + 1)) as u8;
         } else {
             while breaks.get(next).is_some_and(|&b| b < end) {
                 next += 1;
@@ -130,13 +146,12 @@ pub fn prepare(
         }
         let lone = i > 0 && !after_space;
         after_space = c.whitespace();
-        let marked = || match units.get((end - offset) as usize..) {
+        let marked = || match units.get(end as usize..) {
             Some([0x3a, 0x29, ..] | [0x3a, 0x2d, 0x29, ..]) => false,
             Some([mark, ..]) => french_mark((*mark).into()),
             _ => false,
         };
-        let space = || units.get((c.location - offset) as usize) == Some(&0x20);
-        if i >= kept && c.allowed == 0 && c.length == 1 && lone && space() && marked() {
+        if c.allowed == 0 && c.length == 1 && lone && first == 0x20 && marked() {
             c.blank = 0;
         }
     }
@@ -449,13 +464,7 @@ mod tests {
             offset += length;
             cluster
         }).collect();
-        let scalars: Vec<_> = text.chars().map(|ch| Scalar {
-            value: ch.into(),
-            opens: (ch == '（') as u8,
-            closes: (ch == '）') as u8,
-        }).collect();
-        let fallback = if breaks.is_some() { &[][..] } else { &scalars };
-        prepare(&mut clusters, 0, &units, 0, breaks.unwrap_or_default(), fallback).unwrap();
+        prepare(&mut clusters, &units, breaks).unwrap();
         clusters
     }
 
@@ -481,15 +490,15 @@ mod tests {
     }
 
     #[test]
-    fn growing_text_updates_the_breaks_of_the_reused_prefix() {
-        let mut cs = shaped("ab 🙂", Some(&[1, 3]));
-        cs.push(Shaped { location: 5, length: 1, tab: 1, ..Default::default() });
+    fn clusters_take_the_breaks_of_the_host_and_need_all_their_units() {
+        let units: Vec<_> = "ab 🙂\t".encode_utf16().collect();
+        let mut cs = shaped("ab 🙂\t", Some(&[1, 3]));
         assert!(!cs[1].allowed());
-        assert_eq!(prepare(&mut cs, 4, &[9], 5, &[1, 2, 3, 6], &[]), Some(true));
+        assert_eq!(prepare(&mut cs, &units, Some(&[1, 2, 3, 6])), Some(true));
         assert!(cs[1].allowed() && cs[4].allowed());
-        assert_eq!(prepare(&mut cs, 5, &[], 6, &[1, 3, 6], &[]), Some(true));
+        assert_eq!(prepare(&mut cs, &units, Some(&[1, 3, 6])), Some(true));
         assert!(!cs[1].allowed() && cs[4].allowed());
-        assert!(prepare(&mut cs, 6, &[], 6, &[], &[]).is_none());
+        assert!(prepare(&mut cs, &units[..5], Some(&[])).is_none());
     }
 
     #[test]
@@ -549,6 +558,23 @@ mod tests {
             &[5, 8, 15, 18],
             &[(7, &[5, 8, 15, 18]), (11, &[12, 18]), (12, &[8, 18])],
         );
+    }
+
+    #[test]
+    fn a_line_ends_after_the_blank_that_does_not_fit() {
+        for (text, breaks, cases) in [
+            ("one two :) x", [4, 11, 12], &[(0, 70., 8), (0, 80., 4), (4, 30., 4), (8, 20., 3)][..]),
+            ("one two\t:) x", [4, 11, 12], &[(0, 70., 8), (0, 90., 4), (4, 30., 4), (8, 20., 3)]),
+            ("one two \u{a0} :) x", [4, 13, 14], &[(0, 70., 10)]),
+            ("one two\u{a0}:) x", [4, 11, 12], &[(0, 70., 4)]),
+            ("one two\u{202f}:) x", [4, 11, 12], &[(0, 70., 4)]),
+        ] {
+            let cs = shaped(text, Some(&breaks));
+            for &(start, width, count) in cases {
+                let line = line_range(&cs, &[], breaks[2], start, width, true, cs.len());
+                assert_eq!(line.length, count, "{text} from {start} at {width}");
+            }
+        }
     }
 
     #[test]

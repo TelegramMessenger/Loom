@@ -28,18 +28,14 @@ pub(in crate::text::label) fn held(text: &str) -> Label {
     }
     let looks = [Look { ascent: 8., descent: 2., ..Look::default() }];
     let source = Source {
-        offset: 0,
-        same: 0,
-        first: 0,
         units: &units,
         letters: &letters,
         spans: &[Span { end: units.len() as isize, style: 0 }],
         looks: &looks,
-        breaks: &breaks,
-        fallback: &[],
+        breaks: Some(&breaks),
         readings: &readings,
     };
-    Label::open(None, source).unwrap()
+    Label::open(source).unwrap()
 }
 
 type Marker = fn(isize, bool) -> Result<Mark<'static>, Missing>;
@@ -101,7 +97,7 @@ fn wrapped<S: LineSource>(
     limit: isize,
 ) -> Result<Lines<S::Line>, S::Stop> {
     let mut laid = Lines::default();
-    let stacking = Stack { limit, mode: 0, wraps: false }.stacking(0, 17., 2., 0.);
+    let stacking = Stack { limit, mode: 0 }.stacking(0, 17., 2., 0.);
     assert!(walk::stack(source, stacking, room, &mut laid)?);
     Ok(laid)
 }

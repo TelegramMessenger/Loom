@@ -2,14 +2,10 @@
 import CLoomHost
 import Foundation
 import HostInput
-import class LoomCore.LoomAlignedClock
 import PlatformServices
 import PlatformWindows
 
 final class HostShell: WindowsBrowserShell {
-    private static let lock = NSLock()
-    private static var program: String?
-
     func openURI(_ uri: String) -> Bool { loom_workspace_visit(uri, "") }
 
     func openFile(_ path: String) -> Bool { loom_workspace_open(path, false) }
@@ -18,13 +14,7 @@ final class HostShell: WindowsBrowserShell {
 
     func openFolder(_ folder: String) { _ = openFile(folder) }
 
-    func defaultProgID(forURLScheme scheme: String) -> String? {
-        Self.lock.withLock {
-            Self.program = nil
-            loom_workspace_program(scheme) { HostShell.program = String(cString: $0) }
-            return Self.program
-        }
-    }
+    func defaultProgID(forURLScheme scheme: String) -> String? { HostText.read { loom_workspace_program(scheme, $0) } }
 
     func recycle(_ paths: [String], completion: @escaping (Result<[String: String], Error>) -> Void) {
         HostWorkspace.move(paths.map { URL(fileURLWithPath: $0, isDirectory: false) }) { result in
@@ -39,7 +29,7 @@ final class HostWorkspace: DesktopWorkspace {
 
     init(_ windows: WindowsWorkspace, program: String? = nil) {
         (self.windows, self.program) = (windows, program)
-        super.init(base: windows, browserScheme: "windows-browser", deliver: windows.deliver)
+        super.init(base: windows, browserScheme: "windows-browser", sessionEvents: HostSession.shared, deliver: windows.deliver)
     }
 
     override func runningApplication(processIdentifier: Int32) -> PlatformRunningApplication? {
@@ -108,25 +98,6 @@ final class HostWorkspace: DesktopWorkspace {
         }
         done.wait()
         return try moved.get().first
-    }
-}
-
-final class HostSessionEvents: WindowsSessionBus {
-    func observe(_ handler: @escaping (WindowsSessionSignal, @escaping () -> Void) -> Void) -> PlatformObservation {
-        HostSessionBus.shared.observe { change, handled in
-            if change == .sleeping(false) { WindowsPlatform.onMain { NotificationCenter.default.post(name: LoomAlignedClock.clockDidChange, object: nil) } }
-            handler(Self.signal(change), handled)
-        }
-    }
-
-    private static func signal(_ change: DesktopSessionChange) -> WindowsSessionSignal {
-        switch change {
-        case let .sleeping(asleep): return asleep ? .suspend : .resume
-        case let .displaysAsleep(asleep): return .displayPower(on: !asleep)
-        case let .locked(locked): return .sessionLocked(locked)
-        case let .active(active): return .sessionConnected(active)
-        default: return .notificationLost
-        }
     }
 }
 #endif

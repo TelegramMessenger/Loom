@@ -101,7 +101,9 @@ public final class LoomMockupFolder {
 
     public func compile(_ name: String, prelude: String) throws -> Document {
         guard let mockup = mockup(named: name) else { throw LoomMockupError("No mockup named \(name).") }
-        let source = try String(contentsOf: mockup.source, encoding: .utf8)
+        guard let source = mockupQuery(String.self, "source", ["directory": directory.path, "name": name]) else {
+            throw LoomMockupError("Cannot read \(name).loom.")
+        }
         do {
             return try LoomCompiler.compile(source, prelude: prelude, libraries: LoomMockupLibrary.registry(), trust: .app,
                                             modules: LoomModules.fileResolver(root: directory), sourceID: mockup.source.path)
@@ -216,7 +218,8 @@ public final class LoomMockupImages: LoomImageSource {
             }
             images.removeObject(forKey: key)
         }
-        let image = (try? Data(contentsOf: url)).flatMap { LoomImage(data: $0)?.cgImage }
+        let data = mockupQuery(String.self, "image-data", ["directory": folder.directory.path, "name": name]).flatMap { Data(base64Encoded: $0) }
+        let image = data.flatMap { LoomImage(data: $0)?.cgImage }
         if let image, let stamp {
             let bytes = image.bytesPerRow.multipliedReportingOverflow(by: image.height)
             if !bytes.overflow, bytes.partialValue <= images.totalCostLimit {

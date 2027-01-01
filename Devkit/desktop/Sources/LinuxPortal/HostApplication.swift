@@ -23,13 +23,13 @@ struct HostWindowControl {
 final class HostApplication: LinuxWindowWatchHost {
     fileprivate static var presence: ((Bool, Bool) -> Void)?
 
-    private static let deviceModel = HostFiles.text(loom_device_model())
+    private static let deviceModel = HostText.read(loom_device_model)
 
     private final class Window {}
 
     private let base: PlatformApplication
     private let status: (() -> PlatformStatusItem)?
-    private let appearance: (DesktopAppearance<PortalRGB> & PlatformAccentSource)?
+    private let appearance: HostAppearance?
     private let control: HostWindowControl
     private let window = Window()
     private let watch = LinuxWindowWatch()
@@ -41,7 +41,7 @@ final class HostApplication: LinuxWindowWatchHost {
     private var isHiding = false
     private var attentionRequests = 0
 
-    init(base: PlatformApplication, status: (() -> PlatformStatusItem)?, appearance: (DesktopAppearance<PortalRGB> & PlatformAccentSource)?, control: HostWindowControl = HostWindowControl()) {
+    init(base: PlatformApplication, status: (() -> PlatformStatusItem)?, appearance: HostAppearance?, control: HostWindowControl = HostWindowControl()) {
         self.base = base
         self.status = status
         self.appearance = appearance
@@ -120,7 +120,7 @@ final class HostApplication: LinuxWindowWatchHost {
         }
     }
     var isRightToLeft: Bool { base.isRightToLeft }
-    var deviceModelName: String { base.deviceModelName.isEmpty ? Self.deviceModel : base.deviceModelName }
+    var deviceModelName: String { Self.deviceModel ?? base.deviceModelName }
     func dispatchModalEvent(for window: AnyObject) -> Bool { false }
     func sendAction(named name: String, from sender: AnyObject?) -> Bool { base.sendAction(named: name, from: sender) }
     func setActivationPolicy(_ policy: PlatformActivationPolicy) { base.setActivationPolicy(policy) }

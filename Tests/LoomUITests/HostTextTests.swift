@@ -100,7 +100,7 @@ final class HostTextTests: HostTextTestCase {
                 }
             }
             XCTAssertEqual(box?.key.host?.generation, generation)
-            XCTAssertEqual(registry.boxKeyCount(in: cache), 1)
+            XCTAssertEqual(cache.keyCount, 1)
             weakBox = box
         }
         XCTAssertNotNil(weakBox, "the cache retains the resolved box")
@@ -376,14 +376,14 @@ final class HostTextTests: HostTextTestCase {
         XCTAssertEqual(fresh.string as String, "Fallback")
         XCTAssertFalse(fresh.lines.first === shared.lines.first)
         XCTAssertTrue(cachedBox() === fresh)
-        XCTAssertEqual(view.textSystem.hostBoxKeyCount, 0)
+        XCTAssertEqual(view.textSystem.hostBoxes.keyCount, 0)
 
         let generation = try XCTUnwrap(registry.admit([(id, host)])?.first)
         push(view, id: id, text: "Fallback", width: 300, generation: generation)
         let installed = try drawnBox(view)
         XCTAssertTrue(installed.lines.first === host.lines.first)
         XCTAssertTrue(cachedBox() === installed)
-        XCTAssertGreaterThan(view.textSystem.hostBoxKeyCount, 0)
+        XCTAssertGreaterThan(view.textSystem.hostBoxes.keyCount, 0)
 
         registry.unregister(id)
         set(view, "paintColor", .string("#334455"))
@@ -642,7 +642,7 @@ final class HostTextTests: HostTextTestCase {
         let dark = try layout("Dark host wraps onto several lines", width: 70, theme: .dark)
         LoomHostText.shared.register(id, dark)
 
-        view.theme = .dark
+        view.replaceTheme(.dark)
 
         XCTAssertTrue(try drawnBox(view).lines.first === dark.lines.first)
         XCTAssertEqual(view.element(id: "t")?.frame.height, dark.size.height)
@@ -665,7 +665,7 @@ final class HostTextTests: HostTextTestCase {
             }
             LoomHostText.shared.register(id, dark.withPaletteIdentity(next.identity))
             push(view, id: id, text: "Span fallback", width: 298)
-            view.theme = next
+            view.replaceTheme(next)
 
             XCTAssertTrue(try drawnBox(view).lines.first === dark.lines.first, "rebuilds: \(rebuilds)")
             XCTAssertEqual(view.element(id: "t")?.frame.height, dark.size.height, "rebuilds: \(rebuilds)")
@@ -829,7 +829,7 @@ final class HostTextTests: HostTextTestCase {
         }
 
         registry.unregister(id)
-        XCTAssertEqual(view.textSystem.hostBoxKeyCount, 0)
+        XCTAssertEqual(view.textSystem.hostBoxes.keyCount, 0)
         try autoreleasepool {
             let replacement = try layout("Registered text", width: 60)
             let newGeneration = registry.register(id, replacement)
@@ -859,8 +859,8 @@ final class HostTextTests: HostTextTestCase {
         }
 
         XCTAssertNil(original)
-        XCTAssertGreaterThan(view.textSystem.hostBoxKeyCount, 0)
-        XCTAssertLessThanOrEqual(view.textSystem.hostBoxKeyCount, 256)
+        XCTAssertGreaterThan(view.textSystem.hostBoxes.keyCount, 0)
+        XCTAssertLessThanOrEqual(view.textSystem.hostBoxes.keyCount, 256)
     }
 
     func testMissingHostDefersWrappedFallbackDuringParallelLayout() throws {

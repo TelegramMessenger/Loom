@@ -1,4 +1,5 @@
 import AppKit
+import LoomApp
 import LoomBridge
 import Metal
 import QuartzCore
@@ -89,19 +90,18 @@ extension LoomUITestCase {
 }
 
 class HostedTransitionTestCase: LoomUITestCase {
-    var later = 0.0, made: [String: EmptyControl] = [:]
+    var made: [String: EmptyControl] = [:]
 
-    func view(_ transition: String) throws -> LoomView {
+    func view(_ transition: String) throws -> LoomMacPageView {
         try opening("Media(\"page\").frame(width: 120, height: 80).transition(\"\(transition)\").id(\"page\")")
     }
 
-    func opening(_ content: String, over shown: String = "") throws -> LoomView {
-        let view = try hostedView("state open = false\nZStack(alignment: .topLeading) {\n\(shown)\nif open {\n\(content)\n}\n}.frame(width: 300, height: 300)") { [unowned self] element, _ in
+    func opening(_ content: String, over shown: String = "") throws -> LoomMacPageView {
+        let view = try hostedPage("state open = false\nZStack(alignment: .topLeading) {\n\(shown)\nif open {\n\(content)\n}\n}.frame(width: 300, height: 300)") { [unowned self] element, _ in
             let control = EmptyControl(layerBacked: true)
             made[element.style.image] = control
             return control
         }
-        view.rustPage?.clock = { [unowned self] in Date().timeIntervalSince1970 + later }
         return view
     }
 
@@ -198,7 +198,7 @@ func adoptPlacedRows(_ view: LoomView) -> Bool {
     return view.runtime.pageSession?.adoptFrames(view.runtime, placed: true) == true
 }
 
-func set(_ view: LoomView, _ name: String, _ value: Value) {
+func set(_ view: any LoomPageView, _ name: String, _ value: Value) {
     view.runtime.set(name, value)
     view.updateNow()
 }
@@ -241,7 +241,7 @@ func event(_ view: NSView, _ type: NSEvent.EventType, _ p: CGPoint, clicks: Int 
     NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: flags, timestamp: time ?? ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: pressure)!
 }
 
-func hoverPointer(_ view: LoomView, _ p: CGPoint) {
+func hoverPointer(_ view: any LoomPageView, _ p: CGPoint) {
     view.mouseMoved(with: event(view, .mouseMoved, p, clicks: 0, pressure: 0))
 }
 
@@ -392,11 +392,11 @@ func loomLayer(in layer: CALayer) -> LoomLayer? {
 
 func layer(_ view: LoomView, _ id: String) throws -> LoomLayer { try XCTUnwrap(view.mountedLayer(id)) }
 
-func slot(_ view: LoomView, _ name: String) -> Value {
+func slot(_ view: any LoomPageView, _ name: String) -> Value {
     view.runtime.value(of: name) ?? .null
 }
 
-func field(_ view: LoomView, _ name: String, _ key: String) -> Double? {
+func field(_ view: any LoomPageView, _ name: String, _ key: String) -> Double? {
     guard case let .record(r) = slot(view, name) else { return nil }
     return r[key]?.asDouble
 }
@@ -532,17 +532,17 @@ func click(_ view: LoomView, _ p: CGPoint) {
     view.mouseUp(with: event(view, .leftMouseUp, p))
 }
 
-func list(_ view: LoomView, _ name: String) -> [Value] {
+func list(_ view: any LoomPageView, _ name: String) -> [Value] {
     if case let .list(items)? = view.runtime.value(of: name) { return items }
     return []
 }
 
-func open(_ view: LoomView) {
+func open(_ view: any LoomPageView) {
     view.runtime.set("open", .bool(true))
     view.updateNow()
 }
 
-func close(_ view: LoomView) {
+func close(_ view: any LoomPageView) {
     view.runtime.set("open", .bool(false))
     view.updateNow()
 }
@@ -555,7 +555,7 @@ func fill(_ view: LoomView, _ id: String) throws -> CGColor? {
     (try XCTUnwrap(view.element(id: id)).renderObject as? CALayer)?.backgroundColor
 }
 
-func integer(_ view: LoomView, _ name: String) -> Int {
+func integer(_ view: any LoomPageView, _ name: String) -> Int {
     view.runtime.value(of: name)?.asInt ?? -1
 }
 
@@ -563,7 +563,7 @@ func color(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat =
     CGColor(srgbRed: red, green: green, blue: blue, alpha: alpha)
 }
 
-func int(_ view: LoomView, _ name: String) -> Int { view.runtime.value(of: name)?.asInt ?? -1 }
+func int(_ view: any LoomPageView, _ name: String) -> Int { view.runtime.value(of: name)?.asInt ?? -1 }
 
 func rows(_ list: Element) -> [Int: Element] {
     Dictionary(uniqueKeysWithValues: list.children.compactMap { row in row.locals.last?.asInt.map { ($0, row) } })
@@ -728,4 +728,45 @@ extension LoomLayerScrollMotion {
     }
 
     var releaseVelocity: Double? { !isOnCourse ? nil : path[path.count == 3 ? 1 : 2] }
+}
+
+final class TestSheet: PageEvents {
+    let content: NSView
+    private let document: Document, facts: LoomRecord, state: [String: Value]
+    private(set) var events: [String] = []
+    private(set) var page: Page?
+    private(set) weak var view: LoomView!
+    private(set) weak var sheet: ModalSheet!
+    var box: LoomPresentationHost { sheet.frame.box }
+
+    init(_ content: NSView, _ document: Document, _ facts: LoomRecord = ["animated": false], state: [String: Value] = [:]) {
+        (self.content, self.document, self.facts, self.state) = (content, document, facts, state)
+    }
+
+    func open(in window: NSWindow, covering parent: NSView? = nil) {
+        let destination = LoomView.destination(id: "sheet", document: document, context: .init(theme: .light, localize: { $0 }), frame: .zero, trust: .app, over: window, covering: parent) { [unowned self] (view: LoomView) in
+            self.view = view
+            view.media = { [content] element, _ in element.style.image == "modal:content" ? LoomHostedControl(content) : nil }
+            sheet = ModalSheet.live.first { $0.frame.page === view }
+        }
+        do { page = try LoomApp.open(document: "sheet", in: destination, values: state.merging(["modal": .record(facts)]) { $1 }, environment: .init(), events: self) } catch { XCTFail("\(error)") }
+    }
+
+    func set(_ values: [String: Value]) {
+        XCTAssertNoThrow(try page?.set(values))
+        view?.updateNow()
+    }
+
+    func close() {
+        page?.close()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+
+    func action(_ page: Page, name: String, arguments: [Value]) { events.append(name == "modal" ? arguments[0].asString ?? "" : name) }
+    func call(_ page: Page, request: Request, library: String, function: String, arguments: [Value]) {
+        let takesFocus = function == "askFocus" && content.acceptsFirstResponder
+        if takesFocus { sheet.window.makeFirstResponder(content) } else { events.append(function) }
+        XCTAssertNoThrow(try page.reply(to: request, result: .success(.bool(takesFocus))))
+    }
+    func failed(_ page: Page, failure: PageFailure) { XCTFail("\(failure)") }
 }

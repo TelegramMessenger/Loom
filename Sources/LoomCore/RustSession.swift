@@ -675,12 +675,7 @@ public final class LoomRustSession {
         document.slot(named: slotName).map { applyListOps(slot: $0, ops) } ?? false
     }
 
-    @discardableResult
-    public func applyListOps(_ slotName: String, field: String, _ ops: [LoomListOp]) -> Bool {
-        document.slot(named: slotName).map { applyListOps(slot: $0, field: field, ops) } ?? false
-    }
-
-    package func applyListOps(slot: Int, field: String? = nil, _ ops: [LoomListOp], request: UInt64? = nil, event: [Value]? = nil) -> Bool {
+    package func applyListOps(slot: Int, field: String? = nil, _ ops: [LoomListOp], event: [Value]? = nil) -> Bool {
         guard !pageRefused, !isPreparingLazyRowResource, document.state.indices.contains(slot), !ops.isEmpty else { return false }
         if collectingHeights {
             for list in lazyForEaches where document.node(list.node, is: LOOM_NODE_ROWS_SIZED) {
@@ -688,7 +683,7 @@ public final class LoomRustSession {
             }
         }
         let moves = captureMoves(slot: slot, field: field, ops)
-        guard send((event ?? Self.listEvent(slot, field, ops, request)) + (askedCurve?.event ?? [])).contains(slot) else { return false }
+        guard send((event ?? Self.listEvent(slot, field, ops)) + (askedCurve?.event ?? [])).contains(slot) else { return false }
         pending.lazyRowMoves += moves
         return true
     }
@@ -1464,15 +1459,12 @@ public final class LoomRustSession {
             guard let element = runtime.measuredElement(index, node, frame, row: row) else { return }
             session.measuringLeaf = true
             defer { session.measuringLeaf = false }
-            if operation == 0 || operation == 3 {
+            if operation == 1 {
+                answer = LoomRustPacket.size(measurer.imageSize(element))
+            } else {
                 var out = LoomRustPacket.size(measurer.measureText(element, maxWidth: width))
                 if operation == 0 { out[5] = 3; out.append(measurer.textBrokeLines(element).map { $0 ? 2 : 1 } ?? 0) }
                 answer = out
-            } else if operation == 1 {
-                answer = LoomRustPacket.size(measurer.imageSize(element))
-            } else {
-                measurer.imagePlaced(element)
-                answer = LoomRustPacket.size(.zero)
             }
         case 21:
             guard let key = reader.text(), let args = reader.values(), reader.isAtEnd else { return }
@@ -1897,7 +1889,7 @@ public final class LoomRustSession {
 }
 
 extension LoomRustSession {
-    package static func listEvent(_ slot: Int, _ field: String?, _ ops: [LoomListOp], _ request: UInt64? = nil) -> [Value] {
+    package static func listEvent(_ slot: Int, _ field: String?, _ ops: [LoomListOp]) -> [Value] {
         let changes = ops.map { op -> Value in
             switch op {
             case .keyed: return .null
@@ -1908,7 +1900,7 @@ extension LoomRustSession {
             case let .move(key, to, from): return .list([.int(4), key, .int(to), from.map(Value.int) ?? .null])
             }
         }
-        return [.int(7), .int(slot), field.map(Value.string) ?? .null, request.map { .int(Int($0)) } ?? .null, .list(changes)]
+        return [.int(7), .int(slot), field.map(Value.string) ?? .null, .null, .list(changes)]
     }
 
     func cancelPageCalls() {
@@ -1987,10 +1979,7 @@ extension LoomRustSession {
             old?.cancel?()
             guard live(i, request, pageID), let subscribe = currentBindings?.sources[Int(document.sources[i].function)] ?? (runsInRust(document.sources[i]) ? watchWall : nil) else { return }
             let slotName = document.state[slot].name
-            let call = LoomCall(origin: origin, current: read(slot), previous: previous, trust: trust, listOps: { [weak self] field, ops in
-                guard Thread.isMainThread, let self, self.live(i, request, pageID), !ops.isEmpty else { return false }
-                return self.applyListOps(slot: slot, field: field, ops, request: request)
-            }, send: sender())
+            let call = LoomCall(origin: origin, current: read(slot), previous: previous, trust: trust, send: sender())
             let cancel = subscribe(args, call) { [weak self] value in
                 let send = { [weak self] in
                     guard let self, self.live(i, request, pageID) else { return }

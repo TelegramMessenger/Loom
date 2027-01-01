@@ -169,9 +169,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard hostedPage?.framesCurrent == true || hostedPage?.wheelFrames == true || runtime.adoptFrames(runtime) else { _ = decline("host frames unavailable"); return nil }
         }
         if hostedPage?.wheelFrames != true { hostedPage?.framesCurrent = true }
-        if document.uses(.steps) {
-            runtime.root.forEachInSubtree { e in if e.kind == .tokenField, e.textLayout is TokenList { type.tokens(e).presented() } }
-        }
         bindPrivateText(time)
         endStoppedInput()
         if let page = hostedPage { checkSpelling(page) }
@@ -373,7 +370,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         func wheel() -> [Value] {
             return [.int(3), .double(Double(p.x)), .double(Double(p.y)), .double(dx / line), .double(dy / line), .int(phase), .int(momentum), .bool(precise), .int(Int(Self.pointerModifiers(scrollModifiers).rawValue)), .bool(painter.swipes.isInverted())]
         }
-        guard drawsRustPage, (routed || usesRustWheel || phase != 0 || momentum != 0), hostedPage?.settle() == true else { return nil }
+        if !drawsRustPage {
+            guard !shown, permitsRustDisplay, heard || phase != 0 else { return nil }
+            if hostedPage == nil, updateHostedPage(shownSize, scale: scale, time: clock.now) != nil { return nil }
+        }
+        guard routed || usesRustWheel || phase != 0 || momentum != 0, hostedPage?.settle() == true else { return nil }
         if !routed, phase == 0, momentum == 0, canTurnPager(dx: dx, dy: dy) { wakeHostedPage(); return nil }
         if begins, !heard, refusesWheel?(p, HostWheel(dx: dx, dy: dy, precise: precise)) == true { return true }
         if begins, documentLiveScroll != nil, liveScrollIsGesture != precise { endLiveScroll() }
@@ -531,7 +532,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var releasedRow = false
     let tooltips: Tooltips
     var hostTooltip: (CGPoint) -> AnyObject? = { _ in nil }
-    var scrollRouter = ScrollRouter<ObjectIdentifier>()
+    var scrollRouter = ScrollRouter()
     var glideOwner: GlideOwner?
     var scrollModifiers: UInt32 = 0
     var passesThroughNonInteractive = false
@@ -561,7 +562,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var selectionRules = LoomSurfaceTextRules()
     var hostMeasure: LoomNativeControlMeasure?
     var pinchPaths: [LoomEventKind: [PinchedView]] = [:]
-    var swipeIcons: LoomRevealIconFactory?
     var claimedSwipe: ((LoomInputEvent) -> Void)?
     var publishedSize: CGSize?
     var cancelScrollEnd: (() -> Void)?
@@ -677,10 +677,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         shade = parts.background ?? document.meta["background"]?.asString
         (tooltips, type) = (Tooltips(clock), Typesetter(palette: theme, images: images))
         if probe?.keepsSizeSlots == true { publishedSize = size }
-        painter = Painter(type: type, images: images, clock: clock, document: document)
+        painter = Painter(type: type, images: images, document: document)
         environment.type = type
         environment.symbols = { images.drawsSymbol($0) }
-        (painter.nativeControls, painter.isFixture, type.hostsTextFields) = (parts.nativeControls, parts.isFixture, parts.nativeControls.contains(.textField))
+        (painter.nativeControls, painter.isFixture) = (parts.nativeControls, parts.isFixture)
         dress(nil)
     }
 
@@ -783,8 +783,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if document.meta["requires"] == nil, !document.handlers.contains(where: { $0.name == Document.openingMetaHandler }) {
             self.state = [:]
         }
-        painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
-        painter.swipes.reducesMotion = { [weak self] in self?.reducesMotion ?? false }
         painter.follow(made)
         openedSession = made
         if startsSourcesOnOpen { made.runtime.activateSources() }
@@ -1303,7 +1301,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if held { yieldToRow() } else { heldCursor = nil; releaseBar() }
         if gestures.scrollPoint != p {
             endWindowScroll(.ended)
-            if cancelScrollEnd != nil { endScrollRoute(.ended) }
+            if cancelScrollEnd != nil, !painter.swipes.tracks { endScrollRoute(.ended) }
         }
         if hostedMove(p, held: held, modifiers: modifiers) { return }
         wakeHostedPage()
@@ -1548,8 +1546,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if clearing { return }
         if Field.takes(e) {
             // A press on a person is the page's own to answer: the field takes the keyboard only once the person is chosen.
-            if let hit = token(e, at: local) {
-                if !keep || hit.onClear || rustFieldElement === e { _ = pressRustField(p, clicks: clicks, modifiers: modifiers) }
+            if e.kind == .tokenField, !e.style.disabled, let clears = hostedPage?.clearsToken(e, at: local) {
+                if !keep || clears || rustFieldElement === e { _ = pressRustField(p, clicks: clicks, modifiers: modifiers) }
                 return
             }
             guard !keep || rustFieldElement === e else { return }
@@ -1709,8 +1707,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func pick(_ e: Element, _ index: Int) {
         hostActivation?(e)
-        let shown = LoomSegmentSelection.index(of: currentValue(e.style), count: LoomSegmentOption.read(e.style.steps).count, overlapping: e.style.overlapping)
-        if index != shown { change(e, .int(index)) }
+        if Double(index) != currentValue(e.style) { change(e, .int(index)) }
         if let action = e.style.onTap { runtime.perform(action: action, on: e, arguments: [.int(index)], directInput: true) }
     }
 
@@ -1836,8 +1833,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !precise { Self.touchedScroll = nil; top.scrollingByTouch = false }
         scrollModifiers = modifiers
         if precise {
-            painter.swipes.noteWheel(within: scrollRouter.gestureTimeout)
-            if !top.scrollingByTouch || wheelPath.last == nil { wheelPath.follow(p, clock.now, within: scrollRouter.gestureTimeout) }
+            let now = clock.now
+            painter.swipes.noteWheel(at: now)
+            if !top.scrollingByTouch || wheelPath.last == nil { wheelPath.follow(p, now, within: scrollRouter.gestureTimeout) }
             if let owner = wheelPath.owner, !owner.isPager || !fieldIsVisible(owner) || isBusy(owner) {
                 wheelPath.owner = nil
                 scrollRouter.reset()
@@ -2073,7 +2071,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func place(_ own: Affine, of e: Element) -> Affine {
         var pose = own, child = e
         while let x = child.parent {
-            pose = pose.pinned(child, in: x).inside(x, painter.bodies)
+            if let dy = x.pinnedShift(of: child, usingHeader: true) { pose = pose.then(.translation(0, Double(dy))) }
+            pose = pose.inside(x, painter.bodies)
             if !x.kind.isTransparent { pose = pose.then(painter.pose(x)) }
             child = x
         }
@@ -2190,8 +2189,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         focus(e)
         return true
     }
-
-    private func token(_ e: Element, at local: CGPoint) -> TokenList.Hit? { e.kind == .tokenField && !e.style.disabled ? type.tokens(e).hit(local, in: e) : nil }
 
     func clearQueries() -> Bool {
         let grown = type.grown

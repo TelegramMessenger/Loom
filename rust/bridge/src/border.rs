@@ -8,7 +8,7 @@ use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER,
     asset_values::{self, LoomAssetLimits},
     bytes, clock, find, free, gltf,
-    pixels, read, shader, signatures, spelling, split, svg, text_tools,
+    pixels, read, shader, signatures, spelling, split, text_tools,
     wire_bytes,
 };
 use loom_asset_values::document::{Limits, read as read_document};
@@ -273,10 +273,6 @@ extern "C" fn loom_compiler_run(call: Option<crate::page::host::Call>) -> LoomBr
 }
 
 crate::border! {
-    answer loom_screen_inputs = crate::compiler::screens::inputs;
-}
-
-crate::border! {
     answer loom_editor_open = crate::text_editor::open;
     answer loom_editor_lay = crate::text_editor::lay;
     answer loom_editor_frames = crate::text_editor::frames;
@@ -392,11 +388,6 @@ extern "C" fn loom_mixer_render(source: usize, samples: *mut f32, count: usize) 
             samples.is_some_and(|samples| crate::sounds::render(source, samples))
         })
     })
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_vector_scaling(text: *const u8, length: usize, scaling: *mut u8) -> u32 {
-    fill(text, length, scaling, 1, crate::vectors::scaling)
 }
 
 use crate::vectors::LoomVectorPlan;
@@ -739,20 +730,6 @@ extern "C" fn loom_text_link_batch(
 }
 
 #[unsafe(no_mangle)]
-extern "C" fn loom_svg_compile(
-    source: *const u8,
-    length: usize,
-    limits: *const u64,
-    count: usize,
-) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || {
-        lend(source, length, |source| {
-            lend(limits, count, |limits| svg::compile(source, limits))
-        })
-    })
-}
-
-#[unsafe(no_mangle)]
 extern "C" fn loom_signatures_verify(
     signature: *const u8,
     signature_length: usize,
@@ -1071,16 +1048,6 @@ pub(super) extern "C" fn loom_pixels_blur(
         (pixels, length),
         |passes, _, _, pixels| pixels::blur(pixels, width, height, stride, passes),
     )
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_pose_robot(binary: bool) -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || crate::bytes(|| Some(loom_gltf::robot(binary))))
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_pose_demo() -> LoomBridgeAnswer {
-    guard(FAILED_ANSWER, || crate::bytes(|| Some(loom_render::scene_pictures::demo_model(false))))
 }
 
 use crate::shader::{LoomGlyphCell, LoomGlyphGrid, LoomGlyphMeasure};
@@ -2075,6 +2042,7 @@ mod page_tests {
     mod key_entry;
     mod search_field;
     mod search_focus;
+    mod seated;
     mod time_picker;
 
     #[test]
@@ -3527,9 +3495,9 @@ fn code_text<R>(text: *const u8, length: usize, failed: R, work: impl FnOnce(&st
 control_calls! {
     fn loom_document_validate(input:*const u8,len:usize,limits:loom_runtime::binary::ReadLimits,vectors:LoomVectorLimits,names:bool) -> crate::page::document::tables::Read = crate::page::document::tables::INVALID,
         lend(input,len,|data|data.map_or(crate::page::document::tables::INVALID,|d|crate::page::document::tables::validate(d,limits,vectors,names)));
-    fn loom_list_merge(matched:*mut isize,count:usize,removed:*mut isize,old:usize,places:*mut isize,length:usize) -> usize = 0, {
-        if overlaps(matched,count,removed,old) || overlaps(matched,count,places,length) || overlaps(removed,old,places,length) { return 0; }
-        lend_written(matched,count,|m|lend_written(removed,old,|r|lend_written(places,length,|p|Some(crate::page::merge::merge(m?,r?,p?))))).unwrap_or_default()
+    fn loom_list_merge(matched:*mut isize,count:usize,removed:*mut isize,old:usize) -> usize = 0, {
+        if overlaps(matched,count,removed,old) { return 0; }
+        lend_written(matched,count,|m|lend_written(removed,old,|r|Some(crate::page::merge::merge(m?,r?)))).unwrap_or_default()
     };
     fn loom_style_kind_flags(id:u8) -> u16 = 0, crate::page::style::kind_flags(id);
 }
@@ -3598,50 +3566,6 @@ mod field_edit {
     control_calls! {
         fn loom_field_edit(text: *const u8, len: usize, allow: *const u8, size: usize) -> LoomBridgeAnswer = FAILED_ANSWER,
             code_text(text, len, FAILED_ANSWER, |s| code_text(allow, size, FAILED_ANSWER, |a| crate::bytes(|| typed(s, a))));
-    }
-}
-
-mod token_renderer {
-    use super::{ControlRect, Number, fill_from_two, guard, readable_empty};
-    use loom_runtime::controls::token_input::{self, Label, PreviousPart};
-
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    struct Slot {
-        part: u32,
-        frame: ControlRect,
-        title: ControlRect,
-        clear: ControlRect,
-    }
-
-    numbers!(PreviousPart Label Slot);
-
-    #[repr(C)]
-    #[derive(Default)]
-    struct Strip {
-        input: ControlRect,
-        height: f64,
-        last: u32,
-        added: bool,
-    }
-
-    control_calls! {
-        fn loom_chip_strip(previous: *const PreviousPart, before: usize, labels: *const Label, count: usize,
-                           last: u32, width: f64, mirrored: bool, output: *mut Slot, capacity: usize)
-            -> Strip = Strip::default(), {
-                if capacity != count { return Strip::default(); }
-                let mut strip = Strip::default();
-                let out = if count == 0 { std::ptr::NonNull::dangling().as_ptr() } else { output };
-                fill_from_two((readable_empty(previous, before), before), (readable_empty(labels, count), count),
-                              (out, capacity), |previous, labels, output| {
-                    let placed = token_input::render_strip(previous, labels, last, width, mirrored, |i, part, frame, title, clear| {
-                        output[i] = Slot { part, frame: frame.into(), title: title.into(), clear: clear.into() };
-                    });
-                    strip = Strip { input: placed.input.into(), height: placed.height, last: placed.last, added: placed.added };
-                    true
-                });
-                strip
-            };
     }
 }
 
@@ -3865,29 +3789,28 @@ numbers!(block_layout::Options block_layout::Block block_layout::Backdrop);
 
 control_calls! {
     fn loom_label_lay(id:u64, ask:label::Ask, mark:labels::Marked, options:*const block_layout::Options,
-                      described:usize, blocks:*const block_layout::Block, total:usize, wants:*const label::Want, want_count:usize,
+                      described:usize, blocks:*const block_layout::Block, total:usize,
                       wanted_start:isize, wanted_length:isize, letters:*const label::Letter, count:usize,
                       rows:*mut label::Row, row_room:usize, placed:*mut Placed, places:usize, runs:*mut Run, run_room:usize,
-                      boxes:*mut block_layout::Backdrop, box_room:usize, spots:*mut label::WantedSpot, spot_room:usize)
+                      boxes:*mut block_layout::Backdrop, box_room:usize)
         -> labels::Lay = labels::Lay::default(), {
-        let inputs = [span(letters, count), span(options, described), span(blocks, total), span(wants, want_count)];
-        let outputs = [span(rows, row_room), span(placed, places), span(runs, run_room), span(boxes, box_room), span(spots, spot_room)];
+        let inputs = [span(letters, count), span(options, described), span(blocks, total)];
+        let outputs = [span(rows, row_room), span(placed, places), span(runs, run_room), span(boxes, box_room)];
         if !apart(&inputs, &outputs) {
             labels::Lay::default()
         } else {
             let wanted = label::Wanted { start: wanted_start, length: wanted_length };
-            lend_optional(options, described, |options| lend_optional(blocks, total, |items| lend_optional(wants, want_count, |wants| {
-                let blocks = labels::Blocks { options: options?.first(), items: items?, wants: wants? };
+            lend_optional(options, described, |options| lend_optional(blocks, total, |items| {
+                let blocks = labels::Blocks { options: options?.first(), items: items? };
                 lend_optional(letters, count, |letters| lend_optional_written(rows, row_room, |rows| {
                     lend_optional_written(placed, places, |placed| lend_optional_written(runs, run_room, |runs| {
-                        lend_optional_written(boxes, box_room, |boxes| lend_optional_written(spots, spot_room, |spots| {
+                        lend_optional_written(boxes, box_room, |boxes| {
                             let buffers = labels::Buffers { rows: rows?, placed: placed?, runs: runs? };
-                            let found = labels::Found { boxes: boxes?, spots: spots? };
-                            Some(labels::lay(id, ask, mark, blocks, (wanted, letters?), buffers, found))
-                        }))
+                            Some(labels::lay(id, ask, mark, blocks, (wanted, letters?), buffers, boxes?))
+                        })
                     }))
                 }))
-            }))).unwrap_or_default()
+            })).unwrap_or_default()
         }
     };
 }
@@ -3895,7 +3818,7 @@ control_calls! {
 use loom_render::text::label;
 use crate::labels;
 use loom_render::text::line_geometry::{Placed, Run};
-numbers!(Placed Run label::Letter label::Span label::Look label::Row label::Spot label::Want label::WantedSpot);
+numbers!(Placed Run label::Letter label::Span label::Look label::Row);
 
 fn lend_optional_written<T: Number, R>(data: *mut T, length: usize, work: impl FnOnce(Option<&mut [T]>) -> R) -> R {
     if length == 0 {
@@ -3916,22 +3839,22 @@ fn apart(inputs: &[std::ops::Range<usize>], outputs: &[std::ops::Range<usize>]) 
 }
 
 #[cfg(test)]
-fn held(advances: &[f64], parts: &[line_fit::Reading]) -> labels::Held {
+fn held(advances: &[f64], parts: &[line_fit::Reading]) -> LoomBridgeAnswer {
     let units = vec![97u16; advances.len()];
     let letters: Vec<_> = advances.iter().enumerate()
         .map(|(location, &advance)| label::Letter { location: location as isize, length: 1, advance, color: false }).collect();
     let spans = [label::Span { end: advances.len() as isize, style: 0 }];
     let looks = [label::Look { attached: true, ..Default::default() }];
-    loom_label_open(0, 0, 0, 0, units.as_ptr(), units.len(), letters.as_ptr(), letters.len(), spans.as_ptr(), 1, looks.as_ptr(), 1,
-                    std::ptr::null(), 0, std::ptr::null(), 0, parts.as_ptr(), parts.len())
+    loom_label_open(units.as_ptr(), units.len(), letters.as_ptr(), letters.len(), spans.as_ptr(), 1, looks.as_ptr(), 1,
+                    parts.as_ptr(), parts.len())
 }
 
 #[cfg(test)]
 fn held_line(id: u64, location: isize, length: isize, row: &mut label::Row, placed: &mut [Placed], runs: &mut [Run]) -> labels::Lay {
     let ask = label::Ask { start: location, length, ..Default::default() };
-    loom_label_lay(id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
+    loom_label_lay(id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
                    std::ptr::null(), 0, row, 1, placed.as_mut_ptr(), placed.len(), runs.as_mut_ptr(), runs.len(),
-                   std::ptr::null_mut(), 0, std::ptr::null_mut(), 0)
+                   std::ptr::null_mut(), 0)
 }
 
 #[cfg(test)]
@@ -3980,9 +3903,9 @@ fn loom_label_keeps_requires_a_held_text() {
     let text = held(&[7.], &[]);
     let keeps = |id| {
         let ask = label::Ask { length: 1, width: 7., ..Default::default() };
-        loom_label_lay(id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
+        loom_label_lay(id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
                        std::ptr::null(), 0, std::ptr::null_mut(), 0, std::ptr::null_mut(), 0, std::ptr::null_mut(), 0,
-                       std::ptr::null_mut(), 0, std::ptr::null_mut(), 0).keeps
+                       std::ptr::null_mut(), 0).keeps
     };
     assert_eq!(keeps(0).upper, 0.);
     assert_eq!(keeps(text.id).lower, 7.);
@@ -3998,8 +3921,8 @@ fn loom_label_lay_refuses_missing_short_and_overlapping_storage() {
     let (mut rows, mut placed, mut runs) = ([label::Row::default(); 1], [Placed::default(); 3], [Run::default(); 3]);
     let (row, spot, run) = (rows.as_mut_ptr(), placed.as_mut_ptr(), runs.as_mut_ptr());
     let lay = |rows: *mut label::Row, places, letters: *const label::Letter, count| {
-        loom_label_lay(text.id, ask, marked, std::ptr::null(), 0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0, letters, count,
-                       rows, 1, spot, places, run, 3, std::ptr::null_mut(), 0, std::ptr::null_mut(), 0)
+        loom_label_lay(text.id, ask, marked, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0, letters, count,
+                       rows, 1, spot, places, run, 3, std::ptr::null_mut(), 0)
     };
     let none = std::ptr::null();
     let cut = lay(row, 3, none, 0);
@@ -4025,9 +3948,9 @@ fn loom_label_lay_places_the_prefix_but_only_returns_glyphs_for_new_lines() {
     rows[0] = label::Row { length: 2, width: 20., contains_rtl: true, ..Default::default() };
     let (mut placed, mut runs) = ([Placed::default(); 3], [Run::default(); 3]);
     let mut lay = |rows: &mut [label::Row]| {
-        loom_label_lay(text.id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
+        loom_label_lay(text.id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
                        std::ptr::null(), 0, rows.as_mut_ptr(), rows.len(), placed.as_mut_ptr(), placed.len(), runs.as_mut_ptr(), runs.len(),
-                       std::ptr::null_mut(), 0, std::ptr::null_mut(), 0)
+                       std::ptr::null_mut(), 0)
     };
     assert!(!lay(&mut []).laid);
     let found = lay(&mut rows);
@@ -4040,28 +3963,24 @@ fn loom_label_lay_places_the_prefix_but_only_returns_glyphs_for_new_lines() {
 
 #[cfg(test)]
 #[test]
-fn loom_label_lay_flows_a_text_with_blocks_and_answers_its_boxes_and_wanted_ranges() {
+fn loom_label_lay_flows_a_text_with_blocks_and_answers_its_boxes() {
     let text = held(&[10.; 5], &[]);
     let options = block_layout::Options { length: 5, width: 35., line_height: 20., spacing: 2., ..Default::default() };
     let blocks = [block_layout::Block { start: 0, length: 2, padding: 4., ..Default::default() }];
-    let wants = [label::Want { location: 1, length: 3, ink: true }];
     let ask = label::Ask { length: -1, width: 35., ..Default::default() };
     let (mut rows, mut placed, mut runs) = ([label::Row::default(); 5], [Placed::default(); 5], [Run::default(); 5]);
     let mut boxes = [block_layout::Backdrop::default(); 1];
-    let mut spots = [label::WantedSpot::default(); 5];
-    let mut lay = |blocks: *const block_layout::Block, total, spots: *mut label::WantedSpot, room| {
-        loom_label_lay(text.id, ask, labels::Marked::default(), &options, 1, blocks, total, wants.as_ptr(), 1, 0, 0, std::ptr::null(), 0,
-                       rows.as_mut_ptr(), 5, placed.as_mut_ptr(), 5, runs.as_mut_ptr(), 5, boxes.as_mut_ptr(), 1, spots, room)
+    let mut lay = |blocks: *const block_layout::Block, boxes: *mut block_layout::Backdrop, room| {
+        loom_label_lay(text.id, ask, labels::Marked::default(), &options, 1, blocks, 1, 0, 0, std::ptr::null(), 0,
+                       rows.as_mut_ptr(), 5, placed.as_mut_ptr(), 5, runs.as_mut_ptr(), 5, boxes, room)
     };
-    let short = lay(blocks.as_ptr(), 1, spots.as_mut_ptr(), 1);
-    assert_eq!((short.laid, short.short, short.lines, short.boxes, short.spots), (true, true, 3, 1, 2));
-    assert!(!lay(std::ptr::null(), 1, spots.as_mut_ptr(), 5).laid);
-    assert!(!lay(blocks.as_ptr(), 1, blocks.as_ptr().cast_mut().cast(), 1).laid);
-    assert!(!lay(blocks.as_ptr(), 1, spots.as_mut_ptr(), 5).short);
+    let short = lay(blocks.as_ptr(), std::ptr::null_mut(), 0);
+    assert_eq!((short.laid, short.short, short.lines, short.boxes), (true, true, 3, 1));
+    assert!(!lay(std::ptr::null(), boxes.as_mut_ptr(), 1).laid);
+    assert!(!lay(blocks.as_ptr(), blocks.as_ptr().cast_mut().cast(), 1).laid);
+    assert!(!lay(blocks.as_ptr(), boxes.as_mut_ptr(), 1).short);
     assert_eq!(rows.map(|row| (row.location, row.length, row.x, row.boxed))[..2], [(0, 2, 8., true), (2, 2, 0., false)]);
     assert_eq!((boxes[0].start, boxes[0].length, short.box_width), (0, 2, 28.));
-    let found = spots.map(|found| (found.line, found.want, found.spot.from.primary, found.spot.to.primary));
-    assert_eq!(found[..2], [(0, 0, 10., 20.), (1, 0, 0., 20.)]);
     assert!(loom_bridge_free(text.id));
 }
 
@@ -4080,9 +3999,9 @@ fn loom_label_refuses_a_freed_or_foreign_text() {
         row = label::Row::default();
         assert!(!held_line(id, 0, 1, &mut row, &mut placed, &mut runs).laid);
         let ask = label::Ask { length: -1, width: 100., ..Default::default() };
-        let lay = loom_label_lay(id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
+        let lay = loom_label_lay(id, ask, labels::Marked::default(), std::ptr::null(), 0, std::ptr::null(), 0, 0, 0,
                                  std::ptr::null(), 0, &mut row, 1, placed.as_mut_ptr(), 1, runs.as_mut_ptr(), 1,
-                                 std::ptr::null_mut(), 0, std::ptr::null_mut(), 0);
+                                 std::ptr::null_mut(), 0);
         assert_eq!((lay.laid, lay.lines, row.length), (false, 0, 0));
     }
     assert!(loom_bridge_free(next.id) && loom_bridge_free(other));
@@ -4095,16 +4014,12 @@ fn loom_label_open_refuses_missing_storage() {
     let letters = [label::Letter { length: 1, ..Default::default() }];
     let spans = [label::Span { end: 1, style: 0 }];
     let looks = [label::Look::default()];
-    let open = |units: *const u16, breaks: *const isize, offset| {
-        loom_label_open(0, offset, 0, 0, units, 1, letters.as_ptr(), 1, spans.as_ptr(), 1, looks.as_ptr(), 1, breaks, 1,
-                        std::ptr::null(), 0, std::ptr::null(), 0)
+    let open = |units: *const u16, letters: *const label::Letter| {
+        loom_label_open(units, 1, letters, 1, spans.as_ptr(), 1, looks.as_ptr(), 1, std::ptr::null(), 0)
     };
-    assert_eq!(open(std::ptr::null(), [1].as_ptr(), 0).id, 0);
-    assert_eq!(open(units.as_ptr(), std::ptr::null(), 0).id, 0);
-    assert_eq!(open(units.as_ptr(), [1].as_ptr(), 1).id, 0);
-    assert_eq!(loom_label_open(0, 0, 0, 1, units.as_ptr(), 1, letters.as_ptr(), 1, spans.as_ptr(), 1, looks.as_ptr(), 1, [1].as_ptr(), 1,
-                               std::ptr::null(), 0, std::ptr::null(), 0).id, 0);
-    let text = open(units.as_ptr(), [1].as_ptr(), 0);
+    assert_eq!(open(std::ptr::null(), letters.as_ptr()), REFUSED_ANSWER);
+    assert_eq!(open(units.as_ptr(), std::ptr::null()), REFUSED_ANSWER);
+    let text = open(units.as_ptr(), letters.as_ptr());
     assert!(text.id != 0 && crate::find::<label::Label>(text.id).unwrap().tabs());
     let (mut row, mut placed, mut runs) = (label::Row::default(), [Placed::default()], [Run::default()]);
     assert_eq!(held_line(text.id, 0, 2, &mut row, &mut placed, &mut runs).glyphs, 1);
@@ -4118,25 +4033,25 @@ control_calls! {
         positions.follow(delta,length,original,external);
 }
 
-use loom_render::text::line_fit;
+use loom_render::text::{editor::HOST, line_fit};
 
-numbers!(isize line_fit::Shaped line_fit::Scalar line_fit::Reading);
+numbers!(isize line_fit::Shaped line_fit::Reading);
 
 control_calls! {
-    fn loom_label_open(earlier:u64, offset:isize, same:usize, first:usize, units:*const u16, length:usize, letters:*const label::Letter, count:usize,
+    fn loom_label_open(units:*const u16, length:usize, letters:*const label::Letter, count:usize,
                        spans:*const label::Span, span_count:usize, looks:*const label::Look, look_count:usize,
-                       breaks:*const isize, total:usize, fallback:*const line_fit::Scalar, scalars:usize,
-                       parts:*const line_fit::Reading, readings:usize) -> labels::Held = labels::Held::default(), {
+                       parts:*const line_fit::Reading, readings:usize) -> LoomBridgeAnswer = FAILED_ANSWER, {
         lend_optional(units, length, |units| lend_optional(letters, count, |letters| {
             lend_optional(spans, span_count, |spans| lend_optional(looks, look_count, |looks| {
-                lend_optional(breaks, total, |breaks| lend_optional(fallback, scalars, |fallback| {
-                    lend_optional(parts, readings, |readings| Some(labels::open(earlier, label::Source {
-                        offset, same, first, units: units?, letters: letters?, spans: spans?, looks: looks?, breaks: breaks?,
-                        fallback: fallback?, readings: readings?,
-                    })))
+                lend_optional(parts, readings, |readings| crate::keep(|_| 0, || {
+                    let units = units?;
+                    let breaks = HOST.get().map(|host| (host.breaks)(&String::from_utf16_lossy(units)));
+                    label::Label::open(label::Source {
+                        units, letters: letters?, spans: spans?, looks: looks?, breaks: breaks.as_deref(), readings: readings?,
+                    })
                 }))
             }))
-        })).unwrap_or_default()
+        }))
     };
 }
 
@@ -4178,10 +4093,6 @@ control_calls! {
         crate::text_editor::edit(id, |editor| editor.wheel.turn(offset,limit,delta,phase,momentum,bouncing));
 }
 
-control_calls! {
-    fn loom_menu_pose(opened:f64,closed:f64,time:f64,still:bool,radius:f64,width:f64,height:f64) -> menu::Bubble = menu::Bubble::default(), menu::pose(opened,closed,time,still,radius,width,height);
-}
-
 numbers!(scroll::PathFrame);
 #[unsafe(no_mangle)]
 extern "C" fn loom_path_run(stops:*const f64,length:usize,base:f64,times:*const f64,offsets:*const f64,count:usize,origin:f64,out:*mut scroll::PathFrame,capacity:usize)->scroll::PathRun {
@@ -4199,10 +4110,6 @@ extern "C" fn loom_path_run(stops:*const f64,length:usize,base:f64,times:*const 
 
 control_calls! {
     fn loom_paging_handle(id:u64,copy:bool,phase:u64,momentum:u64,dx:f64,dy:f64,time:f64,inverted:bool,answer:u8,frame:scroll::PagingFrame) -> scroll::PagingStep = Default::default(), scroll::paging_handle(id,copy,phase,momentum,dx,dy,time,inverted,answer,frame);
-}
-
-control_calls! {
-    fn loom_swipe_target(page:u64,x:f64,y:f64,row:bool,slide:crate::page::Slide) -> u64 = u64::MAX, crate::page::swipe_target(page,x,y,row,slide).unwrap_or(u64::MAX);
 }
 
 numbers!(find_text::Line);

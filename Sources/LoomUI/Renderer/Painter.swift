@@ -68,7 +68,7 @@ public final class Painter {
     var hoverContent: Element?
     var scrolled: (element: Element, at: Double)?
     let bar = ScrollBar()
-    let swipes: RowSwipes
+    let swipes = RowSwipes()
     let rowPins: RowPins?
     let scrollPaths: ScrollPaths?
     private(set) var wake: Double?
@@ -86,9 +86,8 @@ public final class Painter {
     var glassPressesChanged = false
     let document: Document
 
-    init(type: Typesetter, images: Images, clock: Clock = Clock(), document: Document) {
+    init(type: Typesetter, images: Images, document: Document) {
         self.document = document
-        swipes = RowSwipes(clock: clock)
         self.type = type
         self.images = images
         rowPins = document.uses(.rowPin) ? RowPins() : nil
@@ -112,7 +111,6 @@ public final class Painter {
         }
         let made = Look(e, type.looks)
         if kept == nil || kept is Look { e.renderObject = made }
-        if e.kind == .tokenField { made.fieldContent = (kept as? Look)?.fieldContent }
         return made
     }
 
@@ -157,6 +155,7 @@ public final class Painter {
 
     func follow(_ session: LoomLayoutSession) {
         followed = session
+        swipes.runtime = session.runtime
     }
 
     static func inner(_ bounds: CGRect, _ padding: Insets) -> CGRect {

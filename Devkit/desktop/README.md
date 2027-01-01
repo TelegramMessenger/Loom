@@ -780,7 +780,7 @@ A click or Tab gives the keys to the page. Tab goes into the page when nothing i
 
 The handlers of the window hear a press anywhere in the page, also in a frame. On Windows it comes from `WM_PARENTNOTIFY`, so a script can't fake one.
 
-They hear keys of the page too, on Windows and Linux in the order of the Mac. Escape goes to the window first, and to the page when no handler takes it. While an element of the page fills the screen, Escape only ends that. Ctrl with a letter or a digit goes to the page first, and then to the window unless the page called `preventDefault`. Typing, Tab, the arrows and Ctrl with A, B, C, I, U, V, X, Y or Z stay with the page. Ctrl and the wheel don't change its size. `page_keys.rs` holds this rule for both systems.
+They hear keys of the page too, on Windows and Linux in the order of the Mac. Escape goes to the window first, and to the page when no handler takes it. While an element of the page fills the screen, Escape only ends that. Ctrl with a letter or a digit goes to the page first, and then to the window unless the page called `preventDefault`. Each press waits for its own answer, until the page or the focus changes. Typing, Tab, the arrows and Ctrl with A, B, C, I, U, V, X, Y or Z stay with the page. Ctrl and the wheel don't change its size. `page_keys.rs` holds this rule for both systems.
 
 The page is a child window, so it lies above what Loom draws in its place. A modal, a notice or a menu of its window stays visible: `DesktopStage` finds the places that they cover, and `web.rs` cuts them out of the page. While a modal or a menu is open, the page takes no clicks, and Tab doesn't go into it. Tooltips, a `LoomPopoverSurface` and what a document raises with `aboveNatives` still lie under the page. The page and the cuts have square corners. On Windows a page in a frame inside another frame can't send messages, and keeps the shortcuts with Ctrl.
 
@@ -1001,9 +1001,7 @@ python3 -B Tests/files/check.py swift test --filter FilesTests
 
 ## Linux programs
 
-`Platform.current.workspace.runningApplication` reads the name, the desktop file and the state of a program from `/proc`. In an X11 session `frontmostApplication` is the program that owns the active window, and `activate()` asks the window manager to bring its topmost window forward. A Wayland session does not tell a program about the others, so there `frontmostApplication` is nil and nothing can be activated. The same goes for the Flatpak, which has its own process numbers. The lookup needs the connection of the file panels.
-
-For the native test, set `LOOM_PROGRAMS_SMOKE` to the process number of a program with a window behind the active one.
+In an X11 session `Platform.current.workspace.frontmostApplication` is the program that owns the active window, and `activate()` asks the window manager to bring its topmost window forward. Its state comes from `/proc`, its name isn't read. A Wayland session does not tell a program about the others, so there `frontmostApplication` is nil and nothing can be activated. The same goes for the Flatpak, which has its own process numbers. The lookup needs the connection of the file panels.
 
 ## Linux clipboard
 
@@ -1023,6 +1021,6 @@ For the native test, set `LOOM_FPRINT_SMOKE` to a program that operates a reader
 
 ## Linux displays
 
-LoomDesktop also installs the monitors of the session as `Platform.current.screens`. The Rust host reads them from `wl_output` and `xdg_output` on Wayland and from RandR 1.5 on X11, and `LinuxDisplayLayout` maps them to screens. A fractional Wayland scale comes from the logical size. X11 has one scale for all monitors, chosen the way GPUI chooses it. Its work areas come from `_GTK_WORKAREAS_D<n>`, or from `_NET_WORKAREA` with a single monitor. Wayland reports no work area and no primary monitor. `main` is the screen that shows the front window of the program, as on [Windows](#windows-displays), where the foreground window of any program counts. Until a window is active it is the first screen. A new window opens on the monitor of the front window in an X11 session too. On Wayland the compositor decides where.
+LoomDesktop also installs the monitors of the session as `Platform.current.screens`. The Rust host reads them from `wl_output` and `xdg_output` on Wayland and from RandR 1.5 on X11, and maps them to screens. A fractional Wayland scale comes from the logical size. X11 has one scale for all monitors, chosen the way GPUI chooses it. Its work areas come from `_GTK_WORKAREAS_D<n>`, or from `_NET_WORKAREA` with a single monitor. Wayland reports no work area and no primary monitor. `main` is the screen that shows the front window of the program, as on [Windows](#windows-displays), where the foreground window of any program counts. Until a window is active it is the first screen. A new window opens on the monitor of the front window in an X11 session too. On Wayland the compositor decides where.
 
-`observeParameters` reports a burst of changes once, after 100 ms, and only if the screens differ. For the native test, set `LOOM_MONITORS_SMOKE` to the expected monitors, such as `DP-1 0,0 2560x1440 @1.5 60`.
+`observeParameters` reports a burst of changes once, after 100 ms, and only if the screens differ. For the native test, set `LOOM_MONITORS_SMOKE` to the expected screens, such as `0,0 2560x1440 @1.5 60`.

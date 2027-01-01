@@ -19,7 +19,6 @@ public protocol LoomViewSurface: AnyObject {
     var inputCaptureHint: String? { get set }
     var textFieldInset: CGFloat { get set }
     var alignsTextFieldsByWritingDirection: Bool { get set }
-    var hostsTextFields: Bool { get set }
     var dragThreshold: CGFloat { get set }
     func wear(_ theme: LoomTheme)
     func report(to view: LoomRuntimeDelegate)
@@ -209,7 +208,6 @@ public extension LoomViewSurface {
     var nativeControls: Set<NodeKind> { get { [] } set {} }
     var textFieldInset: CGFloat { get { 8 } set {} }
     var alignsTextFieldsByWritingDirection: Bool { get { false } set {} }
-    var hostsTextFields: Bool { get { false } set {} }
     var dragThreshold: CGFloat { get { LoomPressTravel.dragThreshold } set {} }
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
     func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
@@ -1045,10 +1043,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     private func adoptControls() {
         surface.nativeControls = context.nativeControls
-        surface.hostsTextFields = nativeKinds.contains(.textField)
         let measure = context.makeNativeControl == nil ? nil : context.measureNativeControl
         surface.measuresControls = measure.map { measure in
-            { [weak self] element, maxWidth in self.map { LoomNativeControlChange.isMeasuredByHost(element, theme: $0.theme) } == true ? measure(element, maxWidth) : nil }
+            { element, maxWidth in element.kind == .textField ? measure(element, maxWidth) : nil }
         }
         observeControlFocus()
     }
@@ -1134,7 +1131,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             guard let name = mountedLayer(slot.element)?.hosted.playbackVisibleAncestorID else { return nil }
             return .list([.int(Int(truncatingIfNeeded: id)), .string(name)])
         }
-        guard !players.isEmpty, var answer = presentedPage?.observe([.string("visiblePlayback"), .list(players), .double(rect.minX), .double(rect.minY), .double(rect.width), .double(rect.height), .int(0), .double(0)]) else { return [] }
+        guard !players.isEmpty, var answer = presentedPage?.observe([.string("visiblePlayback"), .list(players), .double(rect.minX), .double(rect.minY), .double(rect.width), .double(rect.height), .null, .double(0)]) else { return [] }
         var visible = Set<ObjectIdentifier>()
         while let id = answer.integer(8), let slot = pageSlots.mounts[id] { visible.insert(ObjectIdentifier(slot.element)) }
         return visible
@@ -1620,7 +1617,7 @@ extension LoomHostView {
         let isOwner = (self as? LoomPresentationHost)?.owner === hit
         var child = self
         while let holder = child.superview {
-            guard holder.userInteractionEnabled, (holder as? LoomDocumentModalView)?.takes(hit) != false else { return nil }
+            guard holder.userInteractionEnabled else { return nil }
             if let view = holder as? LoomView, !view.leaves(hit, to: child, at: point, isOwner: isOwner) { return nil }
             if let view = (holder as? LoomPresentationHost)?.presented?.view, !view.acceptsNativeHit(child, hit, in: holder) { return nil }
             child = holder

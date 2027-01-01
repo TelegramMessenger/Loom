@@ -1,15 +1,13 @@
 use super::{
     FirstLineIndent, LineGrid, MeasuredLine, PlacedLine, TextAlignment, TextFlow,
     block_layout::{Backdrop, Block, Options},
-    line_fit::{self, Reading, Scalar, Shaped, index_at},
+    line_fit::{self, Reading, Shaped, index_at},
     line_geometry::{self, Laid, Paragraph, Placed, Question},
     stack::{self, Stack},
 };
-use loom_text_tools::{composed_starts, seam};
+use loom_text_tools::composed_starts;
 pub mod flow;
-mod rows;
 pub mod walk;
-pub use rows::{Spot, Want, WantedSpot};
 use std::{
     collections::HashMap,
     ops::Range,
@@ -206,7 +204,6 @@ struct Flowing {
 const WHITE: u8 = 1;
 const TAB: u8 = 2;
 const COMPOSED: u8 = 4;
-const CONTEXT: usize = 8;
 
 #[inline]
 fn whitespace(unit: u16) -> bool {
@@ -228,7 +225,6 @@ fn class(unit: u16) -> u8 {
 pub struct Label {
     classes: Vec<u8>,
     unlike: Vec<(usize, usize)>,
-    seam: usize,
     spans: Vec<Span>,
     looks: Vec<Look>,
     clusters: Vec<Shaped>,
@@ -240,49 +236,28 @@ pub struct Label {
 }
 
 pub struct Source<'a> {
-    pub offset: isize,
-    pub same: usize,
-    pub first: usize,
     pub units: &'a [u16],
     pub letters: &'a [Letter],
     pub spans: &'a [Span],
     pub looks: &'a [Look],
-    pub breaks: &'a [isize],
-    pub fallback: &'a [Scalar],
+    pub breaks: Option<&'a [isize]>,
     pub readings: &'a [Reading],
 }
 
 impl Label {
-    pub fn open(earlier: Option<&Label>, source: Source) -> Option<Self> {
-        let Source { offset, same, first, units, letters, spans, looks, breaks, fallback, readings } = source;
-        let held = usize::try_from(offset).ok()?;
-        let known = earlier.map_or(0, |earlier| earlier.classes.len());
-        let kept = earlier.filter(|earlier| earlier.seam + 2 <= same);
-        let from = kept.map_or(0, |earlier| earlier.seam);
-        if held > known || same > known || first > from.saturating_sub(CONTEXT).min(held) {
-            return None;
-        }
-        let appended = units.get(held - first..)?;
-        let changed = units.get(from - first..)?;
-        let mut classes = Vec::with_capacity(first + units.len());
+    pub fn open(source: Source) -> Option<Self> {
+        let Source { units, letters, spans, looks, breaks, readings } = source;
+        let mut classes: Vec<u8> = units.iter().map(|&unit| class(unit)).collect();
         let mut unlike = Vec::new();
-        if let Some(earlier) = kept {
-            classes.extend_from_slice(&earlier.classes[..from]);
-            unlike.extend_from_slice(&earlier.unlike[..earlier.unlike.partition_point(|&(at, _)| at < from)]);
-        }
-        classes.extend(changed.iter().map(|&unit| class(unit)));
         composed_starts(
             units,
-            from - first,
-            |start| classes[start + first] |= COMPOSED,
-            |at, length| unlike.push((at + first, length)),
+            |start| classes[start] |= COMPOSED,
+            |at, length| unlike.push((at, length)),
         );
         unlike.sort_unstable();
-        let seam = seam(units, from - first).map_or(from, |seam| seam + first);
         let mut label = Self {
             classes,
             unlike,
-            seam,
             spans: spans.to_vec(),
             looks: looks.to_vec(),
             clusters: Vec::new(),
@@ -292,27 +267,8 @@ impl Label {
             progress: Default::default(),
             flowing: Default::default(),
         };
-        let added = label.shape(letters);
-        let kept = earlier.map_or(0, |earlier| index_at(&earlier.clusters, offset));
-        if let Some(earlier) = earlier {
-            label.clusters = Vec::with_capacity(kept + added.len());
-            label.clusters.extend_from_slice(&earlier.clusters[..kept]);
-            label.clusters.extend_from_slice(&added);
-        } else {
-            label.clusters = added;
-        }
-        if kept > 0 && kept < label.clusters.len() {
-            label.clusters[kept - 1].joins =
-                label.alike(label.clusters[kept - 1].style, label.clusters[kept].style).into();
-        }
-        let again = (kept.saturating_sub(3)..kept)
-            .map(|i| (i, label.clusters[i].location))
-            .find(|&(_, at)| at >= first as isize && at < offset);
-        let (kept, offset, appended) = match again {
-            Some((back, at)) => (back, at, units.get(at as usize - first..)?),
-            None => (kept, offset, appended),
-        };
-        label.tabs = line_fit::prepare(&mut label.clusters, kept, appended, offset, breaks, fallback)?;
+        label.clusters = label.shape(letters);
+        label.tabs = line_fit::prepare(&mut label.clusters, units, breaks)?;
         Some(label)
     }
 
@@ -326,10 +282,6 @@ impl Label {
 
     pub fn tabs(&self) -> bool {
         self.tabs
-    }
-
-    pub fn seam(&self) -> usize {
-        self.seam
     }
 
     pub fn looks(&self) -> &[Look] {

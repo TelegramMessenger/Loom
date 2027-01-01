@@ -337,7 +337,7 @@ pub trait TextHost {
         None
     }
 
-    fn projected_leaf(&mut self, _session: &Session<'_>, _instance: u32, _frame: Frame, _text: Option<(f64, bool)>, _placed: bool) -> Option<Size> {
+    fn projected_leaf(&mut self, _session: &Session<'_>, _instance: u32, _frame: Frame, _text: Option<(f64, bool)>) -> Option<Size> {
         None
     }
 
@@ -1493,6 +1493,7 @@ impl PageLayout {
         let (frame, padding) = (self.layout.tree.n(e).frame, self.insets(e));
         let ink = self.paint(e).foreground;
         let ink = if ink.is_none() { self.inherited_ink(e, NIL, ink) } else { ink };
+        session.prepare_text_palette(&self.theme);
         Ok(Some(TextSpot {
             color: self.theme.color(ink, "text"),
             layout: self.shape(),
@@ -1555,6 +1556,7 @@ impl PageLayout {
             bound: &self.bound,
             host_texts: &self.host_texts,
             host_text_layouts: &self.host_text_layouts,
+            fields: self.fields,
             host,
             failure: None,
         };
@@ -3396,6 +3398,7 @@ impl PageLayout {
                         bound: &self.bound,
                         host_texts: &self.host_texts,
                         host_text_layouts: &self.host_text_layouts,
+                        fields: self.fields,
                         host,
                         failure: None,
                     };
@@ -3446,6 +3449,7 @@ impl PageLayout {
                 bound: &page.bound,
                 host_texts: &page.host_texts,
                 host_text_layouts: &page.host_text_layouts,
+                fields: page.fields,
                 host,
                 failure: None,
             };
@@ -3520,6 +3524,7 @@ impl PageLayout {
             bound: &self.bound,
             host_texts: &self.host_texts,
             host_text_layouts: &self.host_text_layouts,
+            fields: self.fields,
             host,
             failure: None,
         };
@@ -3551,6 +3556,7 @@ struct PageMeasurer<'a, 'd, H> {
     bound: &'a [Bound],
     host_texts: &'a std::collections::HashSet<String>,
     host_text_layouts: &'a super::host_text::HostTextCache,
+    fields: crate::controls::field_style::FieldHost,
     host: &'a mut H,
     failure: Option<Error>,
 }
@@ -3597,7 +3603,7 @@ impl<'a, H: TextHost> PageMeasurer<'a, '_, H> {
                 && (style.accepts_width_range(true) || style.max_width == f64::INFINITY && tree.memo(e).is_some())
         });
         if let Some(breaks) = line_breaks
-            && let Some(size) = self.host.projected_leaf(self.session, instance, tree.n(e).frame, Some((max_width, breaks)), false)
+            && let Some(size) = self.host.projected_leaf(self.session, instance, tree.n(e).frame, Some((max_width, breaks)))
         {
             return Ok(TextAnswer { size, reusable: true });
         }
@@ -3638,14 +3644,13 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
             return Some(size);
         }
         if tree.n(e).kind == Kind::TokenField {
-            let (instance, props) = self.properties(e);
-            return crate::controls::tokens::measure(self.session, instance, props, max_width, self.native, self.host);
+            return crate::controls::tokens::measure(self.session, self.properties(e).1, max_width, self.native, self.host);
         }
         if tree.n(e).kind == Kind::TextField {
             let (instance, props) = self.properties(e);
             let (bound, _) = content(self.session.values(), Kind::TextField, props).ok()?;
             return crate::controls::field_label::measure_field(
-                self.session, instance, props, bound, max_width, tree.style(e).padding, self.host,
+                self.session, instance, props, bound, max_width, tree.style(e).padding, self.fields, self.host,
             );
         }
         let (_, props) = self.properties(e);
@@ -3719,15 +3724,9 @@ impl<H: TextHost> Measurer for PageMeasurer<'_, '_, H> {
         self.host.field_baseline(self.session, self.bound[e as usize].instance, height)
     }
 
-    fn image_placed(&mut self, tree: &Tree, e: u32) {
-        if self.frames_only {
-            self.host.projected_leaf(self.session, self.bound[e as usize].instance, tree.n(e).frame, None, true);
-        }
-    }
-
     fn image(&mut self, tree: &Tree, e: u32) -> Size {
         let (instance, props) = self.properties(e);
-        if self.frames_only && let Some(size) = self.host.projected_leaf(self.session, instance, tree.n(e).frame, None, false) {
+        if self.frames_only && let Some(size) = self.host.projected_leaf(self.session, instance, tree.n(e).frame, None) {
             return size;
         }
         let style = tree.style(e);

@@ -1568,6 +1568,10 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
             let mut retry = false;
             let shown = events.iter().any(|input| matches!(input.event, Control::Wheel { .. })).then(|| field_room(&live.page)).flatten();
             let turns_field = live.page.offer_field_wheel(shown);
+            let held = live.page.holds_live_scroll();
+            if program {
+                live.metrics.pointer_hit = live.hosted_press(&events);
+            }
             if clicked { live.prepare_selection(); }
             let revision = loop {
                 let tap = |_, local: Option<Point>, _| Tap { local: local.unwrap_or_default(), window, modifiers };
@@ -1628,12 +1632,14 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 }
                 retry = true;
             };
+            live.metrics.pointer_hit = None;
             let revision = if turns_field && live.page.take_field_wheel(shown, surface, &mut live.metrics).ok()? {
                 changed = true;
                 live.page.snapshot().ok()?.revision
             } else {
                 revision
             };
+            changed |= held && !live.page.holds_live_scroll();
             live.page.keep_measured_changes(false);
             live.page.miss_layers(Vec::new());
             for input in events.iter().filter(is_release).filter(|_| !under_menu) {
@@ -2035,7 +2041,7 @@ pub(super) fn act_on_page(id: u64, revision: u64, row: u32, action: u32, data: O
             })?;
             if live.metrics.missing { return None; }
             track_editor(live);
-            let unanswered = if live.calls.is_none() { live.page.take_unhandled_link() } else { None };
+            let unanswered = if live.is_led_by_host() { live.page.take_unhandled_link() } else { None };
             let snap = live.page.snapshot().ok()?;
             super::selection::check(&mut live.selection, &snap, &live.metrics);
             let mut out = frame::Writer(super::state::outcome(live, before, frame::Writer(Vec::new()))?);
@@ -3211,7 +3217,7 @@ pub(crate) mod tests {
         let places = ["full", "empty", "people", "name"].map(|name| {
             let at = shown.layout.unique_instance(shown.session, name, None).unwrap()[0].unwrap();
             let frame = shown.layout.shifted_frame(shown.layout.element(at as usize).unwrap());
-            let chip = shown.layout.token_rect(shown.session.instances()[at as usize].identity, 2, &[]);
+            let chip = shown.layout.token_rect(shown.session.instances()[at as usize].identity, 2);
             (name, frame, chip)
         });
         let mut look = |x: f64, y: f64| page.cursor_at(Point { x, y }, false).unwrap().map(str::to_owned);
@@ -11794,6 +11800,78 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             assert_eq!(lit(id), "a");
             assert!(crate::free(id));
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn fingers_that_rest_on_the_trackpad_keep_a_live_scroll() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+        let id = hosted(
+            r#"
+            state live = ""
+            on liveScroll(phase) { if phase != "changed" { live += phase + "," } }
+            ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight().id("feed")
+        "#,
+        );
+        let surface = |now| [Int(200), Int(200), Double(now), Int(1), Int(1), Int(4096 | 16777216), Null, Int(1)];
+        requested(id, &[Text("render"), List(&surface(0.)), List(&[])]);
+        let rest = |now| {
+            requested(id, &[Text("render"), List(&surface(now)), List(&[])]);
+            slot(id, 0)
+        };
+        let step = |now: f64, dy: f64, phase: i64| {
+            let wheel = [Int(3), Double(100.), Double(100.), Double(0.), Double(dy), Int(phase), Int(0), Bool(true), Int(0), Bool(false)];
+            let at = surface(now);
+            let packet = [List(&at), List(&[]), List(&[Double(100.), Double(100.), Int(0), Bool(true)]), List(&[List(&wheel)])];
+            let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
+            assert_eq!(answer.state, crate::DONE);
+            assert!(crate::free(answer.id));
+            slot(id, 0)
+        };
+        assert_eq!(step(0., 0., 1), "");
+        assert_eq!(step(0.1, -20., 4), "began,");
+        assert_eq!(rest(1.), "began,");
+        assert_eq!(step(2., -20., 4), "began,");
+        step(4., 0., 8);
+        assert_eq!(rest(4.1), "began,ended,");
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_short_list_tells_the_end_of_a_live_scroll() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+        let id = hosted(
+            r#"
+            state live = ""
+            on liveScroll(phase) { if phase != "changed" { live += phase + "," } }
+            ScrollView { Rect().frame(width: 200, height: 100) }.fillWidth().fillHeight().id("feed")
+        "#,
+        );
+        let surface = |now| [Int(200), Int(200), Double(now), Int(1), Int(1), Int(4096 | 16777216), Null, Int(1)];
+        requested(id, &[Text("render"), List(&surface(0.)), List(&[])]);
+        let rest = |now| {
+            requested(id, &[Text("render"), List(&surface(now)), List(&[])]);
+            slot(id, 0)
+        };
+        let step = |now: f64, dy: f64, phase: i64| {
+            let wheel = [Int(3), Double(100.), Double(100.), Double(0.), Double(dy), Int(phase), Int(0), Bool(true), Int(0), Bool(false)];
+            let at = surface(now);
+            let packet = [List(&at), List(&[]), List(&[Double(100.), Double(100.), Int(0), Bool(true)]), List(&[List(&wheel)])];
+            let answer = dispatch(id, Some(&[b"LPI1", &written(&packet)[..]].concat()));
+            assert_eq!(answer.state, crate::DONE);
+            let changed = find::<Vec<u8>>(answer.id).unwrap().len() > 13;
+            assert!(crate::free(answer.id));
+            (slot(id, 0), changed)
+        };
+        assert_eq!(step(0., 0., 1).0, "");
+        assert_eq!(step(0.1, 20., 4).0, "began,");
+        assert_eq!(rest(1.), "began,");
+        assert_eq!(step(2., 20., 4).0, "began,");
+        assert!(step(4., 0., 8).1);
+        for frame in 1..60 { rest(4. + f64::from(frame) / 60.); }
+        assert_eq!(rest(5.1), "began,ended,");
+        assert!(crate::free(id));
     }
 
     #[test]

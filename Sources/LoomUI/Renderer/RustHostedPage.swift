@@ -90,14 +90,13 @@ final class RustHostedPage: ElementBodies, HostTextCache {
         (runtime, clock, swipes) = (screen.runtime, screen.clock, screen.painter.swipes)
         generation = runtime.handle?.id
         hasSwipeNews = swipes.tracks || !swipes.isEmpty
-        swipes.closeRows = { [weak self] in self?.closeRows() ?? false }
-        swipes.element = { [weak runtime] in runtime?.projectedElement(instance: UInt64(truncatingIfNeeded: $0)) }
+        swipes.page = self
     }
 
     func closeRows() -> Bool {
         guard usesSwipes, let session, session.handle === page else { return false }
         var closed = false
-        _ = session.accept([.string("closeRows"), .double(clock.now), .bool(!swipes.reducesMotion()), .bool(false)], reply: { closed = $0.byte() == 1 })
+        _ = session.accept([.string("closeRows"), .double(clock.now), .bool((session.delegate as? Screen)?.reducesMotion != true), .bool(false)], reply: { closed = $0.byte() == 1 })
         if closed {
             (surface, hasSwipeNews) = (nil, true)
             followSwipes()
@@ -630,9 +629,14 @@ final class RustHostedPage: ElementBodies, HostTextCache {
 
     func tokenRect(_ e: Element, token id: Int64) -> CGRect? {
         guard let path = path(e), let id = Int(exactly: id) else { return nil }
-        let removed = (e.textLayout as? TokenList)?.removedIndices(in: e) ?? []
-        var reply = observe([.string("tokenRect"), .list(path), .int(id), .list(removed.map(Value.int))])
+        var reply = observe([.string("tokenRect"), .list(path), .int(id)])
         return reply?.rect()
+    }
+
+    func clearsToken(_ e: Element, at local: CGPoint) -> Bool? {
+        guard let path = path(e) else { return nil }
+        var reply = observe([.string("tokenAt"), .list(path), .double(local.x), .double(local.y)])
+        return reply?.byte().map { $0 == 1 }
     }
 
     func hold(_ element: Element, pressed: Bool) -> Bool {

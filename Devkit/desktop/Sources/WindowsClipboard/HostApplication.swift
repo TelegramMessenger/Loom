@@ -63,14 +63,14 @@ final class WindowsHostApplication: WindowsApplicationHost, DesktopWindowWatchHo
 
     private let base: PlatformApplication
     private let make: () -> PlatformStatusItem?
-    private let appearance: WindowsAppearanceCenter?
+    private let appearance: HostAppearance?
     private let control: HostWindowControl
     private var loop: (() -> Void)?
     private var window: Window?
     private weak var application: WindowsApplication?
     private var isHiding = false
 
-    init(base: PlatformApplication, makeStatusItem: (() -> PlatformStatusItem?)?, appearance: WindowsAppearanceCenter?, control: HostWindowControl = HostWindowControl()) {
+    init(base: PlatformApplication, makeStatusItem: (() -> PlatformStatusItem?)?, appearance: HostAppearance?, control: HostWindowControl = HostWindowControl()) {
         self.base = base
         self.appearance = appearance
         self.control = control
@@ -136,7 +136,7 @@ final class WindowsHostApplication: WindowsApplicationHost, DesktopWindowWatchHo
 
     func makeStatusItem() -> PlatformStatusItem? { make() }
     var effectiveAppearance: PlatformAppearance { appearance?.effectiveAppearance ?? base.effectiveAppearance }
-    var accentColor: PlatformDeviceRGBA? { appearance.map(\.accentColor) ?? base.accentColor }
+    var accentColor: PlatformDeviceRGBA? { appearance.map(\.platformAccentColor) ?? base.accentColor }
     func observeAppearance(_ handler: @escaping () -> Void) -> PlatformObservation { appearance?.observeAppearance(handler) ?? base.observeAppearance(handler) }
 
     var badge: String? {
@@ -155,7 +155,12 @@ final class WindowsHostApplication: WindowsApplicationHost, DesktopWindowWatchHo
         }
     }
     var isRightToLeft: Bool { base.isRightToLeft }
+    #if os(Windows)
+    private static let deviceModel = HostText.read(loom_device_model)
+    var deviceModelName: String { Self.deviceModel ?? base.deviceModelName }
+    #else
     var deviceModelName: String { base.deviceModelName }
+    #endif
     func sendAction(named name: String, from sender: AnyObject?) -> Bool { base.sendAction(named: name, from: sender) }
     func setActivationPolicy(_ policy: PlatformActivationPolicy) { base.setActivationPolicy(policy) }
     func windowHit(at point: CGPoint) -> PlatformWindowHit? { base.windowHit(at: point) }
