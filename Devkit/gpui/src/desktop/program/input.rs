@@ -679,7 +679,7 @@ impl Page {
 
     fn asks_field_key(&self, name: &str, modifiers: u32) -> bool {
         let Some(id) = self.with(|page| page.field_key_target().map(str::to_owned)).flatten() else { return false };
-        self.hand_to("fieldKey", &[Input::Text(name), Input::Text(&id), Input::Bool(false), Input::List(&held_names(modifiers))])
+        self.offer_to("fieldKey", &[Input::Text(name), Input::Text(&id), Input::Bool(false), Input::List(&held_names(modifiers))])
     }
 
     fn takes_shortcut(&self, name: &str, modifiers: u32) -> bool {
@@ -707,10 +707,10 @@ impl Page {
     }
 
     fn hand_over(&self, args: &[Input<'_>]) -> bool {
-        self.hand_to("key", args)
+        self.offer_to("key", args)
     }
 
-    fn hand_to(&self, handler: &str, args: &[Input<'_>]) -> bool {
+    fn offer_to(&self, handler: &str, args: &[Input<'_>]) -> bool {
         if self.read(|page| page.session.has_handler(handler)) != Some(true) {
             return false;
         }

@@ -9,7 +9,7 @@ fn compiled(source: &str) -> Vec<u8> {
     let mut libraries = Libraries::standard();
     libraries.declare(Library::from_json(UI).unwrap());
     let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
-    loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap()
+    loom_compiler::compile(&format!("import ui\n{source}"), &options).unwrap().document.encoded().unwrap()
 }
 
 struct Keys(Heard, &'static str);
