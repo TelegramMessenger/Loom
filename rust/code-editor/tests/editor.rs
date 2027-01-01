@@ -1005,3 +1005,26 @@ fn a_text_over_a_draft_takes_the_whole_range_it_names() {
         assert_eq!(page.text(), text);
     }
 }
+
+#[test]
+fn a_draft_given_up_keeps_what_can_be_redone() {
+    for (text, typed) in [("a", "b"), ("", "é👍"), ("a\r\n", "b"), ("a\n", "e\u{301}")] {
+        let at = text.encode_utf16().count();
+        for selected in [Some(0..0), None] {
+            let mut page = Page::new(text, at, "plain");
+            page.insert(typed);
+            page.shortcut(6, &["cmd"], false);
+            page.compose("に", None, Some(1..1));
+            page.compose("にほ", None, Some(2..2));
+            page.compose("", None, selected);
+            assert_eq!(page.text(), text);
+            page.shortcut(6, &["cmd", "shift"], false);
+            assert_eq!(page.text(), format!("{text}{typed}"));
+            page.shortcut(6, &["cmd"], false);
+            page.compose("に", None, Some(1..1));
+            page.compose("日", None, None);
+            page.shortcut(6, &["cmd", "shift"], false);
+            assert_eq!(page.text(), format!("{text}日"));
+        }
+    }
+}

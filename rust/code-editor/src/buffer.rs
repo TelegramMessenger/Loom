@@ -66,6 +66,7 @@ pub struct CodeBuffer {
     change: Option<CodeChange>,
     characters: Vec<usize>,
     draft: Option<NsRange>,
+    held: Vec<Step>,
 }
 
 fn is_lead(unit: u16) -> bool {
@@ -104,6 +105,7 @@ impl CodeBuffer {
             change: None,
             characters: vec![0],
             draft: None,
+            held: Vec::new(),
         };
         buffer.reset(text);
         buffer
@@ -337,6 +339,7 @@ impl CodeBuffer {
 
     /// Puts text of an input method in the place of its draft. All drafts of one word are one step of undo.
     pub fn compose(&mut self, text: &str, replacing: Option<NsRange>, selected: Option<NsRange>) {
+        let mut held = Vec::new();
         if let Some(draft) = self.draft {
             let (start, end) = (draft.location, draft.max());
             let removed = self.done.last().map_or(0, |step| step.removed.len());
@@ -350,6 +353,11 @@ impl CodeBuffer {
                 let to = if range.max() > end { range.max() - draft.length + removed } else { start + removed };
                 self.select(NsRange::new(from, to - from));
             }
+            held = std::mem::take(&mut self.held);
+            if text.is_empty() && self.selection.length == 0 {
+                self.undone = held;
+                return;
+            }
             if selected.is_none() {
                 return self.insert(text, None);
             }
@@ -358,6 +366,10 @@ impl CodeBuffer {
         }
         let Some(selected) = selected.filter(|_| !text.is_empty()) else { return self.type_text(text) };
         let start = self.selection.location;
+        if !self.undone.is_empty() {
+            held = std::mem::take(&mut self.undone);
+        }
+        self.held = held;
         self.insert(text, None);
         let length = units(text).len();
         let first = selected.location.min(length);
