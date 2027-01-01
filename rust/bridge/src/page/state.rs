@@ -731,10 +731,12 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                         }
                         match event {
                             Control::MovePress { point, .. } if live.pressed_search.is_none() => {
-                                changed |= super::interaction::select_to(live, point, surface).is_some();
+                                changed |= live.page.typing().is_some_and(|field| field.lift_text(point))
+                                    || super::interaction::select_to(live, point, surface).is_some();
                             }
                             Control::Release { .. } | Control::CancelPress => {
-                                if let Some(typing) = live.page.typing() { typing.release_press(); }
+                                let held = ((modifiers >> 17) & 4) | ((modifiers >> 16) & 16);
+                                changed |= super::interaction::follow_press(live, &event, surface, held).is_some();
                             }
                             _ => {}
                         }
@@ -1131,6 +1133,7 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     return deadline(live);
                 }
                 [Input::Text("navigation"), ref args @ ..] => return screen_stack::request(live, args),
+                [Input::Text("modal"), ref args @ ..] => return modal::request(live, args),
                 [Input::Text("flight"), ref args @ ..] => flights::deliver(live, args, &mut flights)?,
                 [Input::Text("catch"), ref args @ ..] => flight_deck::catch(live, args, &mut flights)?,
                 [Input::Text("rule"), time, name, args, slot] => {

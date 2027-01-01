@@ -406,7 +406,7 @@ final class MacPageTests: XCTestCase, PageEvents {
         app.startSources()
         host.updateNow()
         let turn = try XCTUnwrap(host.session.pointer([3, 30, 40, 0, -60, 0, 0, true, 0, false, 0, -60, 0, 1],
-                                                    window: .zero, flags: 0, time: CACurrentMediaTime()))
+                                                    window: .zero, flags: 0, time: Date().timeIntervalSince1970))
         XCTAssertTrue(turn.changed)
         host.needsLayout = true
         host.updateNow()
@@ -417,11 +417,109 @@ final class MacPageTests: XCTestCase, PageEvents {
                 XCTAssertGreaterThan(layer.frame.minY, 0)
                 XCTAssertEqual(fade.values as? [Double], [1, 0])
                 XCTAssertEqual(fade.duration, LoomScrollIndicator.fadeTime(style: LoomScrollIndicator.style))
+                XCTAssertEqual(fade.beginTime - layer.convertTime(CACurrentMediaTime(), from: nil), LoomScrollIndicator.holdTime(style: LoomScrollIndicator.style), accuracy: 0.5)
                 return
             }
             layers += layer.sublayers ?? []
         }
         XCTFail("Missing scroll thumb")
+    }
+
+    func testTheScrollBarOfBothPagesStaysAndThenFadesAlsoAfterASecondScroll() throws {
+        let saved = LoomScrollIndicator.style
+        defer { LoomScrollIndicator.style = saved }
+        LoomScrollIndicator.style = .init(width: 4, radius: 2, inset: 2, day: nil, night: nil, hold: 0.4, fade: 0.6)
+        var looks: [[CGFloat]] = []
+        let document = try LoomCompiler.compile(#"ScrollView { List(spacing: 0) { for i in range(60) key i { Rect().fill(.accent).frame(width: 90, height: 40) }.rowHeight(40) } }.fillWidth().fillHeight()"#)
+        for original in [true, false] {
+            let app = LoomApplicationPage(id: "bar", document: document, context: context(.light, original ? "off" : "bar"), initialState: [:],
+                                          frame: CGRect(x: 0, y: 0, width: 200, height: 220), trust: .app)
+            let host = try XCTUnwrap(app.platformView), window = self.window(host.frame, host)
+            defer { app.page?.close(); window.close() }
+            XCTAssertEqual(app.view != nil, original)
+            window.orderFrontRegardless()
+            app.startSources()
+            host.updateNow()
+            func scroll() throws -> CFTimeInterval {
+                let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -30, wheel2: 0, wheel3: 0))
+                wheel.location = CGPoint(x: -500, y: -500)
+                let event = try XCTUnwrap(NSEvent(cgEvent: wheel))
+                if let view = app.view { view.scrollWheel(with: event, scrolling: try XCTUnwrap(view.firstScroll())) } else { host.scrollWheel(with: event) }
+                host.updateNow()
+                return CACurrentMediaTime()
+            }
+            func bar() -> CALayer? {
+                if let view = app.view { return view.firstScroll().flatMap(view.scrollBar)?.indicator }
+                var layers = [host.layer].compactMap { $0 }
+                while let layer = layers.popLast() {
+                    if layer.bounds.width == 4 { return layer }
+                    layers += layer.sublayers ?? []
+                }
+                return nil
+            }
+            func strength() -> Float {
+                RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+                return bar()?.presentation()?.opacity ?? 0
+            }
+            func fades(from start: CFTimeInterval, to level: Float) {
+                var shown = strength()
+                XCTAssertEqual(shown, 1, "\(original)")
+                while shown == 1, CACurrentMediaTime() < start + 3 { shown = strength() }
+                XCTAssertGreaterThan(CACurrentMediaTime() - start, 0.35, "\(original)")
+                while shown > level, CACurrentMediaTime() < start + 3 { shown = strength() }
+                XCTAssertLessThanOrEqual(shown, level, "\(original)")
+                XCTAssertLessThan(CACurrentMediaTime() - start, 2, "\(original)")
+            }
+            let start = try scroll(), shown = try XCTUnwrap(bar())
+            looks.append([shown.convert(shown.bounds, to: host.layer)].flatMap { [$0.minX, $0.minY, $0.width, $0.height] } + (try XCTUnwrap(shown.backgroundColor?.components, "\(original)")))
+            fades(from: start, to: 0.7)
+            fades(from: try scroll(), to: 0)
+        }
+        for (old, new) in zip(looks[0], looks[1]) { XCTAssertEqual(old, new, accuracy: 0.01, "\(looks)") }
+    }
+
+    func testBothPagesMeasureRunsInTheFontOfTheirFirstRun() throws {
+        let document = try LoomCompiler.compile("""
+            import text
+            state size = nil
+            on measure(spans, font, width) { size = text.measure(spans, font, width) }
+            on size(spans, font, width) { size = text.size(spans, font, width) }
+            Rect()
+            """)
+        func run(_ text: String, _ fields: [String: LoomApp.Value]) -> LoomApp.Value { .record(LoomRecord(fields.merging(["text": .string(text)]) { $1 })) }
+        let sources: [[LoomApp.Value]] = [
+            [run("Balance", ["size": .int(24)])],
+            [run("5", ["size": .int(16), "weight": .string("medium")]), run(" / 100", ["size": .int(14)])],
+            [run("", ["size": .int(40)]), run("After nothing", ["font": .record(["size": .int(20), "weight": .string("bold")])])],
+            [run("mono", ["mono": .bool(true), "size": .int(18)]), run(" and plain words that wrap", [:])],
+            [run("Plain", [:]), run(" then large", ["size": .int(30)])],
+            [run("Named", ["name": .string("Georgia"), "size": .int(22)]), run(" and plain", [:])],
+            [run("Styled", ["style": .string("title")]), run(" and plain", [:])],
+        ]
+        let pages = try [true, false].map { original in
+            let app = LoomApplicationPage(id: "measure", document: document, context: context(.light, original ? "off" : "measure"), initialState: [:],
+                                          frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
+            XCTAssertEqual(app.view != nil, original)
+            app.startSources()
+            app.platformView.updateNow()
+            return app
+        }
+        defer { pages.forEach { $0.page?.close() } }
+        let sessions = try pages.map { app in try XCTUnwrap(app.view?.runtime ?? (app.platformView as? LoomMacPageView)?.session) }
+        for (index, spans) in sources.enumerated() {
+            for font in [LoomApp.Value.null, .int(13), .record(["size": .int(15), "rendered": .bool(true)])] {
+                for event in ["measure", "size"] {
+                    for width in [LoomApp.Value.null, .int(90)] {
+                        let sizes = sessions.map { session -> [Double] in
+                            XCTAssertTrue(session.handle(event, [.list(spans), font, width]))
+                            return session.value(of: "size")?.asList?.compactMap(\.asDouble) ?? []
+                        }
+                        XCTAssertEqual(sizes[0].count, 3)
+                        for (old, new) in zip(sizes[0], sizes[1]) { XCTAssertEqual(old, new, accuracy: 0.001, "\(index) \(event) \(font) \(width) \(sizes)") }
+                    }
+                }
+            }
+        }
     }
 
     func testNamedTrackPlaysOnceOnEitherMount() throws {
@@ -2019,6 +2117,66 @@ final class MacPageTests: XCTestCase, PageEvents {
         XCTAssertNil(view.menuEvent)
     }
 
+    private func plays(_ key: String, in layer: CALayer) -> [(layer: CALayer, play: CAAnimation)] {
+        let own = [layer, layer.mask].compactMap { $0?.animation(forKey: key).map { (layer, $0) } }
+        return own + (layer.sublayers ?? []).flatMap { plays(key, in: $0) }
+    }
+
+    private func awaitPlays(_ key: String, of host: any LoomPageView) throws -> [(layer: CALayer, play: CAAnimation)] {
+        let layer = try XCTUnwrap(host.layer), deadline = Date().addingTimeInterval(2)
+        while plays(key, in: layer).isEmpty, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            host.needsLayout = true
+            host.updateNow()
+        }
+        let found = plays(key, in: layer)
+        XCTAssertEqual(found.count, 1)
+        return found
+    }
+
+    func testAPageInsideALayerWithItsOwnClockRevealsItsTextNow() throws {
+        let document = try LoomCompiler.compile(#"VStack { Text(spans: [["text": "hello world"]]).keyframes(reveal: [0, 11], duration: 5) }.fillWidth().fillHeight()"#)
+        for original in [true, false] {
+            let app = LoomApplicationPage(id: "reveal", document: document, context: context(.light, original ? "off" : "reveal"), initialState: [:],
+                                          frame: CGRect(x: 0, y: 0, width: 120, height: 40), trust: .app)
+            defer { app.page?.close() }
+            let layer = try XCTUnwrap(app.platformView.layer)
+            layer.timeOffset = 100
+            app.startSources()
+            app.platformView.updateNow()
+            for (owner, play) in try awaitPlays("loom.kf.reveal", of: app.platformView) {
+                XCTAssertEqual(play.beginTime, owner.convertTime(CACurrentMediaTime(), from: nil), accuracy: 3, "\(original)")
+            }
+        }
+    }
+
+    func testALayerThatWasPausedLendsItsClockToNoOtherView() throws {
+        let document = try LoomCompiler.compile("""
+            state turn = 0
+            VStack {
+                if turn == 0 { Rect().fill(.accent).frame(width: 30, height: 10).keyframes(opacity: [1, 0.2], duration: 1, repeat: true) }
+                if turn == 1 { Rect().fill(.accent).frame(width: 30, height: 10).keyframes(opacity: [1, 0.2], duration: 9, delay: 5) }
+            }.fillWidth().fillHeight()
+            """)
+        let app = LoomApplicationPage(id: "clock", document: document, context: context(.light, "clock"), initialState: [:], frame: CGRect(x: 0, y: 0, width: 100, height: 40), trust: .app)
+        let host = try XCTUnwrap(app.platformView), window = self.window(host.frame, host), layer = try XCTUnwrap(host.layer)
+        defer { app.page?.close(); window.close() }
+        app.startSources()
+        host.updateNow()
+        _ = try awaitPlays("opacity", of: host)
+        host.pausesWhenInactive = true
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        host.pausesWhenInactive = false
+        app.set(["turn": 2])
+        host.updateNow()
+        XCTAssertTrue(plays("opacity", in: layer).isEmpty)
+        app.set(["turn": 1])
+        host.updateNow()
+        for (owner, play) in try awaitPlays("opacity", of: host) {
+            XCTAssertEqual(play.beginTime - owner.convertTime(CACurrentMediaTime(), from: nil), 5, accuracy: 0.5)
+        }
+    }
+
     func testHostsTakePressesFromBothPages() throws {
         let document = try LoomCompiler.compile("""
             state taps = 0
@@ -2545,6 +2703,7 @@ final class MacPageTests: XCTestCase, PageEvents {
         let page = try LoomApp.open(document: "protected", in: destination, values: [:], environment: .init(), events: self)
         defer { page.close() }
         let host = try XCTUnwrap(mounted)
+        host.display.protectLayer = nil
         host.apply(.init(), context: nil)
         host.layoutSubtreeIfNeeded()
         func guarded(_ layer: CALayer) -> Int {
@@ -2781,6 +2940,98 @@ final class MacPageTests: XCTestCase, PageEvents {
         XCTAssertEqual(enabled, .bool(true))
         host.insertText("language", replacementRange: NSRange(location: NSNotFound, length: 0))
         XCTAssertEqual(host.session.value(of: "query"), .string("language"))
+    }
+
+    func testTheCaretOfAPlainFieldStandsWhereItsTextIsDrawn() throws {
+        let cases: [(name: String, text: String, look: String, isMirrored: Bool)] = [
+            ("left", "language", "", false), ("mirrored", "language", "", true), ("number", "1.23", "", true),
+            ("hebrew", "\u{5E9}\u{5DC}\u{5D5}\u{5DD}", "", true), ("mixed", "abc \u{5E9}\u{5DC}\u{5D5}\u{5DD}", "", true),
+            ("mixed left", "abc \u{5E9}\u{5DC}\u{5D5}\u{5DD} de", "", false), ("mixed number", "\u{5E9}\u{5DC} 1 abc", "", true),
+            ("affixes", "12", #".prefix("$ ").suffix(" USD")"#, false), ("mirrored affixes", "12", #".prefix("$ ").suffix(" USD")"#, true),
+            ("lines", "one two\nthree", ".lineLimit(4)", false), ("mirrored lines", "one two\nthree", ".lineLimit(4)", true),
+            ("centered lines", "one two\nthree", #".lineLimit(4).textAlign("center")"#, false),
+            ("open line", "one\n", ".lineLimit(4)", false),
+            ("masked", "pass", ".secure()", false), ("mirrored masked", "\u{5E9}\u{5DC}ab", ".secure()", true), ("centered masked", "pass", #".secure().textAlign("center")"#, false),
+        ]
+        for item in cases {
+            let document = try LoomCompiler.compile("""
+                state name = ""
+                TextField("Name", text: $name)\(item.look).id("name").frame(width: 230, height: 90)
+                """)
+            let app = LoomApplicationPage(id: "edit", document: document, context: context(.light, "edit"), initialState: ["name": .string(item.text)],
+                                          frame: CGRect(x: 0, y: 0, width: 230, height: 90), trust: .app)
+            let field = try XCTUnwrap(app.platformView as? LoomMacPageView)
+            let window = self.window(field.frame, field)
+            defer { app.page?.close(); window.close() }
+            app.startSources()
+            try app.page?.update(.init(direction: item.isMirrored ? .rightToLeft : .leftToRight))
+            field.updateNow()
+            let still = try picture(app), drawn = ink(still) { pixel, _ in pixel.last! > 128 && pixel.dropLast().allSatisfy { $0 < 128 } }
+            XCTAssertTrue(window.makeFirstResponder(field))
+            XCTAssertTrue(field.send([.int(16), .string("name"), .int(0)]))
+            field.updateNow()
+            func place(_ range: NSRange) -> CGRect {
+                field.convert(window.convertFromScreen(field.firstRect(forCharacterRange: range, actualRange: nil)), from: nil)
+            }
+            let length = item.text.utf16.count
+            let carets = (0 ... length).map { place(NSRange(location: $0, length: 0)) }
+            let units = Array(item.text.utf16)
+            let text = (0 ..< length).filter { units[$0] != 10 }.reduce(CGRect.null) { $0.union(place(NSRange(location: $1, length: 1))) }
+            XCTAssertTrue(carets.allSatisfy { $0.width == 1 }, item.name)
+            if item.look.contains("prefix") {
+                XCTAssertGreaterThan(text.minX, drawn.minX + 8, item.name)
+                XCTAssertLessThan(text.maxX, drawn.maxX - 20, item.name)
+            } else {
+                XCTAssertEqual(text.minX, drawn.minX, accuracy: 2, item.name)
+                XCTAssertEqual(text.maxX, drawn.maxX, accuracy: 2, item.name)
+            }
+            XCTAssertLessThanOrEqual(text.minY, drawn.minY, item.name)
+            XCTAssertGreaterThanOrEqual(text.maxY, drawn.maxY, item.name)
+            for (index, caret) in carets.enumerated() {
+                if index == length {
+                    let caret = carets[field.selectedRange().location]
+                    let painted = ink(try picture(app), over: still) { $0 != $1 }
+                    XCTAssertEqual(painted.minX, caret.minX, accuracy: 1, item.name)
+                    XCTAssertLessThanOrEqual(painted.width, 2, item.name)
+                    XCTAssertEqual(painted.midY, caret.midY, accuracy: 1.5, item.name)
+                }
+                let point = CGPoint(x: caret.minX, y: caret.midY)
+                let hit = field.characterIndex(for: window.convertPoint(toScreen: field.convert(point, to: nil)))
+                XCTAssertEqual(hit, index, "\(item.name) \(index)")
+                let event = { try XCTUnwrap(NSEvent.mouseEvent(with: $0, location: field.convert(point, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)) }
+                field.mouseDown(with: try event(.leftMouseDown))
+                field.mouseUp(with: try event(.leftMouseUp))
+                XCTAssertEqual(field.selectedRange(), NSRange(location: hit, length: 0), "\(item.name) \(index)")
+            }
+            field.selectAll(nil)
+            field.updateNow()
+            let marked = ink(try picture(app), over: still) { $0 != $1 }
+            XCTAssertEqual(marked.minX, text.minX, accuracy: 1, item.name)
+            XCTAssertEqual(marked.maxX, text.maxX, accuracy: item.text.contains("\n") ? 5 : 1, item.name)
+            field.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+            field.updateNow()
+            let empty = place(NSRange(location: 0, length: 0)).minX
+            if !item.look.contains("prefix") { XCTAssertEqual(empty, item.look.contains("center") ? 115 : item.isMirrored ? 220 : 10, item.name) }
+        }
+    }
+
+    private func picture(_ app: LoomApplicationPage) throws -> CGImage {
+        app.platformView.updateNow()
+        return try XCTUnwrap(LoomLayerSnapshot.image(of: try XCTUnwrap(app.platformView.layer), native: (2, LoomRasterSpace.sRGB)))
+    }
+
+    private func ink(_ image: CGImage, over other: CGImage? = nil, where counts: (ArraySlice<UInt8>, ArraySlice<UInt8>) -> Bool) -> CGRect {
+        let bytes = Array(image.dataProvider!.data! as Data), before = (other ?? image).dataProvider!.data! as Data, was = Array(before)
+        var found = CGRect.null
+        for y in 0 ..< image.height {
+            for x in 0 ..< image.width {
+                let at = y * image.bytesPerRow + x * 4
+                guard counts(bytes[at ..< at + 4], was[at ..< at + 4]) else { continue }
+                found = found.union(CGRect(x: Double(x) / 2, y: Double(image.height - 1 - y) / 2, width: 0.5, height: 0.5))
+            }
+        }
+        return found
     }
 
     func testMacPageInputClientRangesCommandsAndGeometry() throws {

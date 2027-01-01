@@ -396,7 +396,9 @@ prop_keys! {
     ContentType = "contentType" => 291,
     RowPin = "rowPin" => 292,
     ScrollPath = "scrollPath" => 293,
-    DragButton = "dragButton" => 294,
+    OnLimit = "onLimit" => 294,
+    SubmitKey = "submitKey" => 295,
+    DragButton = "dragButton" => 296,
     Peaks = "peaks" => 1024,
     Bars = "bars" => 1025,
     StoryRing = "storyRing" => 1026,
@@ -665,6 +667,8 @@ impl PropKey {
                 | PreventsCapture
                 | Panel3d
                 | OnRemove
+                | OnLimit
+                | SubmitKey
                 | Linear
                 | Playback
                 | OnScrub

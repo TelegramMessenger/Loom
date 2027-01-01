@@ -1,0 +1,362 @@
+import AppKit
+import XCTest
+import LoomApp
+import LoomCompiler
+import LoomCore
+import LoomNavigation
+import LoomCoreAnimationCA
+@testable import LoomUI
+
+final class MacPagePrivateInputTests: XCTestCase, PageEvents {
+    func ready(_ page: Page) {}
+    func action(_ page: Page, name: String, arguments: [LoomApp.Value]) { told.append(name + arguments.map(\.text).joined()) }
+    func needRows(_ page: Page, list: String, after: RowID?, limit: Int) {}
+    func call(_ page: Page, request: Request, library: String, function: String, arguments: [LoomApp.Value]) {}
+    func cancel(_ page: Page, request: Request) {}
+    func mediaNeeded(_ page: Page, ticket: Ticket, source: String, request: MediaRequest) {}
+    func mediaReleased(_ page: Page, ticket: Ticket) {}
+    func failed(_ page: Page, failure: PageFailure) {}
+
+    private final class Window: NSWindow {
+        var hasKeys = true
+        override var isKeyWindow: Bool { hasKeys }
+        override var canBecomeKey: Bool { true }
+    }
+
+    private let current = NSRange(location: NSNotFound, length: 0)
+    private var turns: [Bool] = [], told: [String] = []
+
+    override func setUp() { LoomMacPageView.switchSecureEntry = { [unowned self] in turns.append($0) } }
+    override func tearDown() {
+        LoomMacPageView.switchSecureEntry = { _ in }
+        LoomMacPageView.readsSensitive = { false }
+    }
+
+    private func open(_ source: String, _ body: (LoomMacPageView, Window, Page) throws -> Void) throws {
+        let document = try LoomCompiler.compile(source), frame = CGRect(x: 0, y: 0, width: 260, height: 160)
+        var mounted: LoomMacPageView?
+        let destination = Destination { page, _, values, _ in
+            let host = LoomMacPageView(page: page, document: document, context: LoomUIContext(theme: .light, localize: { $0 }), values: values, frame: frame, images: nil)
+            try page.attach(host.session)
+            mounted = host
+        }
+        let page = try LoomApp.open(document: "private", in: destination, values: [:], environment: .init(), events: self)
+        let host = try XCTUnwrap(mounted)
+        let window = Window(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { page.close(); window.close() }
+        host.apply(.init(), context: nil)
+        host.layoutSubtreeIfNeeded()
+        try body(host, window, page)
+    }
+
+    private func type(_ text: String, _ host: LoomMacPageView) {
+        for letter in text { host.insertText(String(letter), replacementRange: current) }
+        host.layoutSubtreeIfNeeded()
+    }
+
+    private let masked = """
+        state pin = ""
+        state shown = false
+        VStack {
+            TextField("Password", text: $pin).secure(!shown).frame(width: 200, height: 30).id("pin")
+            TextField("Name").frame(width: 200, height: 30).id("name")
+        }
+        """
+
+    func testSecureEntryLastsWhileAMaskedFieldHasTheKeys() throws {
+        try open(masked) { host, window, page in
+            XCTAssertTrue(host.focusField(id: "name", selectAll: false))
+            XCTAssertEqual(turns, [])
+            XCTAssertTrue(host.focusField(id: "pin", selectAll: false))
+            XCTAssertEqual(turns, [true])
+            type("12", host)
+            XCTAssertTrue(host.focusField(id: "name", selectAll: false))
+            XCTAssertEqual(turns, [true, false], "another field")
+            XCTAssertTrue(host.focusField(id: "pin", selectAll: false))
+            window.makeFirstResponder(nil)
+            XCTAssertEqual(turns, [true, false, true, false], "blur")
+            turns = []
+            XCTAssertTrue(host.focusField(id: "pin", selectAll: false))
+            window.hasKeys = false
+            NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+            XCTAssertEqual(turns, [true, false], "another window")
+            window.hasKeys = true
+            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+            XCTAssertEqual(turns, [true, false, true])
+            window.hasKeys = false
+            NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+            XCTAssertEqual(turns, [true, false, true, false], "another app")
+            window.hasKeys = true
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+            turns = []
+            host.session.set("shown", .bool(true))
+            host.needsLayout = true
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(turns, [false], "letters shown")
+            host.session.set("shown", .bool(false))
+            host.needsLayout = true
+            host.layoutSubtreeIfNeeded()
+            XCTAssertEqual(turns, [false, true])
+            page.close()
+            XCTAssertEqual(turns, [false, true, false], "closed page")
+        }
+    }
+
+    func testSecureEntryEndsWithTheView() throws {
+        try open(masked) { host, window, _ in
+            XCTAssertTrue(host.focusField(id: "pin", selectAll: false))
+            window.contentView = NSView()
+            XCTAssertEqual(turns, [true, false])
+        }
+    }
+
+    func testOnlyRomanKeyboardsTypeAPassword() throws {
+        try open(masked) { host, _, _ in
+            XCTAssertTrue(host.focusField(id: "pin", selectAll: false))
+            XCTAssertEqual(host.inputContext?.allowedInputSourceLocales, [NSAllRomanInputSourcesLocaleIdentifier])
+            XCTAssertTrue(host.focusField(id: "name", selectAll: false))
+            XCTAssertNil(host.inputContext?.allowedInputSourceLocales)
+        }
+    }
+
+    func testACodeFieldTakesTheDigits() throws {
+        try open(#"CodeField(count: 4).secretField("pin").frame(width: 204, height: 40).id("code")"#) { host, _, _ in
+            XCTAssertTrue(host.focusField(id: "code", selectAll: false))
+            XCTAssertTrue(host.isEditable)
+            type("12", host)
+            var typed = host.session.handle?.observe([.string("secretField"), .string("pin")])
+            XCTAssertEqual(typed?.text(), "12")
+            XCTAssertEqual(turns, [])
+        }
+    }
+
+    func testNamedFieldsAreDrawnBehindACaptureMask() throws {
+        try open("""
+            VStack {
+                TextField("Password").secretField("pin").frame(width: 200, height: 30)
+                CodeField(count: 4).secretField("code").frame(width: 204, height: 40)
+                Text("Public")
+            }
+            """) { host, _, _ in
+            func guarded(_ layer: CALayer) -> [CALayer] {
+                NSStringFromClass(Swift.type(of: layer)).hasSuffix("LoomProtectedLayer") ? [layer] : (layer.sublayers ?? []).flatMap(guarded)
+            }
+            let layers = guarded(try XCTUnwrap(host.layer))
+            XCTAssertEqual(layers.count, 2)
+            for layer in layers {
+                if layer.mask == nil { XCTAssertTrue(layer.isHidden, "nothing is shown before the mask stands") }
+                let end = Date(timeIntervalSinceNow: 5)
+                while !(layer.mask is LoomCaptureMask), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+                XCTAssertFalse(layer.isHidden)
+                XCTAssertEqual((layer.mask as? LoomCaptureMask)?.preventsCapture, true)
+                XCTAssertEqual(layer.mask?.frame, layer.bounds)
+            }
+        }
+    }
+
+    private func typed(_ host: LoomMacPageView, _ name: String) -> String? {
+        var reply = host.session.handle?.observe([.string("secretField"), .string(name)])
+        return reply?.text()
+    }
+
+    private func everything(_ host: LoomMacPageView) -> String {
+        host.session.document.state.map { host.session.value(of: $0.name)?.text ?? "" }.joined(separator: " ")
+    }
+
+    func testTheHostAloneGetsTheTextOfANamedField() throws {
+        for (field, text) in [(#"TextField("Password").secure()"#, "hunter2"), ("CodeField(count: 4)", "1234")] {
+            try open("""
+                state told = []
+                state sent = 0
+                state shown = true
+                VStack {
+                    if shown { \(field).secretField("pin").frame(width: 204, height: 40).id("field").onChange { told = told + [newValue] }.onTap { sent = sent + 1; emit("sent") } }
+                    TextField("Name").id("name")
+                }
+                """) { host, window, page in
+                let secret = LoomSecretField()
+                var attached = 0
+                told = []
+                secret.onAttach = { attached += 1 }
+                secret.onSubmit = { [unowned self] in told.append($0) }
+                host.bindSecretField("pin", secret)
+                XCTAssertTrue(host.secretField("pin") === secret)
+                XCTAssertEqual(attached, 1)
+                XCTAssertTrue(secret.focus())
+                XCTAssertTrue(window.firstResponder === host)
+                type(text, host)
+                XCTAssertEqual(secret.text, text)
+                if field.hasPrefix("TextField") { host.doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+                XCTAssertEqual(told, [text, "sent"], "the host is told before the action")
+                XCTAssertEqual(host.session.value(of: "sent"), .int(1))
+                XCTAssertFalse(everything(host).contains(text), field)
+                secret.submit()
+                XCTAssertEqual(told, [text, "sent", text, "sent"])
+                secret.clear()
+                host.layoutSubtreeIfNeeded()
+                XCTAssertEqual(secret.text, "")
+                secret.set(text)
+                XCTAssertEqual(typed(host, "pin"), text)
+                host.session.set("shown", .bool(false))
+                host.needsLayout = true
+                host.layoutSubtreeIfNeeded()
+                XCTAssertFalse(secret.isAttached)
+                host.session.set("shown", .bool(true))
+                host.needsLayout = true
+                host.layoutSubtreeIfNeeded()
+                XCTAssertTrue(secret.isAttached)
+                XCTAssertEqual(secret.text, "", "a field that went away comes back empty")
+                secret.set(text)
+                page.close()
+                XCTAssertFalse(secret.isAttached)
+                XCTAssertEqual(secret.text, "")
+                XCTAssertNil(typed(host, "pin"))
+            }
+        }
+    }
+
+    func testVoiceOverHearsASecureFieldWithoutItsText() throws {
+        func spoken(_ host: LoomMacPageView) -> [LoomAccessibilityElement] { (host.accessibilityChildren() ?? []).compactMap { $0 as? LoomAccessibilityElement } }
+        for (field, text, needsVoiceOver) in [(#"TextField("Pass", text: $pin).secure()"#, "hunter2", false), (#"TextField("Pass").secretField("pin")"#, "hunter2", true),
+                                              (#"CodeField(count: 4).secretField("pin").accessibilityLabel("Pass")"#, "12", true)] {
+            LoomMacPageView.readsSensitive = { false }
+            try open("state pin = \"\"\nVStack { Text(\"Title\"); \(field).frame(width: 204, height: 40).id(\"field\") }") { host, _, _ in
+                XCTAssertTrue(host.focusField(id: "field", selectAll: false))
+                type(text, host)
+                XCTAssertEqual(spoken(host).count, needsVoiceOver ? 1 : 2, field)
+                LoomMacPageView.readsSensitive = { true }
+                let heard = try XCTUnwrap(spoken(host).last)
+                XCTAssertEqual(heard.accessibilityLabel(), "Pass")
+                XCTAssertEqual(heard.accessibilityRole(), field.hasPrefix("CodeField") ? .group : .textField)
+                XCTAssertEqual(heard.accessibilitySubrole(), field.hasPrefix("CodeField") ? nil : .secureTextField, field)
+                XCTAssertNil(heard.accessibilityValue())
+                XCTAssertTrue(host.accessibilityFocusedUIElement as AnyObject === heard, field)
+                XCTAssertNil(host.selectedPageText)
+                LoomMacPageView.readsSensitive = { false }
+                if needsVoiceOver { XCTAssertNil(heard.accessibilityLabel(), "nothing is told once the reader is off") }
+            }
+        }
+    }
+
+    func testNothingTakesTheTextOutOfAPrivateField() throws {
+        for field in [#"TextField("Pass", text: $pin).secure()"#, #"TextField("Pass").secretField("pin")"#, #"CodeField(count: 4).secretField("pin")"#] {
+            try open("state pin = \"\"\nVStack { \(field).frame(width: 204, height: 40).id(\"field\") }") { host, window, _ in
+                XCTAssertTrue(host.focusField(id: "field", selectAll: false))
+                type("123", host)
+                host.selectAll(nil)
+                if field.hasPrefix("Text") { XCTAssertEqual(host.selectedRange(), NSRange(location: 0, length: 3), field) }
+                let saved = LoomHostPasteboard.text
+                for name in ["copy:", "cut:", "startSpeaking:", "startDictation:", "checkSpelling:", "showGuessPanel:", "performTextFinderAction:", "toggleAutomaticTextCompletion:", "lookUpInDictionary:"] {
+                    let item = NSMenuItem(title: "", action: Selector(name), keyEquivalent: "")
+                    XCTAssertFalse(host.validateUserInterfaceItem(item), "\(name) \(field)")
+                    host.doCommand(by: Selector(name))
+                }
+                XCTAssertEqual(LoomHostPasteboard.text, saved)
+                XCTAssertNil(host.validRequestor(forSendType: .string, returnType: nil), field)
+                XCTAssertNil(host.attributedSubstring(forProposedRange: NSRange(location: 0, length: 3), actualRange: nil), field)
+                XCTAssertNil(host.selectedPageText)
+            }
+        }
+    }
+
+    private func strings(_ layer: CALayer) -> [String] {
+        (((layer as? CATextLayer)?.string as? String).map { [$0] } ?? []) + (layer.sublayers ?? []).flatMap(strings)
+    }
+
+    func testACaretStandsBetweenTheDots() throws {
+        for (field, isMasked) in [(#"TextField("Pass", text: $pin).secure()"#, true), (#"TextField("Pass").secure().secretField("pin")"#, true), (#"TextField("Pass").secretField("pin")"#, false)] {
+            var places: [[CGFloat]] = []
+            for text in ["WWWW", "iiii", "👩‍👩‍👧iii"] {
+                let starts = isMasked ? Array(0 ... 4) : text.indices.map { text.utf16.distance(from: text.startIndex, to: $0) } + [text.utf16.count]
+                try open("state pin = \"\"\nVStack { \(field).frame(width: 200, height: 30).id(\"field\") }") { host, window, _ in
+                    XCTAssertTrue(host.focusField(id: "field", selectAll: false))
+                    type(text, host)
+                    func rect(_ units: NSRange) -> CGRect { host.convert(window.convertFromScreen(host.firstRect(forCharacterRange: units, actualRange: nil)), from: nil) }
+                    let letters = (0 ..< 4).map { rect(NSRange(location: starts[$0], length: starts[$0 + 1] - starts[$0])) }
+                    XCTAssertTrue(letters.allSatisfy { $0.width > 1 && $0.height > 1 }, field)
+                    places.append(letters.map(\.minX))
+                    let place = host.convert(CGPoint(x: letters[1].maxX, y: letters[1].midY), to: nil)
+                    for (kind, press) in [(NSEvent.EventType.leftMouseDown, host.mouseDown), (.leftMouseUp, host.mouseUp)] {
+                        press(try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: place, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+                    }
+                    XCTAssertEqual(host.selectedRange(), NSRange(location: starts[2], length: 0), field)
+                }
+            }
+            XCTAssertEqual(places[0] == places[1] && places[0] == places[2], isMasked, field)
+        }
+    }
+
+    func testNoPictureShowsTheLetters() throws {
+        func picture(_ field: String, _ text: String) throws -> Data? {
+            var found: Data?
+            try open("state pin = \"\"\nVStack { \(field).frame(width: 200, height: 30).id(\"field\") }") { host, window, _ in
+                XCTAssertTrue(host.focusField(id: "field", selectAll: false))
+                type(text, host)
+                window.makeFirstResponder(nil)
+                host.layoutSubtreeIfNeeded()
+                XCTAssertEqual(strings(try XCTUnwrap(host.layer)).contains(text), !field.contains("secure"), field)
+                found = host.snapshot(id: "field", scale: 1)?.dataProvider?.data as Data?
+            }
+            return found
+        }
+        let plain = #"TextField("Pass", text: $pin)"#, masked = plain + ".secure()"
+        XCTAssertNotEqual(try XCTUnwrap(picture(plain, "WWWW")), try picture(plain, "iiii"))
+        XCTAssertEqual(try XCTUnwrap(picture(masked, "WWWW")), try picture(masked, "iiii"))
+        XCTAssertNil(try picture(#"TextField("Pass").secretField("pin")"#, "WWWW"), "a named field gives no picture at all")
+    }
+
+    func testNoSharedTextKeepsTheLetters() throws {
+        for (field, keeps) in [(#"TextField("Pass", text: $pin)"#, true), (#"TextField("Pass", text: $pin).secure()"#, false), (#"TextField("Pass").secretField("pin")"#, false)] {
+            try open("state pin = \"\"\nVStack { \(field).frame(width: 200, height: 30).id(\"field\") }") { host, _, _ in
+                XCTAssertTrue(host.focusField(id: "field", selectAll: false))
+                type("W", host)
+                let before = LoomSharedTextBoxes.shared.count
+                type(keeps ? "Qxz" : "Zqj", host)
+                XCTAssertEqual(LoomSharedTextBoxes.shared.count > before, keeps, field)
+            }
+        }
+    }
+
+    func testALimitTellsNothingOfTheText() throws {
+        for field in [#"TextField("Pass", text: $pin).secure()"#, #"TextField("Pass").secure().secretField("pin")"#, #"TextField("Pass").secretField("pin")"#] {
+            told = []
+            try open("state pin = \"\"\nstate cuts = 0\nVStack { \(field).limit(4).submitKey(\"command\").onLimit { cuts = cuts + 1; emit(\"cut\") }.onTap { emit(\"sent\") }.frame(width: 204, height: 40).id(\"field\") }") { host, _, _ in
+                let isNamed = field.contains("secretField")
+                XCTAssertTrue(host.focusField(id: "field", selectAll: false))
+                type("a👍🏽", host)
+                XCTAssertEqual(isNamed ? typed(host, "pin") : host.session.value(of: "pin")?.text, "a", field)
+                type("bcde", host)
+                XCTAssertEqual(isNamed ? typed(host, "pin") : host.session.value(of: "pin")?.text, "abcd", field)
+                XCTAssertEqual(host.session.value(of: "cuts"), .int(2), field)
+                host.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+                XCTAssertEqual(told, ["cut", "cut", "sent"], field)
+                if isNamed { XCTAssertFalse(everything(host).contains("abc"), field) }
+            }
+        }
+    }
+
+    func testAHostTextIsShownWithoutEnteringTheDocument() throws {
+        try open(#"HStack { Text("").secretText("word", format: "1. %@").id("word"); Spacer() }"#) { host, _, _ in
+            func width() -> CGFloat { host.layoutSubtreeIfNeeded(); return host.pageRect(id: "word", skipHidden: true)?.width ?? 0 }
+            func drawn(_ layer: CALayer) -> Bool { layer.contents != nil || (layer.sublayers ?? []).contains(where: drawn) }
+            let before = LoomSharedTextBoxes.shared.count
+            XCTAssertEqual(width(), 0)
+            host.setSecretText("abandon", for: "word")
+            let short = width()
+            XCTAssertGreaterThan(short, 0)
+            XCTAssertTrue(drawn(try XCTUnwrap(host.layer)))
+            host.setSecretText("abandonment", for: "word")
+            XCTAssertGreaterThan(width(), short)
+            XCTAssertEqual(LoomSharedTextBoxes.shared.count, before)
+            XCTAssertNil(host.snapshot(id: "word", scale: 1))
+            XCTAssertFalse((host.accessibilityChildren() ?? []).contains { ($0 as? LoomAccessibilityElement)?.accessibilityLabel()?.contains("abandon") == true })
+            let told = String(decoding: try XCTUnwrap(host.session.handle).observation([.string("inspect"), .int(0), .int(128), .bool(true)]), as: UTF8.self)
+            XCTAssertTrue(told.contains("word"))
+            XCTAssertFalse(told.contains("abandon"))
+            host.setSecretText(nil, for: "word")
+            XCTAssertEqual(width(), 0)
+        }
+    }
+}

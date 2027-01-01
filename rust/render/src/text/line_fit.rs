@@ -73,7 +73,8 @@ impl Scalar {
 
     fn allows_break(self, whitespace: bool, next: Option<&Self>) -> bool {
         if whitespace {
-            return !kept_space(self.value);
+            let held = self.value == 0x20 && next.is_some_and(|s| matches!(s.value, 0x21 | 0x3a | 0x3b | 0x3f));
+            return !kept_space(self.value) && !held;
         }
         if self.value == 0x2d && next.is_some_and(|s| (0x30..=0x39).contains(&s.value)) {
             return false;
@@ -82,7 +83,9 @@ impl Scalar {
             return true;
         }
         let Some(next) = next else { return self.ideograph() };
-        (self.ideograph() || next.ideograph()) && self.opens == 0 && !self.joiner()
+        let stop = matches!(self.value, 0x3001 | 0x3002 | 0xff01 | 0xff0c | 0xff0e | 0xff1a | 0xff1b | 0xff1f);
+        let latin = stop && char::from_u32(next.value).is_some_and(|c| c.is_ascii_alphanumeric());
+        (latin || self.ideograph() || next.ideograph()) && self.opens == 0 && !self.joiner()
             && next.closes == 0 && !next.joiner() && !next.nonstarter()
     }
 }
@@ -100,6 +103,7 @@ pub fn prepare(
     }
     let mut tabs = false;
     let mut next = 0;
+    let mut after_space = false;
     for (i, c) in clusters.iter_mut().enumerate() {
         let end = c.location.checked_add(c.length)?;
         if c.length <= 0 || c.location < 0 {
@@ -119,6 +123,13 @@ pub fn prepare(
                 next += 1;
             }
             c.allowed = (breaks.get(next) == Some(&end)) as u8;
+        }
+        let lone = i > 0 && !after_space;
+        after_space = c.whitespace();
+        let marked = || matches!(units.get((end - offset) as usize), Some(0x21 | 0x3a | 0x3b | 0x3f));
+        let space = || units.get((c.location - offset) as usize) == Some(&0x20);
+        if i >= kept && c.allowed == 0 && c.length == 1 && lone && space() && marked() {
+            c.blank = 0;
         }
     }
     Some(tabs)
@@ -493,6 +504,14 @@ mod tests {
         for text in ["ちよ", "きや", "コア", "漢字", "っち", "ー長"] {
             assert!(shaped(text, None)[0].allowed(), "{text}");
         }
+    }
+
+    #[test]
+    fn fallback_breaks_after_a_full_width_stop_only_before_latin_letters_and_digits() {
+        let breaks = |s: &str| shaped(s, None).into_iter().filter(|c| c.allowed())
+            .map(|c| c.location + c.length).collect::<Vec<_>>();
+        assert_eq!(breaks("a。b？5"), [2, 4]);
+        assert_eq!(breaks("a。\"b！'c，%d、/e？-"), [15]);
     }
 
     #[test]

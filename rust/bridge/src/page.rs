@@ -64,6 +64,7 @@ mod pointer;
 pub(crate) mod pointer_lock;
 mod row_ways;
 pub(crate) mod navigation;
+mod modal;
 mod screen_stack;
 mod offscreen;
 pub(crate) mod program;
@@ -124,6 +125,7 @@ struct LivePage {
     drag_revision: Option<u64>,
     editing: (Option<loom_runtime::identity::InstanceId>, u64),
     spelling: Vec<spelling::Field>,
+    spelling_stamps: u64,
     pressed_search: Option<loom_runtime::identity::InstanceId>,
     find: find::Find,
     finder: Option<find::Finder>,
@@ -152,6 +154,7 @@ struct LivePage {
     page: Page<'static>,
     split: u64,
     screen_stack: Option<Box<screen_stack::Navigation>>,
+    modal_stack: Option<Box<loom_motion::modal::stack::Stack>>,
     surface: Surface,
     shown: (f64, f64),
     carried: Option<carried::Carried>,
@@ -260,6 +263,7 @@ impl LivePage {
             drag_revision: None,
             editing: (None, 0),
             spelling: Vec::new(),
+            spelling_stamps: 0,
             pressed_search: None,
             find: Default::default(),
             finder: None,
@@ -289,6 +293,7 @@ impl LivePage {
             surface,
             split: 0,
             screen_stack: None,
+            modal_stack: None,
             shown: (f64::NAN, 0.),
             carried: None,
         })
@@ -3258,7 +3263,8 @@ pub(crate) fn recited_tree(id:u64,sensitive:bool,surface:SpokenSurface,x:f64,y:f
             };
             let (placed, shown) = boxes[row];
             let clip = placed.and_then(|(_, clip)| clip);
-            out.byte(u8::from(is_link) | u8::from(lists_tabs) << 1 | u8::from(shown.is_some()) << 2 | u8::from(placed.is_some()) << 3 | u8::from(clip.is_some()) << 4)?;
+            let is_secret = loom_runtime::access::is_secret(snapshot.session, node.instance).unwrap_or(true);
+            out.byte(u8::from(is_link) | u8::from(lists_tabs) << 1 | u8::from(shown.is_some()) << 2 | u8::from(placed.is_some()) << 3 | u8::from(clip.is_some()) << 4 | u8::from(is_secret) << 5)?;
             if let Some((frame, _)) = placed {
                 out.floats(&[frame.x, frame.y, frame.width, frame.height])?;
                 if let Some(clip) = clip {
