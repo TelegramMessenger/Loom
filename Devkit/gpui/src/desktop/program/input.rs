@@ -106,6 +106,8 @@ pub(super) struct Hands {
     pub(super) selected: Cell<[u32; 2]>,
     pub(super) caret: Cell<[f64; 4]>,
     pub(super) dropped: RefCell<super::drops::Dropped>,
+    pub(super) copied: RefCell<Option<String>>,
+    before_press: RefCell<Option<String>>,
     session: Cell<u32>,
     types: Cell<bool>,
     pub(super) stand: Cell<Option<Stand>>,
@@ -609,6 +611,7 @@ impl Page {
             (1, 0) => {
                 hands.pointer.set(Some(at));
                 hands.is_pressed.set(true);
+                hands.before_press.replace(self.selected_now());
                 self.touch(at, modifiers, &[Input::Int(control::PRESS), x, y, Input::Int(clicks.into())]);
                 match self.closed_search(at) {
                     _ if self.read(|page| page.session.declines_focus()) == Some(true) => (),
@@ -620,7 +623,9 @@ impl Page {
             (2, 0) if hands.is_pressed.replace(false) => {
                 self.touch(at, modifiers, &[Input::Int(control::RELEASE), x, y, Input::Null, Input::Bool(false), Input::Int(clicks.into())]);
                 self.publish();
+                self.offer_selection(hands.before_press.take(), clicks > 1 || is_shifted);
             }
+            (1, 2) if cfg!(target_os = "linux") => self.paste_selection_at(at),
             (3, _) => self.leave(None),
             (4, _) => {
                 if let Some(at) = hands.pointer.get().filter(|_| self.is_right_dragged()) {
@@ -704,10 +709,14 @@ impl Page {
             return self.press_menu_key(name);
         }
         let Some(typist) = self.hand_keys().0 else { return };
+        let before = typist.selected_now();
         if Rc::ptr_eq(&typist.0, &self.0) {
             self.own_key(name, modifiers, None);
         } else {
             typist.own_key(name, modifiers, Some(self));
+        }
+        if name != "tab" {
+            typist.offer_selection(before, false);
         }
     }
 
@@ -809,6 +818,8 @@ impl Page {
         }
     }
 }
+
+mod primary;
 
 fn touched() -> Option<Page> {
     running().inspect(Page::catch_up)

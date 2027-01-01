@@ -85,6 +85,7 @@ pub struct Surface {
     pub rests: bool,
     pub host_window_input: bool,
     pub host_row_tracks: bool,
+    pub forbids_selection: bool,
 }
 
 pub struct HostPlacement {

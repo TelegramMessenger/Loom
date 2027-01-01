@@ -61,6 +61,7 @@ pub struct View {
     pub blurs: bool,
     pub is_spoken: bool,
     pub reduces_motion: bool,
+    pub forbids_selection: bool,
 }
 
 impl View {
@@ -77,6 +78,8 @@ impl View {
         const NO_BLUR: i64 = 1 << 16;
         const CAPTURES: i64 = 1 << 18;
         const DRAWS_EFFECTS: i64 = 1 << 22;
+        const BEHIND: i64 = 1 << 26;
+        const FORBIDS_SELECTION: i64 = 1 << 29;
         const SHOWN: i64 = LOOKS_AHEAD | RENDERS_FRAMES | DRAWS_EFFECTS;
         let told = [
             (self.is_dark, 1),
@@ -87,8 +90,10 @@ impl View {
             (self.is_capturing, CAPTURES),
             (self.is_active, APP_ACTIVE),
             (!self.is_key, NOT_KEY),
+            (!self.is_key, BEHIND),
             (self.reduces_transparency, REDUCES_TRANSPARENCY),
             (!self.blurs, NO_BLUR),
+            (self.forbids_selection, FORBIDS_SELECTION),
         ];
         let flags = told.iter().filter(|(is_on, _)| *is_on).fold(SHOWN, |flags, (_, flag)| flags | flag);
         let [width, height] = self.size.map(Input::Double);

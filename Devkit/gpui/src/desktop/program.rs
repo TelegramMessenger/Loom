@@ -243,7 +243,7 @@ impl Page {
         let [reduces_transparency, blurs] = panels.drawn(false);
         let view = View {
             size: size.map(f64::from), scale: scale.into(), now: 0., is_dark, is_right_to_left, is_fixture, is_capturing,
-            is_active: true, is_key: true, reduces_transparency, blurs, is_spoken: false, reduces_motion: false,
+            is_active: true, is_key: true, reduces_transparency, blurs, is_spoken: false, reduces_motion: false, forbids_selection: false,
         };
         let fonts = fonts.map(|fonts| stage::runtime_render::page_styles(&fonts)).unwrap_or_default();
         let sounds = (!is_capturing).then_some(sounds);
@@ -536,6 +536,12 @@ impl Page {
         window::loom_host_redraw();
     }
 
+    pub fn forbid_selection(&self, is_forbidden: bool) {
+        self.0.view.set(View { forbids_selection: is_forbidden, ..self.0.view.get() });
+        self.render();
+        self.changed();
+    }
+
     pub fn theme(&self) -> Option<Theme> {
         let is_dark = self.0.view.get().is_dark;
         self.read(|page| page.session.theme(is_dark))
@@ -639,13 +645,16 @@ impl Page {
             self.look_as_told();
         }
         let view = self.0.view.get();
-        let [is_active, is_key] = if view.is_capturing { [true; 2] } else { [window::loom_host_active(), window::is_key_window()] };
+        let [is_active, is_key] = if view.is_capturing { [true, window::is_key_window()] } else { [window::loom_host_active(), window::is_key_window()] };
         let [reduces_transparency, blurs] = self.0.panels.drawn(self.0.system.get().reduces_transparency);
         let [width, height] = size.map(f64::from);
         self.0.view.set(View { size: [width, height], scale: scale.into(), is_active, is_key, reduces_transparency, blurs, is_spoken: view.is_spoken || super::access::loom_access_active(), ..view });
         self.resize_menu(size);
         if !is_key || view.size != [width, height] {
             self.close_menu();
+        }
+        if view.is_key && !is_key && self.shows_menu() {
+            loom_bridge::with_page(self.0.id, |page| page.close_edit_menu());
         }
         let now = if view.is_capturing { 0. } else { time } + self.0.ahead.get();
         self.run_timers(now);
