@@ -3803,10 +3803,7 @@ impl<'doc> Page<'doc> {
             return Ok(false);
         }
         let kind = if rotate { Pinch::Rotate } else { Pinch::Magnify };
-        self.after_slide(None, |controls, scene, _| {
-            let (live, removed) = controls.active_pinch_target(scene, kind);
-            live.is_some() || removed.is_some()
-        })
+        self.after_slide(None, |controls, scene, _| controls.holds_pinch(scene, kind))
     }
 
     pub fn holds_wheel_axis(&self, time: f64) -> bool {

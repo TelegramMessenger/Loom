@@ -2512,7 +2512,7 @@ impl Controls {
                 && self.press_origin.is_some_and(OriginState::monitors_pinches)
     }
 
-    pub(crate) fn active_pinch_target(
+    fn active_pinch_target(
         &self,
         scene: &Scene<'_>,
         kind: Pinch,
@@ -2626,6 +2626,11 @@ impl Controls {
                 cancelled: phase == Phase::Cancelled,
             });
         }
+    }
+
+    pub(crate) fn holds_pinch(&self, scene: &Scene<'_>, kind: Pinch) -> bool {
+        let (live, removed) = self.active_pinch_target(scene, kind);
+        live.is_some() || removed.is_some()
     }
 
     pub(crate) fn holds_wheel_axis(&self, time: f64) -> bool {
