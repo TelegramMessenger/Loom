@@ -219,7 +219,7 @@ extension DocumentMenu {
             return Row(title: fields["title"]?.text ?? "", isEnabled: fields["enabled"]?.isTruthy ?? true, isHeader: fields["header"]?.isTruthy == true, isChecked: fields["checked"]?.isTruthy == true)
         }
         let point = screen.placement.apply(screen.menuPoint)
-        let host = Desktop.window(of: screen)
+        let host = Desktop.window
         guard let view = host.stage?.view(of: screen) else { return nil }
         return show(rows, from: view, over: view, in: host, covering: CGRect(origin: point, size: .zero)) { row in picked(row.map { items[$0].fields?["id"] ?? .int($0) }) }
     }

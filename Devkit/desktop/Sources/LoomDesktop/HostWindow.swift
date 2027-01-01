@@ -146,8 +146,6 @@ extension Desktop {
 
     static func holder(of id: String) -> Screen? { stage?.holder(of: id) ?? screen }
 
-    static func window(of document: Screen) -> HostWindow { windows.values.first { $0.screen === document } ?? window }
-
     static func makeWindow(_ fill: (HostWindow) throws -> Void) rethrows -> HostWindow {
         lastWindow += 1
         let made = HostWindow(id: lastWindow)
