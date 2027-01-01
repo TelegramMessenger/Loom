@@ -588,6 +588,28 @@ fn a_slider_without_a_step_moves_by_a_twentieth_of_its_range() {
 }
 
 #[test]
+fn a_slider_offers_adjustment_but_not_an_unhandled_press() {
+    let mut page = Reader::open(r#"
+        state size = 0
+        VStack {
+            Slider(0, min: 0, max: 1).accessibilityLabel("Volume").onChange { emit("volume", newValue) }
+            StepSlider(value: size, steps: ["S", "M", "L"]).accessibilityLabel("Size").onChange { size = newValue }
+            Slider(0).accessibilityLabel("Reset").onChange { emit("change") }.onAccessibilityPress { emit("reset") }
+            Slider(0).accessibilityLabel("Track").onChange { emit("change") }.onTap { emit("track") }
+        }
+    "#);
+    for label in ["Volume", "Size"] {
+        let row = page.row(label);
+        assert!(row.has(Allowed::ADJUST) && row.has(Allowed::EDIT), "{label}");
+        assert!(!row.has(Allowed::PRESS), "{label}");
+    }
+    assert!(page.give("Volume", EDIT, 0.5) && page.act("Size", MORE));
+    assert_eq!(page.row("Size").value, "M");
+    assert!(page.act("Reset", PRESS) && page.act("Track", PRESS));
+    assert_eq!(page.events, ["volume 0.5", "reset", "track"]);
+}
+
+#[test]
 fn a_step_slider_that_cannot_change_only_reads_its_step() {
     let page = Reader::open(r#"StepSlider(value: 1, steps: ["S", "M", "L"]).accessibilityLabel("Size")"#);
     let row = &page.rows()[0];

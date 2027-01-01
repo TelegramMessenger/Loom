@@ -121,8 +121,13 @@ impl Allowed {
         }
         let interactive = takes_press(session, instance, kind, disabled)?;
         let pressed = session.trust() == Trust::App && acts(session, instance, key::ON_PRESS)?;
-        let press = if pressed || linked { !disabled } else { interactive };
-        let steps = interactive && !disabled && matches!(kind, Kind::Slider | Kind::StepSlider);
+        let slider = matches!(kind, Kind::Slider | Kind::StepSlider);
+        let press = if pressed || linked {
+            !disabled
+        } else {
+            interactive && (!slider || acts(session, instance, key::ON_TAP)?)
+        };
+        let steps = interactive && !disabled && slider;
         let adjusts = !disabled && acts(session, instance, key::ON_ADJUST)?;
         Ok(found
             .with(Allowed::MENU, !disabled && menu.is_some())
