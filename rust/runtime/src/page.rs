@@ -180,7 +180,7 @@ fn only_wheel<'i>(inputs: &[TimedInput<'i>]) -> Option<crate::controls::batch::I
     use crate::controls::batch::Input;
     let (last, rules) = inputs.split_last()?;
     let is_rule = |input: &TimedInput<'_>| matches!(input.event, Input::WheelRules { .. }
-        | Input::SwipeRules { .. } | Input::HostRests(_) | Input::HostBounces(_) | Input::HostTrackpad(_));
+        | Input::SwipeRules { .. } | Input::HostRests(_) | Input::HostBounces(_) | Input::HostTrackpad(_) | Input::Overheard(false));
     (matches!(last.event, Input::Wheel { .. }) && rules.iter().all(is_rule)).then_some(last.event)
 }
 
@@ -3796,6 +3796,21 @@ impl<'doc> Page<'doc> {
             return Ok(None);
         }
         self.after_slide(slide, |controls, scene, _| controls.pinch_handler(scene, kind, point))
+    }
+
+    pub fn holds_pinch(&mut self, rotate: bool) -> Result<bool> {
+        if !self.session.document().facts().has_pinch {
+            return Ok(false);
+        }
+        let kind = if rotate { Pinch::Rotate } else { Pinch::Magnify };
+        self.after_slide(None, |controls, scene, _| {
+            let (live, removed) = controls.active_pinch_target(scene, kind);
+            live.is_some() || removed.is_some()
+        })
+    }
+
+    pub fn holds_wheel_axis(&self, time: f64) -> bool {
+        self.interaction.as_ref().is_some_and(|state| state.controls.holds_wheel_axis(time))
     }
 
     pub fn wheel_blocked(&mut self, point: Point, paging: bool, slide: Option<Scroll>) -> Result<bool> {

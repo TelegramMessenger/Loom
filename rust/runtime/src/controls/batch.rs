@@ -405,6 +405,8 @@ pub enum Input<'a> {
         amount: f64,
     },
     CancelPinches,
+    /// Whether the batch is only for `windowInput`, or was already told to it.
+    Overheard(bool),
 
     Hover {
         point: Point,
@@ -2510,7 +2512,7 @@ impl Controls {
                 && self.press_origin.is_some_and(OriginState::monitors_pinches)
     }
 
-    fn active_pinch_target(
+    pub(crate) fn active_pinch_target(
         &self,
         scene: &Scene<'_>,
         kind: Pinch,
@@ -2624,6 +2626,10 @@ impl Controls {
                 cancelled: phase == Phase::Cancelled,
             });
         }
+    }
+
+    pub(crate) fn holds_wheel_axis(&self, time: f64) -> bool {
+        self.wheel_router.locked(time)
     }
 
     pub fn adjust(&mut self, instance: u32, id: InstanceId, direction: i32) -> Option<Change> {

@@ -9,7 +9,7 @@ thread_local! {
     static SESSIONS: Cell<u32> = const { Cell::new(0) };
 }
 pub(super) const HELD: u32 = 32;
-const LINE: f64 = 40.;
+pub(super) const LINE: f64 = 40.;
 const SHOWN_MOVE: u32 = 6;
 const SHOWN_PRESS: u32 = 7;
 pub(super) const SHIFT: u32 = 1;
@@ -22,9 +22,9 @@ const NAMES: [(u32, &str); 4] = [(SHIFT, "shift"), (PLATFORM, "cmd"), (OPTION, "
 
 const LISTED: [&str; 8] = ["left", "right", "up", "down", "home", "end", "escape", "space"];
 
-const PHASE_NONE: i64 = 0;
-const PHASE_CHANGED: i64 = 4;
-const PHASE_ENDED: i64 = 8;
+pub(super) const PHASE_NONE: i64 = 0;
+pub(super) const PHASE_CHANGED: i64 = 4;
+pub(super) const PHASE_ENDED: i64 = 8;
 
 const CONSUMED: u8 = 1;
 const COPIED: u8 = 2;
@@ -100,14 +100,15 @@ pub(super) struct Hands {
     pub(super) pointer: Cell<Option<[f64; 2]>>,
     pub(super) keyed: Cell<Option<[f64; 2]>>,
     pub(super) is_pressed: Cell<bool>,
-    turns: Cell<bool>,
+    pub(super) turns: Cell<bool>,
     looked: Cell<Option<[u64; 2]>>,
     editor: Cell<Option<Editor>>,
     pub(super) selected: Cell<[u32; 2]>,
     pub(super) caret: Cell<[f64; 4]>,
     pub(super) dropped: RefCell<super::drops::Dropped>,
     session: Cell<u32>,
-    types: Cell<bool>,
+    pub(super) types: Cell<bool>,
+    pub(super) pinched: Cell<[Option<u64>; 2]>,
     pub(super) stand: Cell<Option<Stand>>,
     cursor: Cell<u32>,
     shown: RefCell<String>,
@@ -156,6 +157,9 @@ pub(super) fn point([x, y]: [f64; 2]) -> [Input<'static>; 2] {
 impl Page {
     pub(super) fn give(&self, at: [f64; 2], modifiers: i64, editor: Option<Editor>, rows: &[Input<'_>]) -> Option<Vec<u8>> {
         let [x, y] = point(at);
+        let told = [Input::Int(control::OVERHEARD), Input::Bool(false)];
+        let rows = if self.0.is_inner || !self.0.inner.borrow().is_empty() { [rows, &[Input::List(&told)]].concat() } else { rows.to_vec() };
+        let rows = &rows[..];
         let editor = editor.map(|editor| [self.0.id as i64, editor.field, editor.lease].map(Input::Int));
         let place = [x, y, Input::Int(modifiers), Input::Bool(true), editor.as_ref().map_or(Input::Null, |editor| Input::List(editor))];
         let place = &place[..if editor.is_some() { 5 } else { 4 }];
@@ -347,9 +351,7 @@ impl Page {
     pub(super) fn follow(&self) {
         let hands = &self.0.hands;
         let is_turning = hands.turns.get();
-        if is_turning {
-            self.turn([0.; 2], 0, &[Input::List(&[Input::Int(control::WHEEL_FRAME)])]);
-        }
+        self.roll_frame();
         self.check_hold();
         let stamp = self.read(|page| [page.session.revision(), page.session.evaluations()]);
         let is_stirred = hands.looked.replace(stamp).is_some_and(|looked| Some(looked) != stamp) || is_turning || self.deadline() <= self.0.view.get().now;
@@ -380,6 +382,12 @@ impl Page {
         {
             let [x, y] = point(at);
             self.touch(at, 0, &[Input::Int(control::CHECK_HOLD), x, y]);
+        }
+    }
+
+    pub(super) fn roll_frame(&self) {
+        if self.0.hands.turns.get() {
+            self.turn([0.; 2], 0, &[Input::List(&[Input::Int(control::WHEEL_FRAME)])]);
         }
     }
 
@@ -419,6 +427,7 @@ impl Page {
         if self.0.inner.borrow().is_empty() {
             return give(self, at);
         }
+        self.overhear_wheel(roll, at, by, phases, modifiers);
         let now = self.0.view.get().now;
         let [x, y] = at;
         let offers = self.0.holder.borrow_mut().roll(roll, Point { x, y }, by, now, |slot| self.held_in(slot));
@@ -434,6 +443,9 @@ impl Page {
                 if roll != Roll::Lift {
                     break;
                 }
+            } else if roll == Roll::Notch && page.with(|held| held.holds_wheel_axis(now)) == Some(true) {
+                is_consumed = true;
+                break;
             }
         }
         if self.0.hands.pointer.get().is_some() || self.0.holder.borrow().under().is_some() {
@@ -451,7 +463,7 @@ impl Page {
         }
     }
 
-    fn scroll(&self, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) {
+    pub(super) fn scroll(&self, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) {
         if self.has_popup() {
             self.over_popup(at, |page, at| page.scroll(at, by, is_precise, modifiers));
         } else if !self.shows_menu() {
@@ -477,16 +489,6 @@ impl Page {
         false
     }
 
-    fn pinch(&self, is_rotation: bool, phase: u32, at: [f64; 2], amount: f64) {
-        const PHASES: [i64; 4] = [1, PHASE_CHANGED, PHASE_ENDED, 16];
-        if self.has_popup() {
-            return;
-        }
-        let [x, y] = point(at);
-        let phase = PHASES.get(phase as usize).copied().unwrap_or(PHASE_NONE);
-        self.touch(at, 0, &[Input::Int(control::PINCH), x, y, Input::Bool(is_rotation), Input::Int(phase), Input::Double(amount)]);
-    }
-
     pub(super) fn pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) {
         let hands = &self.0.hands;
         if matches!(kind, 1 | 2) || kind == 0 && hands.pointer.get() != Some(at) {
@@ -499,6 +501,7 @@ impl Page {
             hands.pointer.set(Some(at));
             return self.point_at_menu(kind, at);
         }
+        self.overhear_pointer(kind, at, button, clicks, modifiers);
         if self.is_alone() {
             return self.own_pointer(kind, at, button, clicks, modifiers);
         }
@@ -810,7 +813,7 @@ impl Page {
     }
 }
 
-fn touched() -> Option<Page> {
+pub(super) fn touched() -> Option<Page> {
     running().inspect(Page::catch_up)
 }
 
@@ -842,12 +845,6 @@ extern "C" fn lift(x: f64, y: f64, _: window::LoomScrollState) -> bool {
 extern "C" fn reset_scroll(_: bool, _: bool, _: window::LoomScrollState) {
     if let Some(page) = touched() {
         page.cancel_rolling();
-    }
-}
-
-extern "C" fn pinch(is_rotation: bool, phase: u32, x: f32, y: f32, amount: f32) {
-    if let Some(page) = touched() {
-        page.pinch(is_rotation, phase, [x.into(), y.into()], amount.into());
     }
 }
 
@@ -901,7 +898,7 @@ pub(super) fn hooks() -> window::Input {
     window::loom_host_on_glide(glide);
     window::loom_host_on_lift(lift);
     window::loom_host_on_scroll_reset(reset_scroll);
-    super::super::pinch::loom_host_on_pinch(pinch);
+    super::gestures::listen();
     super::drops::listen();
     super::access::listen();
     window::Input { mouse, scroll, key }
