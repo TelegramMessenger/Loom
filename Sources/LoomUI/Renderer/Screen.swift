@@ -526,7 +526,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var buttonPressCancelled = false
     private var pinches: [LoomEventKind: PinchRoute] = [:]
     var hostPinch: ((LoomEventKind, CGPoint, Double, Pinch) -> Void)?
-    private(set) var pressedAt = CGPoint.zero
     public var menuPoint = CGPoint.zero
     public static var isWindowActive: () -> Bool = { RenderWindows.current.isActive }
     public static var speller: LoomSpellingChecker?
@@ -668,7 +667,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var pressed: ((String, String, Range<Int>) -> Bool)?
     var submitted: ((String, String) -> Void)?
     public var returned: (() -> Void)?
-    var opened: ((String) -> Void)?
     private(set) lazy var scenes = document.uses(.scene3d) ? Scenes(self) : nil
     var wordLayers: [String: (dust: LoomDustLayer?, blink: (UInt32, Range<Double>)?)] = [:]
     private var holdsSecretInput: Bool { !secretInputs.isEmpty || painter.texts.holdsSecret || rustFieldElement?.style.secretField.isEmpty == false }
@@ -676,7 +674,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var permitsPresentation: Bool { !painter.leavesOutProtected && permitsCapture }
     var permitsCapture: Bool { !isSecret && !isShielded && !isHeldFromCapture() && !holdsSecretInput && type.secrets.isEmpty && !holdsOldSecrets }
     private var secretInputs: [String: DesktopSecretInput] = [:], refreshingInputs = false
-    var resized: ((CGSize) -> Void)?
     var arranged: ((CGSize, Double, Double) -> Void)?
     public var title: String
     public let initialSize: CGSize
@@ -713,8 +710,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if animation > 0 { runtime.animateNextFlush(animation) }
         body(runtime)
     }
-
-    public func count(_ slot: String) -> Int { runtime.value(of: slot)?.asList?.count ?? 0 }
 
     public func followSystemTheme() {
         guard let palette = try? chosenTheme?(), palette.isDark != theme.isDark else { return }
@@ -853,7 +848,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let resumingFrames = frameRoot !== rootScreen || number &- frameNumber > 1
         (frameRoot, frameNumber) = (rootScreen, number)
         arranged?(size, scale, time)
-        if size != self.size || !shown { resized?(size) }
         (self.size, shown) = (size, true)
         follow(scale: scale)
         drawing = true
@@ -879,8 +873,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas, visible: Area, rootScreen: Screen, number: UInt64) {
         beginFrame(size, scale: scale, time: time, rootScreen: rootScreen, number: number)
         defer { drawing = false }
-        var canvas = canvas
-        canvas.scale = scale
         if parent == nil { GlassClock.frame(time) }
         painter.reducesMotion = reducesMotion
         guard drawRustPage(size, scale: scale, time: time, canvas: canvas) else { return }
@@ -1114,11 +1106,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
 
-    private func open(_ e: Element, _ link: String) {
-        if !runtime.openLink(link, from: e, directInput: true) { open(link: link) }
-    }
-
-    func open(link: String) { if let opened { opened(link) } else { RenderWindows.current.open(link: link) } }
+    func open(link: String) { RenderWindows.current.open(link: link) }
 
     private func finishPointer(at time: Double, places: (Int, Int, Int?, Bool), drawsAgainSoon: Bool) {
         if places != drawnPlaces || places.3 {
@@ -1525,7 +1513,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
                 else { followCursor(p, pressing: true) }
             }
         }
-        pressedAt = p
         menuPoint = p
         _ = hitTargets(p) { e, _ in
             if e.kind == .scroll { scrollActions.cancel(e, keyedOnly: true) }
@@ -2159,10 +2146,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         openInput(e)
     }
 
-    private func report(_ e: Element, _ record: Value, directInput: Bool = true) {
-        if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [record], directInput: directInput) }
-    }
-
     func layoutChanges() {
         if drawsRustPage, runtime.hasPendingChanges { wakeHostedPage() }
         guard runtime.hasPendingChanges else { return }
@@ -2389,11 +2372,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func localized(_ key: String) -> String { environment.localized(key) }
 
-    func text(_ spans: [Span], width: Double = .infinity) -> TextBlock { type.block(Typesetter.Key(spans: spans, width: width)) }
-
     func ink(_ name: String) -> Ink { type.palette.ink(.token(name), "text") }
-
-    func face(_ spec: FontSpec) -> Face { type.palette.face(spec) }
 
     public func passEvent() { passed = true }
 
