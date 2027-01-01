@@ -500,6 +500,13 @@ fn resolved_value(raw: &str, root: &Attributes) -> Option<String> {
     let value = variable(raw, root)?;
     if value.starts_with("color-mix(") {
         mixed_paint(value, root)
+    } else if let Some((function, relative)) = value.split_once("(from ")
+        && matches!(function, "hsl" | "hsla" | "rgb" | "rgba")
+        && relative.starts_with("var(")
+    {
+        let (origin, channels) = relative.split_once(' ')?;
+        let base = color(variable(origin, root)?, None)?;
+        Some(format!("{function}(from #{base:08x} {channels}"))
     } else {
         (!value.contains("var(")).then(|| value.to_string())
     }

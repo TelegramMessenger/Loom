@@ -28,6 +28,16 @@ fn mermaid_quadrants_keep_their_relative_channel_offsets() {
 }
 
 #[test]
+fn mermaid_active_tasks_keep_the_lighter_bar_over_the_section() {
+    let exported = r#"<svg viewBox="0 0 1200 172" style="--_gab:var(--mermaid-activeTaskBkgColor,hsl(from var(--_p) h s clamp(0, l + 23, 100) / alpha));--_p:var(--mermaid-primaryColor,#cccccc)">
+        <rect x="285" y="98" width="840" height="20" rx="3" ry="3" fill="var(--_gab)"/></svg>"#;
+    assert_eq!(
+        icon(exported),
+        icon(&exported.replace("var(--_gab)", "#ffffff"))
+    );
+}
+
+#[test]
 fn mermaid_pie_slices_mix_the_series_color_with_the_background() {
     let exported = r#"<svg viewBox="0 0 524 450" style="--_pi1:var(--mermaid-pie1,color-mix(in srgb,var(--_bg) 50%,#e879f9));--_bg:var(--mermaid-background,#ffffff)">
         <g transform="translate(225,225)"><path d="M0,-185A185,185 0 0,1 160.21,92.5L0,0Z" fill="var(--_pi1)"/></g></svg>"#;
