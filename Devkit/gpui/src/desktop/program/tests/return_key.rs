@@ -37,5 +37,5 @@ fn return_and_escape_in_a_field_of_a_page() {
 }
 
 fn text(page: &Page, slot: usize) -> String {
-    page.read(|page| page.session.values().text(page.session.state()[slot]).unwrap().into_owned()).unwrap()
+    page.read(|page| page.session.values().text(page.session.state()[slot]).unwrap()).unwrap()
 }

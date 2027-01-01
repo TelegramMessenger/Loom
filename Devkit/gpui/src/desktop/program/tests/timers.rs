@@ -46,7 +46,7 @@ fn a_timer_asks_for_a_frame_and_changes_the_page_only_when_it_should() {
     assert!(page.handle("run", &[]));
     assert!(drawn(&page, 0.));
     assert!(!drawn(&page, 0.03));
-    let done = page.read(|page| page.session.values().text(page.session.state()[0]).unwrap().into_owned());
+    let done = page.read(|page| page.session.values().text(page.session.state()[0]).unwrap());
     assert_eq!(done.as_deref(), Some("yes"));
 }
 
