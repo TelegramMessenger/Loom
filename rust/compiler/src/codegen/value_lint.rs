@@ -1,7 +1,7 @@
 use super::{Codegen, PRELUDE_BASE, Scope, branches::visit_children, error, lint::edit_distance};
 use super::exprs::{condition_text, location_of};
 use crate::syntax::{Expr, Location, LoomType};
-use crate::{BinaryOp, PropKey, TimerKind, Value, parse_double};
+use crate::{BinaryOp, PropKey, TimerKind, UnaryOp, Value, parse_double};
 
 #[derive(Clone, Copy)]
 enum Usage {
@@ -17,8 +17,10 @@ enum Usage {
     Design,
     Transition,
     Justify,
+    ContentMode,
 }
 
+const CONTENT_MODES: &[&str] = &["fit", "fill", "stretch", "center"];
 const TIMINGS: &[&str] = &["linear", "easeIn", "easeOut", "easeInOut", "default"];
 const CURVES: &[&str] =
     &["linear", "easeIn", "easeOut", "easeInOut", "default", "spring", "smooth", "bouncy", "snappy", "interactive"];
@@ -272,6 +274,20 @@ impl Usage {
             )),
             Self::Cursor | Self::Blend | Self::Truncation | Self::Design => self.unknown(text),
             Self::Transition => Self::unknown_transition(text),
+            Self::ContentMode
+                if matches!(text, "fit" | "aspect" | "fill" | "aspectFill" | "stretch" | "resize" | "center" | "original")
+                    || ["slice", "nine", "viewport"].iter().any(|prefix| text.starts_with(prefix)) =>
+            {
+                None
+            }
+            Self::ContentMode => {
+                let hint = match text {
+                    "cover" => " (did you mean fill?)".into(),
+                    "contain" => " (did you mean fit?)".into(),
+                    _ => advice(text, CONTENT_MODES),
+                };
+                Some(format!("doesn't know the mode \"{text}\" and fits the content, as \"fit\" does{hint}"))
+            }
         }
     }
 }
@@ -317,6 +333,25 @@ impl Codegen<'_> {
             warning.strict = strict;
             self.warnings.push(if let Some(lint) = lint { warning.linted(lint) } else { warning });
         }
+    }
+
+    pub(super) fn lint_repeated<'a>(
+        &mut self,
+        call: impl std::fmt::Display,
+        sets: &mut Vec<(PropKey, Option<&'a str>)>,
+        key: PropKey,
+        label: Option<&'a str>,
+        scope: &Scope,
+        loc: Location,
+    ) {
+        let earlier = sets.iter().find(|(set, _)| *set == key).map(|&(_, earlier)| earlier);
+        if self.lints
+            && let Some(written) = earlier.and_then(|earlier| label.or(earlier))
+        {
+            let message = format!("{call} sets {written} twice, so only one of the two arguments takes effect");
+            self.report_input(message, loc, scope, true);
+        }
+        sets.push((key, label));
     }
 
     pub(super) fn report_input(&mut self, message: String, loc: Location, scope: &Scope, strict: bool) {
@@ -388,6 +423,7 @@ impl Codegen<'_> {
             PropKey::FontDesign => Some(Usage::Design),
             PropKey::Transition => Some(Usage::Transition),
             PropKey::Justify => Some(Usage::Justify),
+            PropKey::ContentMode => Some(Usage::ContentMode),
             _ => None,
         };
         if let Some(usage) = usage {
@@ -401,6 +437,26 @@ impl Codegen<'_> {
                 self.report_input(problem, loc, scope, true);
             }
         });
+    }
+
+    pub(super) fn lint_empty_range(&mut self, args: &[Expr], scope: &Scope, loc: Location) {
+        let whole = |expr: &Expr| match expr {
+            Expr::Literal(Value::Int(n)) => Some(*n),
+            Expr::Unary(UnaryOp::Neg, operand) => match &**operand {
+                Expr::Literal(Value::Int(n)) => n.checked_neg(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let written = match args {
+            [end] => whole(end).filter(|&end| end < 0).map(|end| format!("range({end})")),
+            [start, end] => whole(start).zip(whole(end)).filter(|(start, end)| start > end).map(|(start, end)| format!("range({start}, {end})")),
+            _ => None,
+        };
+        if let Some(written) = written {
+            let message = format!("{written} is always empty, because a range counts up and stops before its end");
+            self.push_input(message, loc, scope, false, Some("bad-constant"));
+        }
     }
 
     fn lint_curve_options(&mut self, curve: &Expr, scope: &Scope, loc: Location) {
@@ -443,6 +499,20 @@ impl Codegen<'_> {
             TimerKind::Debounce => "debounce",
             TimerKind::Throttle => "throttle",
         };
+        let number = |expr: &Expr| match expr {
+            Expr::Literal(Value::Int(n)) => Some(*n as f64),
+            Expr::Literal(Value::Double(n)) => Some(*n),
+            _ => None,
+        };
+        let seconds = match delay {
+            Expr::Unary(UnaryOp::Neg, operand) => number(operand).map(|n| -n),
+            _ => number(delay),
+        };
+        let limit = if self.trust == crate::Trust::App { 3600.0 } else { 300.0 };
+        if let Some(n) = seconds.filter(|n| !(0.0..=limit).contains(n)) {
+            let problem = format!("{name} takes 0 to {limit} seconds, so with {n} its block never runs");
+            self.report_input(problem, loc, scope, true);
+        }
         leaves(delay, &mut |leaf| {
             let shown = match leaf {
                 Expr::EnumCase(case) => format!(".{case}"),

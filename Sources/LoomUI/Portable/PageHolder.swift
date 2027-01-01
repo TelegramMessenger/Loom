@@ -1,10 +1,12 @@
+import CLoomBridge
 import Foundation
 import LoomApp
+import LoomBridge
 import LoomCore
 
 package protocol LoomPageHolder: LoomPlatformView {
-    var page: Page? { get }
-    var session: LoomRustSession { get }
+    var page: Page? { get set }
+    var session: LoomRustSession { get set }
     var text: TextSystem { get }
     var reducedMotion: Bool { get }
     var dragThreshold: CGFloat { get }
@@ -18,9 +20,20 @@ package protocol LoomPageHolder: LoomPlatformView {
     var reveal: (flags: UInt8, id: String)? { get set }
     func pressReachesWindow(_ cursor: CGPoint?) -> Bool
     func takeFocus()
+    func guardTyping(focused: Bool?)
     func showCursor(_ name: String)
     func tickReveal()
-    @discardableResult func send(_ event: [LoomApp.Value], editor: LoomApp.Value?) -> Bool
+    var surface: [LoomApp.Value] { get }
+    var secretInputs: [String: (field: LoomSecretField, input: LoomFieldSecretInput)] { get }
+    var composition: LoomApp.Value? { get set }
+    func putText(_ text: String)
+    func copySelection(_ text: String, of instance: Int, from start: Int)
+    func traverse(forward: Bool) -> Bool
+    func substitute(after typed: String)
+    func beep()
+    var slots: LoomPageSlots { get }
+    var placed: [UInt64: (stamp: LoomHostedStamp, style: Style?, place: CGRect, frame: CGRect, clips: [ObjectIdentifier])] { get set }
+    var reusableMedia: [String: [LoomNativeControl]] { get set }
 }
 
 package extension LoomPageHolder {
@@ -50,7 +63,7 @@ package extension LoomPageHolder {
         if answer.flags & 1 != 0 {
             if answer.flags & 32 != 0 {
                 pressesEntry = kind == 0 && session.document.has(.keyEntry)
-                send([.int(16), .null, .double(p.x), .double(p.y), kind == 0 ? extra.first ?? .int(1) : .int(1), .bool(LoomModifierFlags(rawValue: flags).contains(.shift))], editor: nil)
+                send([.int(16), .null, .double(p.x), .double(p.y), kind == 0 ? extra.first ?? .int(1) : .int(1), .bool(LoomModifierFlags(rawValue: flags).contains(.shift))])
             }
             takeFocus()
         }
@@ -83,9 +96,160 @@ package extension LoomPageHolder {
         noteReveal()
         needsLayout = true
     }
+
+    @discardableResult func send(_ event: [LoomApp.Value], editor: LoomApp.Value? = nil) -> Bool {
+        guard page?.closed == false, var reply = session.input(event, surface: surface, editor: editor, copies: putText, telling: secretInputs.isEmpty ? nil : tellSecrets),
+              let flags = reply.byte() else { return false }
+        needsLayout = true
+        guardTyping(focused: nil)
+        if flags & 64 != 0 { beep() }
+        return flags & 1 != 0
+    }
+
+    private func tellSecrets(_ reply: LoomRustReader) {
+        var reply = reply
+        guard let flags = reply.byte(), flags & 32 != 0 else { return }
+        if flags & 2 != 0 { _ = reply.text() }
+        if flags & 4 != 0 { _ = (reply.count(), reply.text()) }
+        if flags & 128 != 0 { _ = (reply.text(), reply.text()) }
+        for _ in 0..<(reply.count() ?? 0) {
+            guard reply.count() != nil, let kind = reply.byte(), let value = reply.value() else { return }
+            if kind == 5, case let .record(told) = value, let name = told["name"]?.asString { secretInputs[name]?.field.onSubmit?(told["text"]?.asString ?? "") }
+        }
+    }
+
+    var editing: (id: LoomApp.Value, field: UInt64, body: LoomRustReader)? {
+        guard page?.closed == false, let handle = session.handle, var reply = handle.observe([.string("editing")]),
+              let lease = reply.integer(8), let size = reply.count(), size > 48, let field = reply.integer(8) else { return nil }
+        return (.list([handle.id, field, lease].map { .int(Int(truncatingIfNeeded: $0)) }), field, reply)
+    }
+
+    @discardableResult func command(_ name: String, pasting: () -> String?) -> Bool {
+        guard let edit = editing else {
+            guard name == "copy:", var reply = session.handle?.observe([.string("selectionCopy")]),
+                  let text = reply.text(), let instance = reply.count(), let start = reply.count() else { return false }
+            copySelection(text, of: instance, from: start)
+            return true
+        }
+        switch name {
+        case "insertTab:", "insertBacktab:": return traverse(forward: name == "insertTab:")
+        case "paste:", "pasteAsPlainText:":
+            guard let text = pasting() else { return false }
+            return send([.int(13), .string(text)], editor: edit.id)
+        default:
+            return send([.int(11), .string(""), .string(name), .int(0)], editor: edit.id)
+        }
+    }
+
+    func edit(_ raw: Any, _ range: NSRange, marking selected: NSRange? = nil) {
+        defer { if selected == nil { composition = nil } }
+        guard let text = raw as? String ?? (raw as? NSAttributedString)?.string, let id = editing?.id,
+              composition == nil || composition == id else { composition = nil; return }
+        var input: [LoomApp.Value] = [.int(selected == nil ? 12 : 14), .string(text)]
+        if let range = Range(range) { input += [.int(range.lowerBound), .int(range.upperBound)] }
+        if let selected, let span = Range(selected) { input += [.int(span.lowerBound), .int(span.upperBound)] }
+        guard send(input, editor: id) else { return }
+        if selected != nil { composition = id } else if range.location == NSNotFound { substitute(after: text) }
+    }
+
+    func change(to next: Page, _ opening: LoomRustSession) {
+        opening.actionTimerClock = session.actionTimerClock
+        held?.work.cancel()
+        (held, windowPress) = (nil, nil)
+        for element in slots.mounts.values.map(\.element) where element.kind == .media {
+            guard let control = element.renderObject as? LoomNativeControl, !(control is LoomChildDocumentControl) else { continue }
+            element.renderObject = nil
+            reusableMedia[element.style.image, default: []].append(control)
+        }
+        session.delegate = nil
+        page?.close()
+        (page, session) = (next, opening)
+    }
+
+    func surface(flags platform: Int, isRightToLeft: Bool, insets: (top: CGFloat, bottom: CGFloat)?, resources: Int, hostsFields: Bool, showsFields: Bool) -> [LoomApp.Value] {
+        var flags = 16 | 16777216 | (1 << 25) | platform
+        if text.theme.isDark { flags |= 1 }
+        if isRightToLeft { flags |= 2 }
+        if reducedMotion { flags |= 4 }
+        if hostsFields { flags |= 128 }
+        if window?.isKeyWindow == false { flags |= 1 << 26 }
+        var values: [LoomApp.Value] = [.double(bounds.width), .double(bounds.height), .double(Date().timeIntervalSince1970), .int(1),
+                                       .double(text.scale), .int(flags), .null, .int((text.theme.identity &+ resources) & Int.max)]
+        values += [insets.map { .double($0.top) } ?? .null, insets.map { .double($0.bottom) } ?? .null, .list([]),
+                   showsFields ? .list([.double(-2), .bool(true)]) : .null]
+        if let style = LoomScrollIndicator.pageStyle(dark: text.theme.isDark) { values += [.null, .null, style] }
+        return values
+    }
+
+    func hostSlots(factory: (Element) -> LoomNativeControlFactory?, child: (Element) -> LoomNativeControl?, isReleased: (Element) -> Bool,
+                   _ show: (LoomNativeControl, LoomPageSlots.Mount, CGRect, CGRect?) -> (level: Int, clips: [ObjectIdentifier])?) -> [(rank: Int, view: LoomPlatformView)]? {
+        var hosted: [(rank: Int, view: LoomPlatformView)] = [], shown = placed
+        placed.removeAll(keepingCapacity: true)
+        for (id, mount) in slots.mounts {
+            let element = mount.element
+            guard page?.closed == false else { return nil }
+            if let artwork = element.renderObject as? LoomHostedLayer {
+                if artwork.playsMedia { artwork.setPlayable(LoomHostedPlayback.shows(element, in: bounds) { $0.frame }) }
+                continue
+            }
+            let isField = element.kind == .textField
+            let existing = element.renderObject as? LoomNativeControl
+            if existing == nil, isReleased(element) { continue }
+            weak var made: LoomNativeControl?
+            guard let control = existing ?? (isField ? nil : child(element) ?? reusableMedia[element.style.image]?.popLast()) ?? factory(element)?(element, { [weak self] value in
+                guard let self, let made, let element = slots.mounts.values.first(where: { $0.element.renderObject === made })?.element else { return }
+                if element.kind == .textField {
+                    LoomNativeControlChange.apply(value, to: element, in: session) { _ in [] }
+                } else if let change = element.style.onChange {
+                    session.perform(action: change, on: element, arguments: [value], directInput: true)
+                }
+            }) else { continue }
+            guard page?.closed == false else { return nil }
+            if existing == nil, let input = control as? LoomNativeTextInput {
+                input.onSubmit = { [weak self, weak element] text in
+                    guard let self, let element, element.renderObject != nil else { return }
+                    LoomNativeControlChange.submit(text, of: element, in: session, field: secretInputs[element.style.secretField]?.field)
+                }
+            }
+            made = control
+            element.renderObject = control
+            let place = element.frame, last = existing == nil ? nil : shown.removeValue(forKey: id)
+            let style = isField ? element.styleCopy : nil, stamp = LoomHostedStamp(style: isField ? 0 : element.styleStamp, theme: text.theme.identity, size: place.size)
+            if LoomHostedRefresh(isStale: last?.stamp != stamp || last?.style != style, resizeOnly: isField).updates(place: place, last: last?.place) {
+                control.update(element, theme: text.theme, animated: existing != nil && !isField)
+            }
+            guard page?.closed == false, element.renderObject === control else { return nil }
+            let view = control.view, frame = control.frame(for: place)
+            if view.superview !== self { addSubview(view) }
+            guard let (level, clips) = show(control, mount, frame, last?.frame) else { continue }
+            placed[id] = (stamp, style, place, frame, clips)
+            hosted.append((level << 32 + mount.rank, view))
+        }
+        return hosted
+    }
 }
 
 package extension LoomRustSession {
+    static func holding(_ document: Document, _ context: LoomUIContext, _ values: [String: LoomApp.Value], _ text: TextSystem, _ trust: LoomTrust,
+                        replacing old: LoomRustSession? = nil) -> LoomRustSession {
+        let environment = ContextEnvironment(context)
+        environment.textSystem = text
+        return LoomRustSession(document: document, environment: environment, initialState: values,
+                               lazy: context.virtualizesLists, libraries: context.libraries, trust: trust,
+                               maximumElements: context.maximumElements,
+                               text: text, pageRules: context.pageRules, mode: .direct, replacing: old)
+    }
+
+    func input(_ event: [Value], surface: [Value], editor: Value?, copies: (String) -> Void, documentAsked: Bool = false, telling: ((LoomRustReader) -> Void)? = nil) -> LoomRustReader? {
+        guard let handle else { return nil }
+        let place: [Value] = [.double(0), .double(0), .int(documentAsked ? 1 << 30 : 0), .bool(true)] + (editor.map { [$0] } ?? [])
+        let packet = LoomRustPacket(.list([.list(surface), .list([]), .list(place), .list([.list(event)])])).bytes
+        guard var data = try? handle.use({ loom_page_input($0, packet, packet.count) }).bytes(), data.count > 4 else { return nil }
+        if data[4] & 2 != 0, case var copied = LoomRustReader(data, start: 5), let text = copied.text() { copies(text) }
+        telling?(LoomRustReader(data, start: 4))
+        return acceptInput(&data, events: [event]) ? LoomRustReader(data, start: 4) : nil
+    }
+
     func pointer(_ input: [Value], window: CGPoint, flags: UInt, time: Double, threshold: Double = LoomPressTravel.dragThreshold, age: Double = 0, external: Bool = false, opening: ((inout LoomRustReader, () -> [Int]?) -> [Int]?)? = nil) -> (changed: Bool, flags: UInt8, cursor: String, hold: Double, bar: Int, glass: LoomRustReader)? {
         var result: (changed: Bool, flags: UInt8, cursor: String, hold: Double, bar: Int, glass: LoomRustReader)?
         _ = accept([.string(opening == nil ? "pointer" : "pointerDown"), .list(input), .double(window.x), .double(window.y), .int(Int(flags)), .double(time), .bool(LoomView.buttonPointer), .double(threshold), .double(age), .bool(external)], opening: opening) {
