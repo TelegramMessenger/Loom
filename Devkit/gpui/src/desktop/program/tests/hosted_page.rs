@@ -53,7 +53,7 @@ fn tip(page: &Page) -> Option<String> {
 
 #[test]
 fn a_row_keeps_its_hover_over_the_page_it_holds() {
-    const AT: [(f32, f32); 7] = [(150., 50.), (50., 50.), (60., 60.), (150., 50.), (50., 50.), (50., 120.), (50., 50.)];
+    const AT: [(f32, f32); 7] = [(50., 50.), (150., 50.), (50., 50.), (60., 60.), (150., 50.), (50., 120.), (50., 50.)];
     for kid in [PLAIN, DEEPER] {
         let (outer, _) = row(kid, PLAIN, |step, is_checked, page, _| {
             if !is_checked {
@@ -68,7 +68,7 @@ fn a_row_keeps_its_hover_over_the_page_it_holds() {
         assert_eq!(outer, ["hover Bool(true)", "hover Bool(false)", "hover Bool(true)", "hover Bool(false)"], "{kid}");
     }
     let (outer, hosted) = row(BUSY, PLAIN, |step, is_checked, page, _| {
-        const AT: [(f32, f32); 5] = [(150., 50.), (50., 25.), (50., 75.), (50., 25.), (50., 120.)];
+        const AT: [(f32, f32); 4] = [(50., 25.), (50., 75.), (50., 25.), (50., 120.)];
         let Some(&(x, y)) = AT.get(step) else { return false };
         if !is_checked {
             mouse_at(page, x, y, false);
@@ -81,7 +81,7 @@ fn a_row_keeps_its_hover_over_the_page_it_holds() {
 
 #[test]
 fn the_cursor_of_the_row_stays_over_a_page_that_names_none() {
-    const AT: [(f32, f32); 5] = [(150., 50.), (50., 75.), (50., 25.), (150., 50.), (200., 120.)];
+    const AT: [(f32, f32); 6] = [(50., 75.), (150., 50.), (50., 75.), (50., 25.), (150., 50.), (200., 120.)];
     for (kid, deep) in [(BUSY, PLAIN), (DEEPER, BUSY)] {
         let mut seen = Vec::new();
         row(kid, deep, |step, is_checked, page, _| {
@@ -93,9 +93,9 @@ fn the_cursor_of_the_row_stays_over_a_page_that_names_none() {
             }
             true
         });
-        let [pointer, crosshair] = [seen[0], seen[2]];
+        let [pointer, crosshair] = [seen[1], seen[3]];
         assert!(pointer != 0 && crosshair != 0 && pointer != crosshair, "{seen:?}");
-        assert_eq!(seen, [pointer, pointer, crosshair, pointer, 0], "{kid}");
+        assert_eq!(seen, [pointer, pointer, pointer, crosshair, pointer, 0], "{kid}");
     }
 }
 
