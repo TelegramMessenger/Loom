@@ -409,9 +409,13 @@ fn joins(before: u16, sign: u16, after: u16) -> bool {
 }
 
 fn gather(letters: &[u16], run: Range<usize>, result: &mut Vec<Word>) {
+    let word_letter = |at: usize| {
+        is_letter(letters[at])
+            && !(letters[at] == 0x2139 && letters.get(at + 1) == Some(&0xFE0F))
+    };
     let mut at = run.start;
     while at < run.end {
-        if !is_letter(letters[at]) || matches!(letters[at], 0xFE0E | 0xFE0F) {
+        if !word_letter(at) || matches!(letters[at], 0xFE0E | 0xFE0F) {
             at += 1;
             continue;
         }
@@ -421,11 +425,11 @@ fn gather(letters: &[u16], run: Range<usize>, result: &mut Vec<Word>) {
         at += 1;
         while at < run.end {
             let letter = letters[at];
-            if is_letter(letter) {
+            if word_letter(at) {
                 at += 1;
                 continue;
             }
-            if at + 1 == run.end || !is_letter(letters[at + 1]) {
+            if at + 1 == run.end || !word_letter(at + 1) {
                 break;
             }
             if !is_joiner(letter) {
