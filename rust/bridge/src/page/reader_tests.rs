@@ -364,6 +364,23 @@ fn an_empty_menu_is_not_offered_and_still_hides_the_menu_around_it() {
 }
 
 #[test]
+fn an_empty_tap_shield_does_not_offer_a_press() {
+    let mut page = Reader::open(r#"
+        VStack {
+            HStack { Text("2 selected") }.accessibility("Count", role: "staticText").onTap { }
+            HStack { Text("Restricted") }.onTap { }.onMenu { emit("menu") }
+            HStack { Text("Open") }.onTap { emit("open") }
+            HStack { Text("Explain") }.onTap { }.onAccessibilityPress { emit("explain") }
+        }
+    "#);
+    assert!(!page.row("Count").has(Allowed::PRESS));
+    assert!(!page.row("Restricted").has(Allowed::PRESS));
+    assert!(page.row("Restricted").has(Allowed::MENU));
+    assert!(page.act("Open", PRESS) && page.act("Explain", PRESS));
+    assert_eq!(page.events, ["open", "explain"]);
+}
+
+#[test]
 fn each_row_offers_and_opens_only_its_own_menu() {
     let mut page = Reader::open(r#"
         VStack(spacing: 0) {
