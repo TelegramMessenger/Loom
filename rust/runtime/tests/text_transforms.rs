@@ -60,3 +60,24 @@ fn redo_keeps_the_changed_word_selected() {
 fn redo_of_ordinary_typing_still_ends_at_a_caret() {
     assert_eq!(run("", &[Typed::Text("al"), UNDO, REDO]), ("al".into(), 2, 2));
 }
+
+#[test]
+fn capitalize_counts_the_first_letter_after_digits() {
+    for (text, expected) in [
+        ("3D PRINT", "3D Print"),
+        ("3d print", "3D Print"),
+        ("4K TV 2X", "4K Tv 2X"),
+        ("ABC123DEF", "Abc123def"),
+        ("2024 PLAN", "2024 Plan"),
+        ("DON'T STOP", "Don't Stop"),
+        ("MARY-JANE", "Mary-Jane"),
+    ] {
+        let end = text.encode_utf16().count();
+        for selected in [[0, end], [end, 0]] {
+            let select = Typed::Select(selected);
+            let capitalize = command("capitalizeWord:");
+            assert_eq!(run(text, &[select, capitalize]).0, expected, "{text}");
+            assert_eq!(run(text, &[select, capitalize, UNDO]).0, text);
+        }
+    }
+}

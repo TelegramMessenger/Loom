@@ -243,7 +243,7 @@ fn capitalized(text: &str) -> String {
     let mut starts = true;
     text.chars().fold(String::new(), |mut out, c| {
         if starts { out.extend(c.to_uppercase()) } else { out.extend(c.to_lowercase()) }
-        starts = !c.is_alphanumeric() && !matches!(c, '\'' | '\u{2019}');
+        starts = if c.is_numeric() { starts } else { !c.is_alphabetic() && !matches!(c, '\'' | '\u{2019}') };
         out
     })
 }
