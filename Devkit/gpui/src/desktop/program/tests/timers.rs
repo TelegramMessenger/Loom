@@ -1,8 +1,8 @@
 use super::*;
 
-const SIZE: [f32; 2] = [200., 100.];
+pub(super) const SIZE: [f32; 2] = [200., 100.];
 
-fn started(source: &str, heard: &Heard) -> (Shown, Page) {
+pub(super) fn started(source: &str, heard: &Heard) -> (Shown, Page) {
     let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false };
     let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
     let document = Document {
@@ -17,7 +17,7 @@ fn started(source: &str, heard: &Heard) -> (Shown, Page) {
     (shown, page)
 }
 
-fn drawn(page: &Page, time: f64) -> bool {
+pub(super) fn drawn(page: &Page, time: f64) -> bool {
     window::swap(&mut window::Kept::default());
     page.frame(SIZE, 1., time);
     window::wake_is_asked()
