@@ -187,26 +187,25 @@ fn a_list_around_an_inner_page_still_scrolls_under_a_finger() {
 }
 
 #[test]
-fn an_open_menu_keeps_the_finger_from_the_slider_below() {
-    let outer = r#"state v = 0.0
-        state t = ""
-        VStack(spacing: 0) {
-            Slider(value: $v, min: 0, max: 100).frame(width: 200, height: 20).onChange { emit("value") }
-            TextField("Name", text: $t).frame(width: 200, height: 30)
-            Spacer()
-        }.frame(width: 200, height: 200)"#;
-    let open = RefCell::new(false);
-    let (heard, _) = run(outer, [200., 200.], &[
-        &|page, _| { page.mouse(Mouse::Moved, [100., 35.], true, 1); page.mouse(Mouse::Pressed, [100., 35.], true, 1); page.mouse(Mouse::Released, [100., 35.], true, 1) },
+fn an_open_menu_keeps_the_finger_from_the_slider_of_a_page_below() {
+    let outer = r#"VStack(spacing: 0) { Media("one").frame(width: 200, height: 20); Rect().frame(width: 200, height: 180).onMenu { emit("menu") } }.frame(width: 200, height: 200)"#;
+    let inner = r#"state v = 0.0
+        Slider(value: $v, min: 0, max: 100).onChange { emit("value") }"#;
+    let open = RefCell::new(Vec::new());
+    let note: &dyn Fn(&Page, &Heard) = &|page, _| open.borrow_mut().push(page.shows_menu() || page.has_popup());
+    let (_, heard) = run(outer, [200., 200.], &[
+        &|page, heard| inside(page, inner, heard),
+        &|page, _| page.click([20., 100.], true),
+        note,
         &|page, _| finger(page, TouchPhase::Started, 100., 10.),
+        note,
         &|page, _| finger(page, TouchPhase::Ended, 100., 10.),
-        &|page, _| *open.borrow_mut() = page.shows_menu(),
         &|page, _| press(page, "escape"),
         &|page, _| finger(page, TouchPhase::Started, 150., 10.),
         &|page, _| finger(page, TouchPhase::Ended, 150., 10.),
     ]);
-    assert!(open.into_inner());
-    assert_eq!(heard, ["value"]);
+    assert_eq!(open.into_inner(), [true, true]);
+    assert_eq!(heard.iter().filter(|line| *line == "child value").count(), 1, "{heard:?}");
 }
 
 fn offset(page: &Page) -> f64 {
