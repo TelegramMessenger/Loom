@@ -1,6 +1,6 @@
 use super::{Codegen, PRELUDE_BASE, Scope, branches::visit_children, error, lint::edit_distance};
 use crate::syntax::{Expr, Location, LoomType};
-use crate::{BinaryOp, PropKey, TimerKind, Value, parse_double};
+use crate::{BinaryOp, PropKey, TimerKind, UnaryOp, Value, parse_double};
 
 #[derive(Clone, Copy)]
 enum Usage {
@@ -385,6 +385,26 @@ impl Codegen<'_> {
                 self.report_input(problem, loc, scope, true);
             }
         });
+    }
+
+    pub(super) fn lint_empty_range(&mut self, args: &[Expr], scope: &Scope, loc: Location) {
+        let whole = |expr: &Expr| match expr {
+            Expr::Literal(Value::Int(n)) => Some(*n),
+            Expr::Unary(UnaryOp::Neg, operand) => match &**operand {
+                Expr::Literal(Value::Int(n)) => n.checked_neg(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let written = match args {
+            [end] => whole(end).filter(|&end| end < 0).map(|end| format!("range({end})")),
+            [start, end] => whole(start).zip(whole(end)).filter(|(start, end)| start > end).map(|(start, end)| format!("range({start}, {end})")),
+            _ => None,
+        };
+        if let Some(written) = written {
+            let message = format!("{written} is always empty, because a range counts up and stops before its end");
+            self.push_input(message, loc, scope, false, Some("bad-constant"));
+        }
     }
 
     fn lint_curve_options(&mut self, curve: &Expr, scope: &Scope, loc: Location) {
