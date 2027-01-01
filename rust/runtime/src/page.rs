@@ -287,6 +287,15 @@ fn typing_lines(session: &Session<'_>, kind: u8, props: &[crate::session::Evalua
     (field.takes_lines(), secure, limit)
 }
 
+fn follow_reveal(layout: &mut PageLayout, slides: &mut crate::layout::slides::Slides, steps: Vec<(u32, f64)>) {
+    for (scroll, distance) in steps {
+        let Some(e) = layout.element(scroll as usize) else { continue };
+        layout.cancel_scroll(e);
+        slides.stop(layout.identity(e));
+        layout.follow_scroll(e, distance);
+    }
+}
+
 impl Drop for Page<'_> {
     fn drop(&mut self) {
         if self.session.has_lazy_rows() {
@@ -342,6 +351,7 @@ pub struct Page<'doc> {
     document_events: document_events::DocumentEvents,
     routes_keys: bool,
     routes_shortcut_keys: bool,
+    heeds_focus_calls: bool,
     scenes: scene_input::ScenePointer,
     native: Option<Box<NativeScroll>>,
 }
@@ -777,6 +787,7 @@ impl<'doc> Page<'doc> {
             document_events: Default::default(),
             routes_keys: true,
             routes_shortcut_keys: true,
+            heeds_focus_calls: false,
             scenes: Default::default(),
             effects: Default::default(),
             native: None,
@@ -2583,12 +2594,7 @@ impl<'doc> Page<'doc> {
             state.view.sync_drawn(&self.session, &mut self.layout, self.display.drawing())?;
         }
         let instance = self.session.instances().iter().position(|node| node.identity == identity).ok_or(Error::InvalidReference)?;
-        for (scroll, distance) in state.view.reveal_steps(instance as u32, frame) {
-            let Some(e) = self.layout.element(scroll as usize) else { continue };
-            self.layout.cancel_scroll(e);
-            self.slides.stop(self.layout.identity(e));
-            self.layout.follow_scroll(e, distance);
-        }
+        follow_reveal(&mut self.layout, &mut self.slides, state.view.reveal_steps(instance as u32, frame));
         self.layout.redraw();
         self.pager_turns.clear();
         self.present_with_field(self.surface, host, false, None, Some(captured))?;
@@ -6275,6 +6281,13 @@ impl<'doc> Page<'doc> {
                     {
                         scene.touch_titles(target.identity, touch, time);
                         redraws = true;
+                        if let crate::controls::segments::Touch::Reveal(index) = touch
+                            && let Some(element) = self.layout.element(instance as usize)
+                            && let Some(slots) = self.layout.drawn_segment_slots(self.display.drawing(), element)
+                            && let Some(&slot) = slots.get(index)
+                        {
+                            follow_reveal(&mut self.layout, &mut self.slides, interaction.view.reveal_steps(instance, Some(slot)));
+                        }
                     }
                     if let Change::RowSwipe(gesture) = change {
                         self.layout.hosts_row_wheel |= surface.host_window_input;
@@ -6420,7 +6433,10 @@ impl<'doc> Page<'doc> {
                     .interaction
                     .as_ref()
                     .map(|state| state.controls.capture(&mut self.session));
-                self.present_with_field(surface, host, false, field, captured)?;
+                self.layout.tabs_backwards = matches!(pending, Some(Input::Traverse { forward: false }));
+                let presented = self.present_with_field(surface, host, false, field, captured);
+                self.layout.tabs_backwards = false;
+                presented?;
                 if matches!(inputs, [TimedInput { event: Input::ReportSteps, .. }]) {
                     self.sync_controls()?;
                     let state = self.interaction.as_mut().ok_or(Error::PageFault)?;
