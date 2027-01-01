@@ -30,7 +30,6 @@ public extension HostServices {
     var store: PlatformStore? { base.store }
     var modelPreview: PlatformModelPreview? { base.modelPreview }
     var codeSigning: PlatformCodeSigning { base.codeSigning }
-    var blockCipher: PlatformBlockCipher? { base.blockCipher }
     func pasteboard(named name: String) -> PlatformPasteboard { base.pasteboard(named: name) }
     func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { base.isolatedService(helper) }
     func distanceString(meters: Double) -> String { base.distanceString(meters: meters) }
@@ -53,7 +52,6 @@ public extension HostServices {
     func makeVideoEditSession(url: URL) -> PlatformVideoEditSession? { base.makeVideoEditSession(url: url) }
     func makeMediaPlayer() -> PlatformMediaPlayer? { base.makeMediaPlayer() }
     func makeLoopingVideoPlayer(url: URL, range: PlatformMediaRange?) -> PlatformLoopingVideoPlayer? { base.makeLoopingVideoPlayer(url: url, range: range) }
-    func makeExternalVideoPlayer() -> PlatformExternalVideoPlayer? { base.makeExternalVideoPlayer() }
     func cameraVideoRecorder(queue: DispatchQueue) -> PlatformCameraVideoRecorder? { base.cameraVideoRecorder(queue: queue) }
     func makeStoryCamera() -> PlatformStoryCamera? { base.makeStoryCamera() }
 }
