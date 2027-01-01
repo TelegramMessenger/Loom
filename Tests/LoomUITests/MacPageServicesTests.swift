@@ -1,7 +1,6 @@
 import AppKit
 import XCTest
 import LoomApp
-import LoomCompiler
 import LoomCore
 @testable import LoomUI
 
@@ -15,23 +14,7 @@ final class MacPageServicesTests: XCTestCase {
     }
 
     private func show(_ fields: String, private secret: String? = nil, _ body: (LoomApplicationPage, LoomMacPageView, NSWindow) throws -> Void) throws {
-        var context = LoomUIContext(theme: .light, localize: { $0 })
-        context.platform.directPage = "serve"
-        let app = LoomApplicationPage(id: "serve", document: try LoomCompiler.compile("state name = \"\"\n" + fields), context: context, initialState: [:],
-                                      frame: CGRect(x: 0, y: 0, width: 260, height: 100), trust: .app)
-        var host = try XCTUnwrap(app.platformView as? LoomMacPageView)
-        if let secret {
-            host = LoomMacPageView(page: try XCTUnwrap(app.page), document: try LoomCompiler.compile("state name = \"\"\n" + secret), context: context,
-                                   values: [:], frame: host.frame, images: nil)
-        }
-        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        defer { app.page?.close(); window.close() }
-        host.beginTextDrag = { [unowned self] _, _ in drags += 1 }
-        app.startSources()
-        host.layoutSubtreeIfNeeded()
-        try body(app, host, window)
+        try showDirectPage(fields, private: secret, prepare: { [unowned self] in $0.beginTextDrag = { [unowned self] _, _ in drags += 1 } }, body)
     }
 
     private func place(of index: Int, in host: LoomMacPageView, _ window: NSWindow) -> CGPoint {

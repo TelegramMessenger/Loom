@@ -1340,12 +1340,10 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
     private var draggedText: (field: UInt64, range: NSRange, text: String)?
     lazy var beginTextDrag: (NSDraggingItem, NSEvent) -> Void = { [unowned self] in beginDraggingSession(with: [$0], event: $1, source: self) }
     private func dragTextOut(_ event: NSEvent) {
-        guard session.document.has(.textField), !visibleRect.contains(convert(event.locationInWindow, from: nil)),
-              var reply = session.handle?.observe([.string("editing"), .string("drag")]), reply.integer(8) != nil, reply.count() != nil, reply.byte() == 1,
-              let window, let field = editing?.field, let text = selectedText, !text.isEmpty else { return }
-        let range = selectedRange()
-        draggedText = (field, range, text)
-        let frame = convert(window.convertFromScreen(firstRect(forCharacterRange: range, actualRange: nil)), from: nil)
+        guard !visibleRect.contains(convert(event.locationInWindow, from: nil)), let window, let text = selectedText, !text.isEmpty, let field = editing?.field,
+              var reply = session.handle?.observe([.string("editing"), .string("drag")]), reply.integer(8) != nil, reply.count() != nil, reply.byte() == 1 else { return }
+        draggedText = (field, selectedRange(), text)
+        let frame = convert(window.convertFromScreen(firstRect(forCharacterRange: selectedRange(), actualRange: nil)), from: nil)
         beginTextDrag(LoomTextKitEditor.draggingItem(NSAttributedString(string: text), frame: frame), event)
     }
     private func dragPointer(_ input: [LoomApp.Value], at point: CGPoint = .zero, flags: NSEvent.ModifierFlags = []) {
@@ -1429,9 +1427,8 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
 
 extension LoomMacPageView: NSServicesMenuRequestor, NSDraggingSource {
     package override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
-        if let text = selectedText, LoomTextService.isAccepted(sends: sendType.map(LoomTextKitEditor.serviceTypes.contains),
-                                                               returns: returnType.map(LoomTextKitEditor.serviceTypes.contains),
-                                                               hasSelection: !text.isEmpty, isEditable: true) { return self }
+        let takes = LoomTextKitEditor.serviceTypes.contains
+        if let text = selectedText, LoomTextService.isAccepted(sends: sendType.map(takes), returns: returnType.map(takes), hasSelection: !text.isEmpty, isEditable: true) { return self }
         return super.validRequestor(forSendType: sendType, returnType: returnType)
     }
     package func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
