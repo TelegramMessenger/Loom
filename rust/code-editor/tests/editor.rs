@@ -934,3 +934,19 @@ fn redo_of_a_line_edit_keeps_the_end_of_the_selection_that_moves() {
         }
     }
 }
+
+#[test]
+fn a_comment_that_changes_nothing_leaves_the_history() {
+    for blank in ["", " ", "\n\n", "\r\n\r\n"] {
+        let mut page = Page::new(blank, 0, "loom");
+        page.insert("e\u{301}👍");
+        page.shortcut(6, &["cmd"], false);
+        page.edit("command", &[("name", word("selectAll"))]);
+        page.shortcut(44, &["cmd"], false);
+        assert_eq!(page.text(), blank);
+        page.shortcut(6, &["cmd", "shift"], false);
+        assert_eq!(page.text(), format!("e\u{301}👍{blank}"));
+        page.shortcut(6, &["cmd"], false);
+        assert_eq!(page.text(), blank);
+    }
+}

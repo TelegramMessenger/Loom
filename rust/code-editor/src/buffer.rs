@@ -435,8 +435,14 @@ impl CodeBuffer {
         self.change.take()
     }
 
-    fn apply_line_edit(&mut self, edit: CodeEdit) {
+    fn apply_line_edit(&mut self, mut edit: CodeEdit) {
         let backwards = self.anchor > self.selection.location;
+        let range = edit.range.unwrap_or(self.selection);
+        if edit.text.as_deref().is_some_and(|text| units(text) == self.text[range.location..range.max()]) {
+            edit.text = None;
+            self.draft = None;
+            self.end_typing();
+        }
         let writes = edit.text.is_some();
         self.apply(edit, false);
         if backwards {
