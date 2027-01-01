@@ -174,6 +174,7 @@ fn a_shortcut_leaves_marked_text_alone_in_a_field_of_any_page() {
         &|_, heard| take(heard, "marked inside"),
         &|page, _| page.compose("", None),
         &|page, _| press(page, "ctrl-f"),
+        &|page, _| press(page, "tab"),
     ]);
     assert_eq!(heard, ["marked", "marked inside", "window search"]);
 }
@@ -279,12 +280,18 @@ fn an_inner_game_lets_go_of_its_keys_when_they_are_released_and_when_it_leaves()
         &|_, heard| take(heard, "released"),
         &|page, _| press(page, "right"),
         &|page, heard| {
+            take(heard, "replaced");
+            embed(page, "one", &game, heard, "new ");
+        },
+        &|page, _| mouse_at(page, 100., 51., false),
+        &|page, _| press(page, "right"),
+        &|page, heard| {
             take(heard, "leaves");
             page.set("shown", Input::Bool(false));
         },
         &|_, _| {},
     ]);
-    assert_eq!(heard, ["key up true", "key up false", "released", "key right true", "leaves", "key right false"]);
+    assert_eq!(heard, ["key up true", "key up false", "released", "key right true", "replaced", "key right false", "new key right true", "leaves", "new key right false"]);
 }
 
 #[test]
