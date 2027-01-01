@@ -90,7 +90,9 @@ pub fn quotes<'a>(letters: &[u16], marks: impl Fn(Option<Script>) -> QuoteMarks<
             open == [0xAB] && matches!(letters[start + 1], 0xA0 | 0x202F)
                 && letters[start + 1..at].iter().any(|&letter| !is_space(letter))
         });
-        if !closes_outer && !closes_spaced_pair
+        let quoted_mark = matches!(before, Some(0xA1 | 0xBF | 0xFF08))
+            && closed.is_some_and(|place| place + 1 == opened.len() && opened[place].2 + 2 == at);
+        if !closes_outer && !closes_spaced_pair && !quoted_mark
             && before.is_none_or(|before| {
                 marks.opens_after(before) || closed.is_none() && JOINERS.contains(&before)
             })

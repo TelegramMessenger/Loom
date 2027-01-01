@@ -46,6 +46,18 @@ fn applied(text: &str, language: &str, quote: bool, dash: bool) -> String {
 }
 
 #[test]
+fn a_quoted_punctuation_mark_keeps_its_closing_quote() {
+    for mark in ["¿", "¡", "（"] {
+        for (straight, open, close) in [('"', '“', '”'), ('\'', '‘', '’')] {
+            let expected = format!("Type {open}{mark}{close}");
+            for first in [straight, open] {
+                assert_eq!(applied(&format!("Type {first}{mark}{straight}"), "en", true, false), expected);
+            }
+        }
+    }
+}
+
+#[test]
 fn quotes_open_and_close() {
     for (text, wanted) in [
         ("\"Yes,\" they said (\"now\").", "“Yes,” they said (“now”)."),
