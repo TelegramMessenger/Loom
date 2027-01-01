@@ -166,12 +166,13 @@ fn a_field_of_the_app_places_its_lines_and_hint_like_the_apps_field() {
         (28, "", ".textAlign(\"end\")", 16., 8.), (28, "Anna", ".textAlign(\"end\")", 16., 8.),
     ] {
         install_field_host();
-        let id = open(&format!("state name = \"{value}\"\nTextField(\"Name\", text: $name){options}.frame(width: 200, height: {height})"));
+        let id = open(&format!("state name = \"{value}\"\nVStack {{ TextField(\"Name\", text: $name){options}.frame(width: 200, height: {height}) }}"));
         crate::page::motion_tests::use_app_fields(id, true, false);
         let found = crate::with_painted_page(id, |s| {
             s.display.layers.iter().find_map(|layer| Some((layer.frame, FieldLabel::read(s.layout, s.session, layer).unwrap()?))).unwrap()
         });
         let (element, label) = found.unwrap();
+        assert_eq!(element.height, f64::from(height), "{height} {value:?} {options}");
         let shown = label.clip();
         assert_eq!(shown.y + shown.height / 2. - element.y, centre, "{height} {value:?} {options}");
         if right > 0. {
