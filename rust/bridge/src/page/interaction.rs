@@ -3949,8 +3949,17 @@ pub(crate) mod tests {
     #[test]
     fn a_click_between_letters_of_a_token_query_places_the_caret() {
         use Input::{Int, Text};
-        for (people, chosen) in [(0, false), (1, true)] {
-            let id = token_field(people, "al", "");
+        for (people, query, x, at) in [("", "al", 15, 1), (r#"["id": 1, "title": "P1"]"#, "abcdefghijklmnopqrst", 150, 15)] {
+            install_field_host();
+            let id = hosted(&format!(r#"
+                state log = ""
+                state query = "{query}"
+                state people = [{people}]
+                ZStack(alignment: .topLeading) {{
+                    TokenField("Find", text: $query, tokens: people).id("find").frame(width: 180, height: 60).onChange {{ log = newValue }}
+                }}.fillWidth().fillHeight()
+            "#));
+            let chosen = !people.is_empty();
             send_to_field(id, &[Int(16), Text("find"), Int(0)]);
             if chosen {
                 press_in_field(id, "home", 0);
@@ -3958,10 +3967,11 @@ pub(crate) mod tests {
                 click_token_field(id, x, y);
                 assert_eq!(field_state(id).2, Some((0..0, Some(1))));
             }
-            click_token_field(id, Int(15), Int(95));
-            assert_eq!(field_state(id).2, Some((1..1, None)));
+            click_token_field(id, Int(x), Int(20));
+            assert_eq!(field_state(id).2, Some((at..at, None)));
             send_to_field(id, &[Int(12), Text("b")]);
-            assert_eq!(field_state(id), ("change abl, ".into(), "abl".into(), Some((2..2, None))));
+            let typed = format!("{}b{}", &query[..at], &query[at..]);
+            assert_eq!(field_state(id), (typed.clone(), typed, Some((at + 1..at + 1, None))));
             assert!(crate::free(id));
         }
     }
@@ -8541,7 +8551,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let id = open(r#"
             state name = "word"
             state heard = ""
-            on key("escape") { heard += "k" }
+            on key(name) { heard += name }
             ScrollView { VStack(spacing: 0) { TextField("Name", text: $name).id("name").frame(width: 100, height: 30); Rect().frame(width: 100, height: 600) } }.fillWidth().fillHeight()
         "#);
         type_field(id, Typed::Focus(Some(0), None));
@@ -8568,7 +8578,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(!is_open(id));
         assert_eq!(heard(), "");
         escape();
-        assert_eq!(heard(), "k");
+        assert_eq!(heard(), "escape");
         wheel();
         assert!(top() < before);
         assert!(crate::free(id));
@@ -8583,6 +8593,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         show_menu(id);
         assert!(is_open(id));
         write_state(id, 0, Input::Bool(false));
+        tell_menu(id, &[Int(2), Double(5.), Double(230.), Null, Input::Bool(false)]);
         assert!(!is_open(id));
         assert!(crate::free(id));
 
@@ -8613,7 +8624,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             let surface = [Int(320), Int(240), Int(0), Int(1), Int(1), Int(8 + dark), Null, Int(1)];
             hosted_input(child, &surface, 0., 0., &[]).unwrap();
         };
-        let card = || crate::with_page_snapshot(root, |s| s.edit_menus[1].unwrap().menu.tokens.unwrap()[1]).unwrap();
+        let card = || find::<PageHandle>(root).unwrap().lock().unwrap().as_mut().unwrap().page.edit_menus().open().unwrap().tokens.unwrap()[1];
         let own = |page: u64| find::<PageHandle>(page).unwrap().lock().unwrap().as_mut().unwrap().page.menu_tokens()[1];
         turn(1);
         let night = own(child);
