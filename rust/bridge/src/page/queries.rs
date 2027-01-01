@@ -5256,6 +5256,39 @@ VStack { Rect().frame(width: 40, height: 30).id("row").disabled(locked) }.disabl
     }
 
     #[test]
+    fn a_named_place_follows_a_motion_the_host_draws_with_or_without_a_fill() {
+        let source = |seconds| format!(r##"state moved = 0
+            on move() {{ withAnimation({seconds}) {{ moved = 100 }} }}
+            VStack(alignment: .leading, spacing: 0) {{
+                ZStack {{}}.frame(width: 30, height: 20).offset(x: moved, y: 0).id("bare")
+                ZStack {{}}.frame(width: 30, height: 20).background("#ff0000").offset(x: moved, y: 0).id("filled")
+                ZStack {{ ZStack {{}}.frame(width: 30, height: 20).id("nested") }}.offset(x: moved, y: 0)
+            }}.fillWidth().fillHeight()"##);
+        let turn = [Input::Int(1), Input::Text("move"), Input::List(&[])];
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+        for (seconds, ended) in [(60., false), (1., true)] {
+            let id = super::super::motion_tests::hosted(test_page(&source(seconds)));
+            let handle = find::<PageHandle>(id).unwrap();
+            for call in [false, true] {
+                {
+                    let mut guard = handle.lock().unwrap();
+                    let live = guard.as_mut().unwrap();
+                    let surface = super::super::Surface { now: now - 20., ..live.surface };
+                    let events: Vec<_> = call.then(|| super::super::event(Input::List(&turn), &mut std::iter::empty()).unwrap()).into_iter().collect();
+                    super::super::perform(live, surface, &events, &[], super::super::Output::Advance).unwrap();
+                }
+                assert!(crate::page_presented(id, crate::with_page_snapshot(id, |s| s.revision).unwrap()));
+            }
+            for name in ["bare", "filled", "nested"] {
+                let rect = query(id, &[Input::Text("rect"), Input::Text(name), Input::Bool(false), Input::Null, Input::Double(0.)]).unwrap();
+                let x = f64::from_le_bytes(rect[..8].try_into().unwrap());
+                assert!(if ended { x == 100. } else { x > 10. && x < 90. }, "{name} {ended} {x}");
+            }
+            assert!(crate::free(id));
+        }
+    }
+
+    #[test]
     fn a_place_read_between_frames_is_not_kept_as_the_shown_one() {
         use loom_runtime::{model::SlotId, session::Event};
         let id = test_page(r#"state step = 0
