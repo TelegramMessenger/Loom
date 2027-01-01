@@ -394,7 +394,7 @@ final class RustHostedPageTests: XCTestCase {
                 return (frame.picture, try frame.singleValue(), frame.offsets?.first.map { CGFloat($0) })
             }
             let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: self.listSize), trust: .app)
-            let screen = try XCTUnwrap(view.screen)
+            let screen = try XCTUnwrap(view.surface as? Screen)
             screen.runtime.set("rows", .list((0 ..< 20).map(Value.int)))
             view.updateNow()
             func bar(_ height: CGFloat) { _ = screen.fitList(in: self.listSize, inset: height, scale: 1, time: 0) }
@@ -610,7 +610,7 @@ final class RustHostedPageTests: XCTestCase {
             func run(_ rust: Bool, _ steps: Int) throws -> Data {
                 if !rust { return try reference.next(name).picture }
                 let view = LoomView(document: document, frame: CGRect(origin: .zero, size: self.listSize), trust: .app)
-                let screen = try XCTUnwrap(view.screen)
+                let screen = try XCTUnwrap(view.surface as? Screen)
                 view.setScrollInsets(top: 0, bottom: heights[0])
                 let picture = try film(screen, self.listSize, 1, steps: steps) { i in
                     view.setScrollInsets(top: 0, bottom: heights[i + 1])
