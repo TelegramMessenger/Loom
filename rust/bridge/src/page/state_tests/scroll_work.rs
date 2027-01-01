@@ -500,8 +500,11 @@ fn rows_moved_by_an_animated_insert_under_a_resting_pointer_hear_their_hover() {
     let mut view = View::open(source, 980);
     view.hover(125.);
     assert_eq!(view.told(), "+2");
-    view.now += 0.01;
-    ask(view.page.0, &[text("send"), num(view.now), list(&[int(1), text("go"), list(&[])])]);
+    {
+        let page = crate::find::<PageHandle>(view.page.0).unwrap();
+        let mut page = page.lock().unwrap();
+        page.as_mut().unwrap().page.with_session(|s| s.step(&[Event::Handler("go", &[])])).unwrap();
+    }
     for _ in 0..12 {
         view.now += 0.05;
         view.render();
