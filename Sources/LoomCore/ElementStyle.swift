@@ -96,8 +96,6 @@ public struct ElementStyle {
     public var onPage: Int32? { element.storedStyle.onPage }
     public var hoverImage: String { element.storedStyle.hoverImage }
     package var hasStateLook: Bool { element.storedStyle.hasStateLook }
-    public var cursor: String { element.storedStyle.cursor }
-    public var tooltip: String { element.storedStyle.tooltip }
     public var onDrop: Int32? { element.storedStyle.onDrop }
     public var onDropHover: Int32? { element.storedStyle.onDropHover }
     public var onDoubleTap: Int32? { element.storedStyle.onDoubleTap }
@@ -161,7 +159,6 @@ public struct ElementStyle {
     public var flightTargetId: String? { element.storedStyle.flightTargetId }
     public var embedState: Value { element.storedStyle.embedState }
     public var symbol: Value { element.storedStyle.symbol }
-    public var skipsTab: Bool { element.storedStyle.skipsTab }
     public var busy: Bool { element.storedStyle.busy }
     public var hitThrough: Bool { element.storedStyle.hitThrough }
     public var roundHit: Bool { element.storedStyle.roundHit }
@@ -174,7 +171,6 @@ public struct ElementStyle {
     public var morphRadius: Value { element.storedStyle.morphRadius }
     public var stripWheel: Bool { element.storedStyle.stripWheel }
     public var stripPassesWheel: Bool { element.storedStyle.stripPassesWheel }
-    public var blocksPaging: Bool { element.storedStyle.blocksPaging }
     public var controlled: Bool { element.storedStyle.controlled }
     public var overlapping: Bool { element.storedStyle.overlapping }
     public var fit: Bool { element.storedStyle.fit }

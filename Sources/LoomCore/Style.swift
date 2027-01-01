@@ -315,7 +315,6 @@ struct Rare: StylePart {
     var scrollPath: Value = .null
     var embedState: Value = .null
     var symbol: Value = .null
-    var skipsTab: Bool = false
     var busy: Bool = false
     var hitThrough: Bool = false
     var roundHit: Bool = false
@@ -328,7 +327,6 @@ struct Rare: StylePart {
     var morphRadius: Value = .null
     var stripWheel: Bool = false
     var stripPassesWheel: Bool = false
-    var blocksPaging: Bool = false
     var controlled: Bool = false
     var hardEdges: Bool = false
     var hold: Bool = false
@@ -486,8 +484,6 @@ struct RareInteract: StylePart {
     var onPage: Int32? = nil
     var hoverImage: String = ""
     var stateFlags: UInt8 = 0
-    var cursor: String = ""
-    var tooltip: String = ""
     var onDrop: Int32? = nil
     var onDropHover: Int32? = nil
     var onFocus: Int32? = nil
@@ -643,7 +639,6 @@ struct RareLayout: StylePart {
         guard let f = rare?.v.fx else { return false }
         return f.v.preventsCapture || f.v.flags & 1024 != 0 || Style.paints(f)
     }
-    var paintsEffects: Bool { rare?.v.fx.map(Style.paints) == true || hasBoxShape }
     static func paints(_ f: StyleBox<RareFx>) -> Bool {
         f.v.shader != .null || f.v.gradient != .null || f.v.shadowStyle != .null || f.v.blur > 0 || f.v.rotation3D != .null || (f.v.mask != .null && f.v.mask != .string("row") && f.v.mask != .string("thumb")) || f.v.cube != .null || !f.v.pathData.isEmpty || surface(f)
     }
@@ -909,7 +904,6 @@ struct RareLayout: StylePart {
         case .takesFocus: self.declinesFocus = !v.isNull && !v.isTruthy
         case .dragThreshold: self.dragThreshold = Style.finite(v).map { max($0, 0) }
         case .longPressDelay: self.longPressDelay = Style.finite(v).map { Double(min(max($0, 0), 10)) }
-        case .focusable: self.skipsTab = !v.isNull && !v.isTruthy
         case .busy: if v.isTruthy || self.busy { self.busy = v.isTruthy }
         case .hitThrough: self.hitThrough = v.isTruthy
         case .grayscale: if v.isTruthy || self.linearGray { self.linearGray = v.isTruthy }
@@ -934,7 +928,6 @@ struct RareLayout: StylePart {
         case .stripWheel:
             self.stripWheel = v.isTruthy
             self.stripPassesWheel = v.asString == "pass"
-        case .blocksPaging: self.blocksPaging = v.isTruthy
         case .controlled: self.controlled = v.isTruthy
         case .menuPoint: self.menuPoint = v.isTruthy
         case .tapPoint: self.tapPoint = v.isTruthy
@@ -988,8 +981,6 @@ struct RareLayout: StylePart {
         case .pressImage: setStateLook(1, !v.text.isEmpty)
         case .hoverTint: setStateLook(2, ColorRef(v) != nil)
         case .pressTint: setStateLook(4, ColorRef(v) != nil)
-        case .cursor: self.cursor = v.text
-        case .tooltip: self.tooltip = v.text
         case .secure: self.secure = v.isTruthy
         case .smoothFonts: self.smoothFonts = v.isTruthy
         case .hardEdges: self.hardEdges = v.isTruthy
@@ -1008,7 +999,7 @@ struct RareLayout: StylePart {
         case .chartType: self.chartType = v.text
         case .chartOptions: self.chartOptions = v
         case .onAppear, .onDisappear, .onFlight, .rowSpacing: break
-        case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .counterCount, .compact, .origin, .step, .loading, .rasterize, .svg, .knob, .swallowsScroll, .scrollBinding, .geometryBinding, .hoverPoint, .glassSize, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing: break
+        case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .counterCount, .compact, .origin, .step, .loading, .rasterize, .svg, .knob, .swallowsScroll, .scrollBinding, .geometryBinding, .hoverPoint, .glassSize, .tooltip, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing, .blocksPaging, .focusable, .cursor: break
         case .flightTarget:
             let id: String? = switch v { case let .string(name): name; case let .record(fields): fields["id"]?.asString; default: nil }
             self.flightTargetId = id?.isEmpty == false ? id : nil
