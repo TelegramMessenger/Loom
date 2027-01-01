@@ -8,6 +8,7 @@ use loom_motion::pages::{
 use loom_motion::stack::{Change, Command, Plan, Push, ScreenStack, Style};
 use std::collections::VecDeque;
 
+mod events;
 #[cfg(test)]
 mod navigation_replay;
 
@@ -17,6 +18,9 @@ struct Screen {
     metrics: PageMetrics,
     disabled: bool,
     distance_only: bool,
+    remove_on_exit: bool,
+    immediate: bool,
+    replace_in_split: bool,
     field: Option<u64>,
     layout: nav::Layout,
     bar: Option<f64>,
@@ -28,7 +32,8 @@ struct Screen {
 impl Screen {
     fn page(generation: Input<'_>, args: &[Input<'_>]) -> Option<(Self, Push)> {
         let mut screen = Self { generation: integer(generation)?, ..Default::default() };
-        let (policy, _) = screen.options(args, true, false)?;
+        let (policy, remove_on_exit) = screen.options(args, true, false)?;
+        screen.remove_on_exit = remove_on_exit;
         Some((screen, policy))
     }
 
@@ -65,7 +70,11 @@ impl Screen {
                 ("primary", Bool(b)) => push.primary = b,
                 ("main", Bool(b)) => push.main = b,
                 ("showsDefault", Bool(b)) => push.shows_default = b,
-                ("immediate", Bool(b)) => push.immediate = b,
+                ("replaceInSplit", Bool(b)) => self.replace_in_split = b,
+                ("immediate", Bool(b)) => {
+                    self.immediate = b;
+                    push.immediate = b;
+                }
                 ("always", Bool(b)) => push.always = b,
                 ("style", Text("pop")) => push.requested = Some(Style::Pop),
                 ("style", Text("push")) => push.requested = Some(Style::Push),
@@ -83,7 +92,7 @@ struct Header {
     height: f64,
     real: f64,
     leaving: bool,
-    entry: f64,
+    entry: Option<f64>,
 }
 
 impl Header {
@@ -165,7 +174,7 @@ pub(super) struct Navigation {
     tokens: usize,
     window: u64,
     root: u64,
-    default_empty: u64,
+    default_empty: Generation,
     main: bool,
     always: bool,
     base: f64,
@@ -185,8 +194,10 @@ pub(super) struct Navigation {
     curve: String,
     serial: u64,
     decision: Option<u64>,
+    detached: Option<u64>,
     turns: Turns,
-    reserved: Option<f64>,
+    events: Option<Box<events::Events>>,
+    reserved: Option<(f64, f64)>,
     covered: bool,
     dirty: bool,
 }
@@ -203,7 +214,7 @@ impl Navigation {
             height,
             real,
             leaving: false,
-            entry: 0.,
+            entry: Some(0.),
         });
         if let Some(old) = self.headers.iter_mut().find(|h| h.slot == slot && !h.leaving) {
             if let Some(header) = &next
@@ -215,18 +226,14 @@ impl Navigation {
                 self.snap_headers = true;
             }
             old.leaving = true;
+            old.entry = None;
         }
         let returns = next.as_ref().is_some_and(|v| self.headers.iter().any(|h| h.name == v.name));
         self.headers
             .retain(|h| !(reduced && h.slot == slot && h.leaving) && next.as_ref().is_none_or(|v| v.name != h.name));
         if let Some(mut header) = next {
-            if !reduced && !returns {
-                let mut rows = HeaderRows::default();
-                for h in self.headers.iter().filter(|h| h.slot < slot && !h.leaving) {
-                    rows.add(h.height, h.real);
-                }
-                let top = rows.add(header.height, header.real);
-                header.entry = top + header.real - header.height - self.height() + self.reserved.unwrap_or_default();
+            if !reduced && !self.snap_headers && !returns {
+                header.entry = None;
             }
             self.headers.push(header);
             self.headers.sort_by_key(|h| h.slot);
@@ -234,8 +241,14 @@ impl Navigation {
         self.dirty = true;
     }
 
-    fn height(&self) -> f64 {
-        self.headers.iter().filter(|h| !h.leaving).map(|h| h.height).sum()
+    fn heights(&self) -> (f64, f64) {
+        let mut rows = HeaderRows::default();
+        let mut height = 0.;
+        for h in self.headers.iter().filter(|h| !h.leaving) {
+            rows.add(h.height, h.real);
+            height += h.height;
+        }
+        (height, rows.overflow())
     }
 
     fn screen(&self, id: u64, generation: Option<u64>) -> Option<&Screen> {
@@ -245,12 +258,18 @@ impl Navigation {
         })
     }
 
+    pub(super) fn turning(&self) -> bool {
+        self.stack.moving()
+    }
+
     fn reconcile(&mut self, width: f64) {
         let order = &self.stack.order;
-        let previous = order.screens().windows(2).rev().find(|pair| pair[1] == order.displayed()).and_then(|pair| {
-            let s = self.screen(pair[0], None)?;
-            Some((pair[0], s.generation, s.metrics))
-        });
+        let previous = if self.stack.gesture.is_some() {
+            order.previous()
+        } else {
+            order.screens().windows(2).rev().find(|pair| pair[1] == order.displayed()).map(|pair| pair[0])
+        };
+        let previous = previous.and_then(|id| self.screen(id, None).map(|s| (id, s.generation, s.metrics)));
         self.dirty |= self.stack.reconcile(width, previous);
     }
 
@@ -264,22 +283,66 @@ impl Navigation {
         if self.screens.get(&id).is_some_and(|s| s.generation == screen.generation) {
             return;
         }
+        self.release_previous();
         self.forget(id);
         self.turns.retain(id, screen.generation);
         self.screens.insert(id, screen);
     }
 
     fn forget(&mut self, id: u64) {
+        if self.events.as_ref().is_some_and(|e| e.holding == Some(id)) {
+            return;
+        }
         if let Some(screen) = self.screens.remove(&id) {
             self.turns.retired.push((id, screen));
         }
     }
 
-    fn truncate(&mut self, stage: StageGeometry, keep: usize, animated: bool) {
-        let removed = self.stack.order.screens()[keep..].to_vec();
+    fn retire_detached(&mut self, next: u64) {
+        if let Some(id) = self.detached.take()
+            && id != next
+            && !self.stack.order.screens().contains(&id)
+        {
+            self.forget(id);
+        }
+    }
+
+    fn to_root(&mut self, stage: StageGeometry, animated: bool) {
+        if self.stack.order.screens().first() != Some(&self.root) {
+            self.stack.order.apply(Command::Insert(self.root, 0));
+        }
+        self.truncate(stage, 1, animated, true);
+    }
+
+    fn truncate(&mut self, stage: StageGeometry, keep: usize, animated: bool, reverse: bool) {
+        if !animated && self.events.is_some() {
+            self.cancel_swipe(stage);
+        }
+        let mut removed = self.stack.order.screens()[keep..].to_vec();
+        if keep != 0 && self.events.is_some() {
+            for i in 0..removed.len() {
+                self.removed(removed[if reverse { removed.len() - 1 - i } else { i }], !reverse);
+            }
+        }
         let outcome = self.stack.order.apply(Command::Keep(keep));
         if keep == 0 {
-            self.stack.clear();
+            self.release_previous();
+            if self.events.is_some() {
+                self.clear_events();
+                let displayed = self.stack.order.displayed();
+                for screen in self.screens.values_mut() {
+                    screen.field = None;
+                }
+                if let Some(old) = self.screens.get(&displayed) {
+                    self.stack.restart(displayed, old.generation, old.metrics);
+                    self.stack.order.apply(Command::Drop(displayed));
+                }
+                self.detached = (displayed != self.root).then_some(displayed);
+                removed.retain(|&id| id != self.root && id != displayed);
+            } else {
+                self.retire_detached(0);
+                self.stack.clear();
+            }
             self.pending = None;
         } else if outcome.show != 0 {
             self.show(stage, outcome.show, false, animated);
@@ -298,15 +361,23 @@ impl Navigation {
             push,
             interactive,
             attached: interactive,
+            finger: self.stack.gesture.and_then(|_| {
+                let active = self.stack.displayed();
+                self.stack.layers().windows(2).find(|pair| std::ptr::eq(&pair[1], active)).map(|pair| pair[0].x)
+            }),
             base,
             section: self.section.filter(|_| animated).map(|(duration, _)| duration),
             shift: self.section.and_then(|(_, shift)| shift),
             ..Default::default()
         };
-        let outgoing = self.stack.displayed().metrics;
+        let previous = *self.stack.displayed();
+        let outgoing = previous.metrics;
         let plan = Plan::new(stage, change, target.metrics, outgoing);
         self.pending = (plan.duration > 0.).then_some((change, target.metrics, outgoing));
+        self.decision = None;
         self.stack.present(screen, target.generation, target.metrics, push, plan);
+        self.shown(previous, plan, animated, stage.width);
+        self.retire_detached(screen);
     }
 
     fn back(&mut self, stage: StageGeometry, style: Style, animated: bool, forced: bool) -> bool {
@@ -317,14 +388,16 @@ impl Navigation {
         let outcome = self.stack.order.apply(Command::Back {
             style,
             animated,
-            default_empty: self.default_empty,
+            default_empty: self.default_empty(),
             main: self.main,
             always: self.always,
             forced,
         });
         if outcome.empty_back {
+            self.notify(self.stack.order.displayed(), "empty");
             return false;
         }
+        self.notify(leaving, "removed");
         self.show(stage, outcome.show, outcome.style == Style::Push, outcome.style != Style::None);
         self.forget(leaving);
         true
@@ -359,7 +432,10 @@ impl Navigation {
                 1 => answer = self.stack.moving(),
                 2 => answer = self.covered,
                 3 => answer = claimed,
-                4 => phases.push(phase),
+                4 => {
+                    self.announce(phase);
+                    phases.push(phase);
+                }
                 5 => {
                     answer =
                         self.stack.order.previous().is_some() && !self.active().disabled && !self.stack.order.locked()
@@ -413,59 +489,22 @@ impl Navigation {
         }
         let staging = depth > 0 && order.last() != Some(&displayed);
         if depth == 0
+            && !matches!(args.first(), Some(Text("setRoot")) if self.events.is_some())
             && !matches!(
                 args.first(),
                 Some(Text("insert" | "push" | "header" | "hide" | "columns" | "covered" | "headerMotion" | "section"))
             )
-            || staging && matches!(args.first(), Some(Text("scroll" | "removeFromStack")))
+            || staging && self.detached.is_none() && matches!(args.first(), Some(Text("scroll" | "removeFromStack")))
         {
             return Some(result);
         }
         let swiping = self.stack.gesture.is_some();
         let taken = match *args {
-            [Text("push"), id, generation, Bool(full_slide), Bool(disabled), Bool(distance_only), ref extra @ ..] => {
-                let id = integer(id)?;
-                if id == 0 {
-                    return Some(result);
-                }
-                let generation = integer(generation)?;
-                let metrics = PageMetrics { full_slide, ..Default::default() };
-                let mut screen = Screen { generation, metrics, disabled, distance_only, ..Default::default() };
-                let (push, remove_on_exit) = screen.options(extra, self.main, self.always)?;
-                (self.main, self.always) = (push.main, push.always);
-                if self.stack.gesture.is_some() {
-                    self.decision = None;
-                    self.stack.cancel(self.swipe_plan(stage)?, 0.);
-                }
-                if depth == 0 {
-                    self.first(id, screen);
-                } else if id == self.root {
-                    self.truncate(stage, 1, push.animated);
-                } else {
-                    self.register(id, screen);
-                    let removed = if push.clears || push.primary {
-                        self.stack.order.screens().iter().copied().filter(|&i| i != self.root && i != id).collect()
-                    } else if displayed != id
-                        && displayed != self.root
-                        && (remove_on_exit || self.stack.displayed().metrics.keep_left > 0.)
-                    {
-                        self.stack.order.apply(Command::Drop(displayed));
-                        vec![displayed]
-                    } else {
-                        Vec::new()
-                    };
-                    let outcome = self.stack.order.apply(Command::Push(id, self.root, push));
-                    self.show(stage, id, outcome.style != Style::Pop, outcome.style != Style::None);
-                    for old in removed {
-                        self.forget(old);
-                    }
-                }
-                true
-            }
+            [Text("push"), ref page @ ..] => self.push_screen(stage, self.opening(page, true)?)?,
             [Text("insert"), id, generation, index, ref extra @ ..] if !locked => {
                 let (id, index) = (integer(id)?, integer::<isize>(index)?);
                 let existing = order.contains(&id);
-                let append = index == depth && !existing;
+                let append = index == depth && !existing && (depth == 0 || id != self.root);
                 let interior = !staging
                     && id != self.root
                     && id != displayed
@@ -475,7 +514,13 @@ impl Navigation {
                     return Some(result);
                 }
                 let screen = Screen::page(generation, extra)?.0;
-                if depth == 0 {
+                if id == displayed && self.screens.get(&id).is_some_and(|s| s.generation != screen.generation) {
+                    return Some(result);
+                }
+                if self.detached == Some(id) {
+                    self.detached = None;
+                }
+                if depth == 0 && self.stack.layers().is_empty() {
                     self.first(id, screen);
                 } else {
                     self.stack.order.apply(Command::Insert(id, index));
@@ -486,18 +531,38 @@ impl Navigation {
             [Text("setRoot"), id, generation, ref extra @ ..] if !locked => {
                 let id = integer(id)?;
                 let old = self.root;
+                let displaced = order.first().copied().filter(|&first| first != id);
                 if id == 0 || id == displayed && id != old {
                     return Some(result);
                 }
-                self.register(id, Screen::page(generation, extra)?.0);
+                let (default, extra) = match extra {
+                    [Bool(value), rest @ ..] => (*value, rest),
+                    _ => (false, extra),
+                };
+                let screen = Screen::page(generation, extra)?.0;
+                if default {
+                    self.default_empty = (id, screen.generation);
+                }
+                self.register(id, screen);
+                let showing_root = displayed == old || self.detached.is_some() && depth == 1;
                 self.root = id;
-                self.stack.order.apply(Command::Drop(old));
+                if let Some(first) = displaced {
+                    self.invalidate_questions(first);
+                    self.stack.order.apply(Command::Drop(first));
+                }
                 self.stack.order.apply(Command::Insert(id, 0));
-                if displayed == old {
+                if showing_root {
                     self.show(stage, id, false, false);
                 }
                 if id != old {
                     self.forget(old);
+                }
+                if let Some(first) = displaced.filter(|&first| first != old) {
+                    if first == displayed {
+                        self.detached = Some(first);
+                    } else {
+                        self.forget(first);
+                    }
                 }
                 true
             }
@@ -506,31 +571,54 @@ impl Navigation {
                 self.dirty = true;
                 return Some(Vec::new());
             }
-            [Text("removeFromStack"), id] if !locked => {
+            [Text("removeFromStack" | "removeUntil"), ..] if locked && self.events.is_none() => false,
+            [Text("removeFromStack"), id, ref extra @ ..] => {
+                let up_next = match extra {
+                    [] => true,
+                    [Bool(value)] => *value,
+                    _ => return None,
+                };
                 let id = integer(id)?;
-                let change = self.stack.order.apply(Command::Remove { screen: id, empty: self.root, up_next: true });
+                if id != self.root
+                    && self.stack.order.screens().iter().rev().take(2).any(|&page| page == id)
+                    && let Some(swipe) = self.stack.gesture
+                {
+                    self.decision = None;
+                    self.swipe(stage, swipe.aborted(), false, false, false, &mut Vec::new());
+                }
+                let change = self.stack.order.apply(Command::Remove { screen: id, empty: self.root, up_next });
                 if change.drop_after == 0 {
-                    return Some(result);
+                    if change.show == 0 {
+                        return Some(result);
+                    }
+                    self.removed(id, false);
+                } else if change.show != 0 {
+                    self.stack.order.apply(Command::Drop(id));
                 }
                 if change.show != 0 {
-                    self.stack.order.apply(Command::Drop(id));
                     self.show(stage, change.show, false, false);
                 }
-                self.forget(id);
+                if change.drop_after != 0 {
+                    self.removed(id, true);
+                }
+                if id == self.stack.order.displayed() {
+                    self.detached = Some(id);
+                } else {
+                    self.forget(id);
+                }
                 true
             }
-            [Text("removeUntil"), id] if !locked => {
+            [Text("removeUntil"), id] => {
                 let id = integer::<u64>(id)?;
                 let keep = self.stack.order.screens().iter().position(|&i| i == id).unwrap_or(0) + 1;
-                self.truncate(stage, keep, false);
+                self.truncate(stage, keep, false, true);
                 true
             }
             [Text("removeAll")] => {
                 self.decision = None;
-                self.truncate(stage, 0, false);
+                self.truncate(stage, 0, false, false);
                 true
             }
-            [Text("removeFromStack" | "removeUntil"), _] => false,
             [Text("back"), ref extra @ ..] => {
                 let (options, _) = Screen::default().options(extra, self.main, self.always)?;
                 self.back(stage, options.requested.unwrap_or(Style::Pop), options.animated, false)
@@ -539,7 +627,7 @@ impl Navigation {
                 if nav::target(true, false, 0, false, depth, locked, displayed == self.root) != -2 {
                     return Some(result);
                 }
-                self.truncate(stage, 1, true);
+                self.to_root(stage, true);
                 true
             }
             [Text("key")] => {
@@ -672,17 +760,18 @@ impl Navigation {
         let layers = self.stack.layers();
         let width = surface.viewport.width;
         let mut rows = HeaderRows::default();
-        let height = self.height();
-        let reduced = self.snap_headers || self.reduced || surface.reduces_motion || self.header_duration == 0.;
+        let (height, overflow) = self.heights();
+        let reduced = self.reduced || surface.reduces_motion || self.header_duration == 0.;
         let headers: Vec<_> = self
             .headers
             .iter()
             .map(|h| {
-                let top = if h.leaving { -h.real } else { rows.add(h.height, h.real) };
-                let travel = if reduced || h.leaving { 0. } else { h.entry };
+                let travel = if reduced { 0. } else { h.entry.unwrap_or_default() };
+                let top = if h.leaving { travel - h.real } else { rows.add(h.height, h.real) };
                 [
                     ("slot", Text(&h.name)),
                     ("extent", Double(h.real)),
+                    ("height", Double(h.height)),
                     ("y", Double(top)),
                     ("leaving", Bool(h.leaving)),
                     ("entry", Double(travel)),
@@ -720,36 +809,43 @@ impl Navigation {
                     screen.reserved.is_some(),
                     screen.hosted.is_some(),
                 );
+                let pinned = layer.tied || layer.exposed;
                 let layout = nav::Layout {
                     width,
                     height: surface.viewport.height,
                     host: width,
                     inset: height,
-                    overflow: rows.overflow(),
                     left: layer.metrics.inset_left,
                     requested: layer.metrics.keep_left,
                     show: !self.resized,
                     resize: self.resized,
-                    tied: self.resized && layer.tied,
+                    tied: self.resized && pinned,
                     bar: screen.bar.unwrap_or_default(),
                     ..screen.layout
                 };
                 let frame = layout.frame();
                 let rect = frame.rect;
-                let x = if layer.origin.is_none() && layer.slide == 0. && self.stack.gesture.is_none() && !layer.tied {
+                let x = if layer.origin.is_none() && layer.slide == 0. && self.stack.gesture.is_none() && !pinned {
                     rect.x
                 } else {
                     x
                 };
                 let stage = StageGeometry::new(width);
+                let copy = layer.exposed
+                    && layers.iter().any(|other| {
+                        !other.exposed && (other.screen, other.generation) == (layer.screen, layer.generation)
+                    });
                 Some([
                     ("instance", Input::Int(layer.instance as i64)),
+                    ("copy", Bool(copy)),
                     ("slot", Text(slot)),
                     ("underlay", underlay.as_deref().map_or(Input::Null, Text)),
                     ("width", Double(rect.width)),
                     ("height", Double(rect.height)),
                     ("y", Double(rect.y)),
                     ("behind", Bool(layout.behind)),
+                    ("absorbs", Bool(layout.absorbs && !layout.behind)),
+                    ("tied", Bool(layout.tied)),
                     ("offset", Double(frame.offset)),
                     ("leading", Double(columns.leading)),
                     ("content", Double((rect.width - columns.leading - columns.trailing).max(0.))),
@@ -781,13 +877,14 @@ impl Navigation {
             ("installation", Input::Int(self.installation)),
             ("headers", List(&header_records)),
             ("height", Double(height)),
+            ("overflow", Double(overflow)),
             ("width", Double(width)),
             ("stageHeight", Double(surface.viewport.height)),
             ("headerX", Double(columns.header_x)),
             ("headerWidth", Double(columns.width)),
             ("curve", Text(&self.curve)),
             ("section", Bool(self.section.is_some())),
-            ("reduced", Bool(reduced)),
+            ("reduced", Bool(reduced || self.snap_headers)),
         ];
         work(Event::Set(self.slot, Record(&view)))
     }
@@ -829,7 +926,7 @@ pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>
             tokens: index("tokens")?,
             window: integer(window)?,
             root,
-            default_empty: root,
+            default_empty: (root, screen.generation),
             main: policy.main,
             always: policy.always,
             base: nonnegative(base)?,
@@ -849,15 +946,20 @@ pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>
             curve: "spring".to_owned(),
             serial: live.screen_stack.as_ref().map_or(0, |n| n.serial),
             decision: None,
+            detached: None,
             turns: Turns::default(),
+            events: None,
             reserved: None,
             covered: false,
             dirty: true,
         };
         if let Some(mut old) = live.screen_stack.take() {
+            old.release_previous();
+            old.retire_detached(0);
             for id in old.stack.order.screens().to_vec() {
                 old.forget(id);
             }
+            old.forget(old.root);
             nav.turns = old.turns;
             nav.turns.retain(root, nav.active().generation);
             nav.turns.begin();
@@ -867,6 +969,9 @@ pub(super) fn request(live: &mut LivePage, args: &[Input<'_>]) -> Option<Vec<u8>
     }
     let nav = live.screen_stack.as_mut()?;
     let stage = geometry(live.page.session(), nav, live.surface);
+    if let [Input::Text("action"), rest @ ..] = args {
+        return nav.action(live.surface, stage, rest);
+    }
     nav.handle(live.surface, stage, args)
 }
 
@@ -888,12 +993,15 @@ pub(super) fn render(
     scrolls: &[super::Scroll],
     output: Output,
 ) -> Option<Option<Vec<u8>>> {
+    if nav.deadline().is_some_and(|due| due <= surface.now) {
+        nav.present_waiting(geometry(live.page.session(), nav, surface))?;
+    }
     if surface.reduces_motion != live.surface.reduces_motion {
         if surface.reduces_motion {
             nav.installation += 1;
             nav.headers.retain(|h| !h.leaving);
             for h in &mut nav.headers {
-                h.entry = 0.;
+                h.entry = Some(0.);
             }
         }
         nav.dirty = true;
@@ -901,6 +1009,11 @@ pub(super) fn render(
     if surface.viewport != live.surface.viewport {
         nav.resized = nav.pending.is_none();
         nav.dirty = true;
+    }
+    if nav.pending.is_some()
+        && let Some(events) = nav.events.as_mut()
+    {
+        events.slide_end = surface.now + nav.stack.displayed().slide;
     }
     if let Some((change, incoming, outgoing)) = nav.pending.take()
         && surface.viewport.width != live.surface.viewport.width
@@ -916,20 +1029,42 @@ pub(super) fn render(
         }
         nav.reconcile(surface.viewport.width);
     }
+    let height = nav.heights();
+    if nav.headers.iter().any(|h| h.entry.is_none()) {
+        let (reserved, overflow) = height;
+        let (shown, extra) = nav.reserved.unwrap_or_default();
+        let layout = live.page.snapshot().ok()?.layout;
+        let mut rows = HeaderRows::default();
+        for h in &mut nav.headers {
+            if !h.leaving {
+                let top = rows.add(h.height, h.real);
+                h.entry.get_or_insert(top + h.real - reserved - overflow + shown + extra);
+            } else if h.entry.is_none() {
+                h.entry = Some(
+                    live.page
+                        .named_instance(&format!("{}:entry", h.name))
+                        .and_then(|i| layout.element(i as usize))
+                        .map_or(0., |e| -layout.moving_offset_delta(e)[1]),
+                );
+            }
+        }
+    }
     if nav.stack.layers().iter().any(|l| l.origin.is_some()) {
         nav.tell(surface, |seed| perform_frame(live, surface, &[seed], &[], Output::Advance))?;
         nav.stack.seeded();
     }
-    let height = nav.height();
     let animates = nav.header_duration > 0.
         && !nav.snap_headers
         && !nav.headers.is_empty()
         && !nav.reduced
         && !surface.reduces_motion;
     let shown = if animates && (nav.dirty || nav.reserved != Some(height)) {
-        let rows = live.page.named_instance("rows")?;
         let layout = live.page.snapshot().ok()?.layout;
-        layout.implicit_offset_at(layout.element(rows as usize)?, surface.now)[1]
+        let sample = |name| {
+            let id = live.page.named_instance(name)?;
+            Some(layout.implicit_offset_at(layout.element(id as usize)?, surface.now)[1])
+        };
+        (sample("rows")?, sample("overflow")?)
     } else {
         height
     };
@@ -939,20 +1074,20 @@ pub(super) fn render(
             if !h.leaving {
                 return true;
             }
-            let finished = live
-                .page
-                .named_instance(&h.name)
-                .and_then(|i| layout.element(i as usize))
-                .is_none_or(|e| layout.implicit_offset_at(e, surface.now)[1] == -h.real);
+            let finished =
+                live.page.named_instance(&h.name).and_then(|i| layout.element(i as usize)).is_none_or(|e| {
+                    layout.implicit_offset_at(e, surface.now)[1] == h.entry.unwrap_or_default() - h.real
+                });
             nav.dirty |= finished;
             !finished
         });
     }
-    let draw = |nav: &mut Navigation, live: &mut LivePage, shown, events: &[Event<'_>], scrolls: &[_]| {
+    let draw = |nav: &mut Navigation, live: &mut LivePage, shown: (f64, f64), events: &[Event<'_>], scrolls: &[_]| {
+        let reservation = [("height", Input::Double(shown.0)), ("overflow", Input::Double(shown.1))];
         let mut events = std::borrow::Cow::Borrowed(events);
         if nav.reserved != Some(shown) {
             nav.reserved = Some(shown);
-            events.to_mut().push(Event::Set(nav.reservation, Input::Double(shown)));
+            events.to_mut().push(Event::Set(nav.reservation, Input::Record(&reservation)));
         }
         if !nav.dirty && live.surface.right_to_left == surface.right_to_left {
             return perform_frame(live, surface, &events, scrolls, output);
@@ -969,6 +1104,11 @@ pub(super) fn render(
     let rows = layout.element(live.page.named_instance("rows")? as usize)?;
     let tree = &layout.layout.tree;
     let pages = tree.n(rows).laid;
+    if let Some(((id, generation), x)) = nav.events.as_mut().and_then(|e| e.arrival.as_mut())
+        && let Some(i) = nav.stack.layers().iter().position(|l| (l.screen, l.generation) == (*id, *generation))
+    {
+        *x = layout.implicit_offset_at(tree.id(pages, i), surface.now)[0];
+    }
     let mut slides = (0..pages.len()).map(|i| tree.id(pages, i));
     let moving = nav.stack.moving();
     nav.dirty = nav.stack.finish(|| {
@@ -981,7 +1121,9 @@ pub(super) fn render(
     if moving {
         nav.reconcile(surface.viewport.width);
     }
-    let settled = shown != height && !layout.implicit_motion(rows);
+    let settled = shown != height
+        && !layout.implicit_motion(rows)
+        && !layout.implicit_motion(layout.element(live.page.named_instance("overflow")? as usize)?);
     if !layout.implicit_motion(rows) {
         nav.headers.retain(|h| {
             if !h.leaving {
@@ -1004,7 +1146,7 @@ pub(super) fn render(
         frame
     };
     if !nav.stack.moving() {
-        nav.turns.finish(&nav.stack);
+        nav.finish_turn(surface.now);
     }
     Some(frame)
 }

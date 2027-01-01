@@ -24,8 +24,23 @@ pub(crate) fn has_secret_name(session: &Session<'_>, instance: u32) -> Result<bo
     Ok(!name.is_empty())
 }
 
-pub(crate) fn is_secret(session: &Session<'_>, instance: u32) -> Result<bool> {
-    Ok(has_secret_name(session, instance)? || holds(session, instance, key::SECURE)?)
+pub fn is_secret(session: &Session<'_>, instance: u32) -> Result<bool> {
+    Ok(has_secret_name(session, instance)? || is_masked(session, instance)?)
+}
+
+pub(crate) fn is_masked(session: &Session<'_>, instance: u32) -> Result<bool> {
+    holds(session, instance, key::SECURE)
+}
+
+pub fn private_content(name: &str) -> bool {
+    matches!(name, "password" | "newPassword" | "oneTimeCode" | "passcode")
+}
+
+pub(crate) fn is_private(session: &Session<'_>, instance: u32) -> Result<bool> {
+    let is_code = session.instances().get(instance as usize).is_some_and(|node| node.kind == Kind::CodeField as u8);
+    let content = last(properties(session, instance)?, key::CONTENT_TYPE);
+    let content = content.map_or(Ok(String::new()), |p| session.values().text(p.value))?;
+    Ok(is_code || private_content(&content) || is_secret(session, instance)?)
 }
 
 pub fn spoken_field<'a>(session: &'a Session<'_>, page: &'a PageLayout, node: &AccessNode) -> Result<Option<SpokenField<'a>>> {

@@ -333,7 +333,7 @@ pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], r
             *reason = super::Reason::Stale;
             None
         }
-        [Input::List(_), Input::Text("substring"), start, end] if !live.page.types_secret() => {
+        [Input::List(_), Input::Text("substring"), start, end] if !live.page.types_private() => {
             let edit = live.page.field_edit()?;
             let (start, end): (usize, usize) = (integer(start)?, integer(end)?);
             if end < start || start > edit.length() { return None }
@@ -396,7 +396,7 @@ pub(super) fn editing(id: u64, live: &mut super::LivePage, args: &[Input<'_>], r
 
 pub(super) fn seen_units(live: &super::LivePage) -> Option<std::ops::Range<usize>> {
     const MARGIN: usize = 2;
-    if live.page.types_secret() { return None }
+    if live.page.types_private() { return None }
     let length = live.page.field_edit()?.length();
     if length == 0 { return Some(0..0) }
     let Some(host) = TYPING.get() else { return Some(0..length) };
@@ -448,7 +448,7 @@ pub(super) fn mark_field(live: &mut super::LivePage) -> Option<()> {
 pub(super) fn mac_rows(live: &mut super::LivePage) -> Option<Rows> {
     use loom_runtime::controls::field_label::FieldLabel;
     use loom_runtime::display::DisplayLayer;
-    if !live.display_link || live.page.types_secret() { return None }
+    if !live.display_link || live.page.code_caret(None).is_some() { return None }
     let focused = live.page.focused_identity()?;
     let instance = live.page.snapshot().ok()?.layout.mounted_instance(focused)?;
     let frame = live.page.visible_frame(instance, None, Some(0.)).ok()??;
@@ -456,25 +456,52 @@ pub(super) fn mac_rows(live: &mut super::LivePage) -> Option<Rows> {
     let element = snap.layout.element(instance as usize)?;
     let layer = DisplayLayer { instance, element, frame, clip: frame, opacity: 1., ops: 0 };
     let label = FieldLabel::read(snap.layout, snap.session, &layer).ok()??;
-    let text = live.page.field_edit()?.text();
-    measured_rows(&snap, &live.metrics, instance, label.frame, text)
+    if !live.page.types_secret() && loom_runtime::controls::field_capture::protected_ancestor(snap.session, instance as usize) { return None }
+    let typed = if label.hint { "" } else { live.page.field_edit()?.text() };
+    let (shown, end) = if label.hint { ("", 0) } else { (&*label.text, label.suffix.map_or(label.text.len(), |(at, _)| at)) };
+    let start = end.checked_sub(typed.len())?;
+    let units = shown.get(..start)?.encode_utf16().count();
+    let typed = TypedPart { units: units..units + typed.encode_utf16().count(), align: label.align, opens_line: label.lines.is_some_and(|lines| lines.opens_line(shown)) };
+    let area = label.clip();
+    let line = if label.lines.is_some_and(|lines| lines.multiline()) { Frame { height: 0., ..area } } else { area };
+    let rows = measured_rows(&snap, &live.metrics, instance, line, shown, Some(typed))?;
+    Some(Rows { area: Frame { width: area.width + 1., ..area }, ..rows })
 }
 
-pub(super) fn measured_rows(snap: &loom_runtime::page::Snapshot<'_, '_>, metrics: &Measurements, instance: u32, area: Frame, text: &str) -> Option<Rows> {
-    use loom_runtime::controls::{caret_places::{CaretPlaces, Letter}, typing::Row};
-    if loom_runtime::controls::field_capture::protected_ancestor(snap.session, instance as usize) { return None }
+pub(super) struct TypedPart {
+    units: std::ops::Range<usize>,
+    align: loom_runtime::layout::style::Align,
+    opens_line: bool,
+}
+
+impl TypedPart {
+    fn empty_row(&self, unit: usize, area: Frame, y: f64, height: f64) -> loom_runtime::controls::typing::Row {
+        use loom_runtime::{controls::{caret_places::{CaretPlaces, Letter}, typing::Row}, layout::style::Align};
+        let x = match self.align {
+            Align::Center => area.x + area.width / 2.,
+            Align::End => area.x + area.width,
+            _ => area.x,
+        };
+        let place = Letter { start: unit, end: unit, leading: x, trailing: x, rtl: false };
+        Row { units: unit..unit, y, height, places: CaretPlaces::new(&[place], false, false), ..Row::default() }
+    }
+}
+
+pub(super) fn measured_rows(snap: &loom_runtime::page::Snapshot<'_, '_>, metrics: &Measurements, instance: u32, area: Frame, text: &str, typed: Option<TypedPart>) -> Option<Rows> {
+    use loom_runtime::controls::{caret_places::{CaretPlaces, Letter}, field_label::{FieldLines, LINE_BREAKS}, typing::Row};
+    if typed.is_none() && loom_runtime::controls::field_capture::protected_ancestor(snap.session, instance as usize) { return None }
     if text.is_empty() {
-        let line = measured_rows(snap, metrics, instance, area, " ");
-        let (y, height) = line.as_ref().and_then(|line| line.rows.first()).map_or((area.y, area.height), |row| (row.y, row.height));
-        let place = Letter { start: 0, end: 0, leading: area.x, trailing: area.x, rtl: false };
-        let row = Row { y, height, places: CaretPlaces::new(&[place], false, false), ..Row::default() };
+        let typed = typed.unwrap_or(TypedPart { units: 0..0, align: loom_runtime::layout::style::Align::Start, opens_line: false });
+        let empty = |y, height| typed.empty_row(0, area, y, height);
+        let line = measured_rows(snap, metrics, instance, area, " ", Some(TypedPart { units: 0..0, ..typed }));
+        let row = line.as_ref().and_then(|line| line.rows.first()).map_or_else(|| empty(area.y, area.height), |row| empty(row.y, row.height));
         return Some(Rows { rows: vec![row], area });
     }
-    let mut bytes = super::host::text_rows(snap, instance, text, area)?;
+    let mut bytes = super::host::text_rows(snap, instance, text, area, typed.as_ref().map(|typed| typed.align))?;
     metrics.hosted.as_ref()?.asker.ask_with(super::host::TEXT_ROWS, &mut bytes, |reply| packet(reply, |value| {
-        let mut rows = Vec::new();
+        let (mut rows, mut advance) = (Vec::new(), 0.);
         let mut characters = loom_strings::characters(text);
-        let mut unit = 0;
+        let (mut unit, mut byte) = (0, 0);
         for &line in list(value)? {
             let &[at, y, height, positions, ref look @ ..] = list(line)? else { return None };
             let (y, height) = (scalar(y)?, scalar(height)?);
@@ -482,6 +509,7 @@ pub(super) fn measured_rows(snap: &loom_runtime::page::Snapshot<'_, '_>, metrics
                 [] => None,
                 &[ascent, leading, line_height] => {
                     let ascent = scalar(ascent)?;
+                    advance = scalar(line_height)?;
                     let band = crate::find_text::selection_band(y + ascent, scalar(line_height)?, height - ascent, scalar(leading)?);
                     Some([band.y, band.height])
                 }
@@ -489,21 +517,57 @@ pub(super) fn measured_rows(snap: &loom_runtime::page::Snapshot<'_, '_>, metrics
             };
             let first: usize = integer(at)?;
             let xs = list(positions)?;
-            let last = first.checked_add(xs.len().checked_sub(1)?)?;
+            let edges = if typed.is_some() { 2 } else { 1 };
+            let last = first.checked_add((xs.len() / edges).checked_sub(1)?)?;
+            let mut end = last;
             let mut letters = Vec::new();
+            let row_start = byte as u32;
             while unit < last {
                 let start = unit;
-                unit += characters.next()?.encode_utf16().count();
+                let character = characters.next()?;
+                unit += character.encode_utf16().count();
+                byte += character.len();
                 if start < first { continue }
-                let leading = scalar(*xs.get(start - first)?)?;
-                let trailing = scalar(*xs.get(unit - first)?)?;
+                if typed.is_some() && character.ends_with(LINE_BREAKS) {
+                    end = start;
+                    continue;
+                }
+                let leading = scalar(*xs.get(edges * (start - first))?)?;
+                let trailing = scalar(*xs.get(edges * (unit - first) + edges - 1)?)?;
                 letters.push(Letter { start, end: unit, leading, trailing, rtl: leading > trailing });
             }
-            let rtl = letters.first().is_some_and(|l| l.rtl);
-            rows.push(Row { units: first..last, y, height, band, right_to_left: rtl, places: CaretPlaces::new(&letters, rtl, false) });
+            let mut units = first..end;
+            let mut rtl = letters.first().is_some_and(|l| l.rtl);
+            if let Some(TypedPart { units: part, .. }) = &typed {
+                rtl = FieldLines::paragraph_directions(text, std::iter::once(row_start)).next()?;
+                if first > part.end || last < part.start || last == part.start && first < last && !part.is_empty() { continue }
+                units = first.max(part.start)..end.min(part.end);
+                letters.retain(|l| units.start <= l.start && l.end <= units.end);
+                if letters.is_empty() {
+                    let x = scalar(*xs.get(edges * (units.start - first))?)?;
+                    letters.push(Letter { start: units.start, end: units.start, leading: x, trailing: x, rtl: false });
+                }
+                for letter in &mut letters { (letter.start, letter.end) = (letter.start - part.start, letter.end - part.start); }
+                units = units.start - part.start..units.end - part.start;
+            }
+            rows.push(Row { units, y, height, band, right_to_left: rtl, places: CaretPlaces::new(&letters, rtl, false) });
+        }
+        if let Some(typed) = typed.as_ref().filter(|typed| typed.opens_line)
+            && let Some((y, height)) = rows.last().map(|row| (row.y + advance, row.height))
+        {
+            rows.push(typed.empty_row(typed.units.len(), area, y, height));
         }
         Some(Rows { rows, area })
     }))
+}
+
+fn typing_guard(live: &super::LivePage) -> u32 {
+    if live.display_link { live.page.typing_guard() } else { live.page.types_secret().into() }
+}
+
+fn wordless_edit(w: &mut frame::Writer, live: &super::LivePage, caret: u32) -> Option<()> {
+    if !live.display_link { return Some(()) }
+    [0, typing_guard(live), caret, caret, u32::MAX, u32::MAX, 0].into_iter().try_for_each(|number| w.u32(number))
 }
 
 fn field_reply(live: &mut super::LivePage, question: &[Input<'_>], header: Vec<u8>) -> Option<Vec<u8>> {
@@ -523,6 +587,7 @@ fn field_reply(live: &mut super::LivePage, question: &[Input<'_>], header: Vec<u
     if let Some((caret, Frame { x, y, width, height })) = live.page.code_caret(offset) {
         if question.is_empty() {
             w.put(&identity.0.to_le_bytes())?;
+            wordless_edit(&mut w, live, caret as u32)?;
         }
         w.floats(&[x, y, width, height])?;
         w.count(caret)?;
@@ -531,23 +596,15 @@ fn field_reply(live: &mut super::LivePage, question: &[Input<'_>], header: Vec<u
     if let Some(Frame { x, y, width, height }) = live.page.entry_frame() {
         if question.is_empty() {
             w.put(&identity.0.to_le_bytes())?;
-        }
-        if question.is_empty() && live.display_link {
-            for number in [0, 0, 0, 0, u32::MAX, u32::MAX, 0] {
-                w.u32(number)?;
-            }
+            wordless_edit(&mut w, live, 0)?;
         }
         w.floats(&[x, y, width, height])?;
         return Some(w.0);
     }
     if question.is_empty() && let Some(Frame { x, y, width, height }) = live.page.time_frame() {
         w.put(&identity.0.to_le_bytes())?;
-        if live.display_link {
-            for number in [0, 0, 0, 0, u32::MAX, u32::MAX, 0] {
-                w.u32(number)?;
-            }
-            w.floats(&[x, y, width, height])?;
-        }
+        wordless_edit(&mut w, live, 0)?;
+        if live.display_link { w.floats(&[x, y, width, height])? }
         return Some(w.0);
     }
     if question.is_empty() {
@@ -572,7 +629,7 @@ fn field_reply(live: &mut super::LivePage, question: &[Input<'_>], header: Vec<u
             w.put(&identity.0.to_le_bytes())?;
             w.count(text.len())?;
             w.put(text.as_bytes())?;
-            w.u32(u32::from(secret))?;
+            w.u32(typing_guard(live))?;
             for number in [edit.anchor() as u32, edit.caret() as u32, marked[0], marked[1], undo.unwrap_or_else(|| edit.undo_depth()) as u32] {
                 w.u32(number)?;
             }
@@ -714,9 +771,10 @@ fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, r
     track_editor(live);
     if report {
         live.page.perform_entry_reports(&outcome, surface, &mut live.metrics).ok()?;
+        if live.display_link { live.page.submit_fields(&mut outcome, surface, &mut live.metrics).ok()?; }
         let tells_time = live.page.host_holds_focus();
         outcome.reports.retain(|(at, report)| match report {
-            Report::Finished(_) => true,
+            Report::Finished(_) | Report::Secret(..) => true,
             Report::Submit(_) => live.page.secret_name(*at).is_some(),
             Report::Time(_) => tells_time,
             _ => false,
@@ -764,11 +822,13 @@ fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, r
                 Report::Entry(Action::Focus(_)) => 2,
                 Report::Code(..) => 3,
                 Report::Remove => 4,
+                Report::Secret(..) => 5,
                 _ => 0,
             })?;
             match report {
                 Report::Time(time) => time.with_record(|value| library::input(&mut w, value))?,
                 Report::Submit(text) | Report::Finished(text) => library::input(&mut w, Input::Text(&text))?,
+                Report::Secret(name, text) => library::input(&mut w, Input::Record(&[("name", Input::Text(&name)), ("text", Input::Text(&text))]))?,
                 Report::Remove => library::input(&mut w, Input::Null)?,
                 Report::Code(code, kind) => library::input(&mut w, Input::Record(&[("code", Input::Text(&code)), ("kind", Input::Text(kind))]))?,
                 Report::Entry(action) => action.with_record(|value| library::input(&mut w, value)).unwrap_or_else(|| w.byte(0))?,
@@ -1937,6 +1997,14 @@ pub(super) fn act_on_page(id: u64, revision: u64, row: u32, action: u32, data: O
 pub(crate) mod tests {
     mod field_affix {
         include!("field_affix_tests.rs");
+    }
+
+    mod field_limit_event {
+        include!("field_limit_event_tests.rs");
+    }
+
+    mod field_submit_key {
+        include!("field_submit_key_tests.rs");
     }
 
     mod field_spoken {
@@ -4218,7 +4286,7 @@ pub(crate) mod tests {
     #[test]
     fn hosted_field_limits_paste_at_a_character_boundary() {
         let id = open(r#"state name = ""
-            TextField("Name", text: $name).limit(2)"#);
+            TextField("Name", text: $name).limit(7)"#);
         type_field(id, Typed::Focus(Some(0), None));
         type_field(id, Typed::Text("e"));
         type_field(id, Typed::Paste("\u{301}👩‍👧z"));
@@ -4285,8 +4353,8 @@ pub(crate) mod tests {
             (
                 "a part",
                 &[Typed::Select([1, 3]), Typed::Text("xyz")],
-                "axydef",
-                3,
+                "axyzde",
+                4,
             ),
             ("composition", &[all, marked, Typed::Unmark], "uvwxyz", 6),
             ("at the end", &[Typed::Text("g")], "abcdef", 6),
@@ -4319,13 +4387,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_field_within_its_limit_cuts_what_was_typed_and_keeps_whole_characters() {
+    fn a_field_over_its_limit_cuts_the_end_and_keeps_whole_characters() {
         for (limit, own, at, typed, text, caret) in [
             (4, "", 0, "123456", "1234", 4),
-            (4, "234", 0, "19", "1234", 1),
+            (4, "234", 0, "19", "1923", 2),
             (3, "ab", 2, "cd", "abc", 3),
             (2, "", 0, "ab👩‍👩‍👧", "ab", 2),
-            (3, "yz", 0, "👍🏽x", "👍🏽yz", 4),
+            (6, "yz", 0, "👍🏽x", "👍🏽xy", 5),
         ] {
             let inputs = [Typed::Select([at, at]), Typed::Text(typed)];
             assert_eq!(
@@ -4337,7 +4405,7 @@ pub(crate) mod tests {
         let all = [Typed::Select([0, 99]), Typed::Text("👍🏽👍🏽👍🏽x")];
         assert_eq!(
             typed_over("👩‍👩‍👧be\u{301}", ".limit(2)", &all),
-            ("👍🏽👍🏽👍🏽".into(), 12)
+            ("👍🏽👍🏽".into(), 8)
         );
     }
 
@@ -7611,8 +7679,8 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(drop_text(id, "a\nb", 0., 85.));
         assert_eq!(edited(id), Some(("a b".into(), 0..3)));
         assert!(!drop_text(id, "", 0., 20.));
-        assert!(!drop_text(id, "more", 0., 55.));
-        assert_eq!(edited(id), Some(("a b".into(), 0..3)));
+        assert!(drop_text(id, "more", 0., 55.));
+        assert_eq!((state(1).as_str(), edited(id)), ("moretw", Some(("moretw".into(), 0..4))));
         assert!(crate::free(id));
     }
 
@@ -8411,6 +8479,111 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(marks(), None);
         assert!(handle.lock().unwrap().as_ref().unwrap().spelling.is_empty());
         assert!(crate::free(checker.id));
+        assert!(crate::free(id));
+    }
+
+    fn hear(id: u64, revision: i64, focused: bool, answer: Option<(u64, &[i64])>) -> (bool, Option<(u64, usize, String)>) {
+        let ends: Vec<_> = answer.map_or_else(Vec::new, |(_, ends)| ends.iter().map(|&end| Input::Int(end)).collect());
+        let mut request = vec![Input::Text("pageSpell"), Input::Null, Input::Int(revision), Input::Bool(focused)];
+        if let Some((stamp, _)) = answer {
+            request.extend([Input::Int(stamp as i64), Input::List(&ends)]);
+        }
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        let reply = crate::page::queries::answer(id, live, &request, &mut crate::page::Reason::Unavailable).unwrap();
+        let asks = reply.len() > 1;
+        (reply[0] == 1, asks.then(|| {
+            let number = |at: usize| u64::from_le_bytes(reply[at..at + 8].try_into().unwrap());
+            (number(1), number(9) as usize, String::from_utf8(reply[21..].to_vec()).unwrap())
+        }))
+    }
+
+    fn marked(id: u64) -> Vec<std::ops::Range<usize>> {
+        let identity = find::<PageHandle>(id).unwrap().lock().unwrap().as_mut().unwrap().page.focused_identity();
+        let Some(identity) = identity else { return Vec::new() };
+        crate::with_page_snapshot(id, |s| {
+            let at = s.layout.mounted_instance(identity)?;
+            Some(s.layout.misspelled(s.layout.element(at as usize)?).map_or_else(Vec::new, |field| field.marks.clone()))
+        }).flatten().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_host_checker_hears_only_what_changed_and_an_old_answer_is_dropped() {
+        install_field_host();
+        let id = hosted("state name = \"\"\nTextField(\"Name\", text: $name).lineLimit(9).frame(width: 300, height: 200)");
+        assert_eq!(hear(id, 0, true, None), (false, None));
+        type_field(id, Typed::Focus(Some(0), None));
+        assert_eq!(hear(id, 0, true, None), (false, None));
+        type_field(id, Typed::Paste("first line\nhello wrold "));
+        let (_, asked) = hear(id, 0, true, None);
+        let (stamp, start, text) = asked.unwrap();
+        assert_eq!((start, text.as_str()), (0, "first line\nhello wrold "));
+        assert_eq!(hear(id, 0, true, Some((stamp, &[17, 22]))), (true, None));
+        assert_eq!(marked(id), [17..22]);
+        assert_eq!(hear(id, 0, true, None), (false, None));
+        type_field(id, Typed::Text("x"));
+        let (stamp, start, text) = hear(id, 0, true, None).1.unwrap();
+        assert_eq!((start, text.as_str()), (23, "x"));
+        assert_eq!(hear(id, 0, true, Some((stamp, &[0, 1]))).1, None);
+        assert_eq!(marked(id), [17..22]);
+        type_field(id, Typed::Text(" "));
+        let (stamp, ..) = hear(id, 0, true, None).1.unwrap();
+        type_field(id, Typed::Text("y"));
+        assert_eq!(hear(id, 0, true, Some((stamp, &[0, 1]))).1, None);
+        assert_eq!(marked(id), [17..22]);
+        let (stamp, ..) = hear(id, 0, true, None).1.unwrap();
+        type_field(id, Typed::Marked { text: "z", start: 1, end: 1 });
+        assert_eq!(hear(id, 0, true, Some((stamp, &[0, 1]))).1, None);
+        assert_eq!(hear(id, 0, true, None).1, None);
+        assert_eq!(marked(id), [17..22]);
+        type_field(id, Typed::Unmark);
+        let (stamp, ..) = hear(id, 0, true, None).1.unwrap();
+        type_field(id, Typed::Focus(None, None));
+        hear(id, 0, false, Some((stamp, &[0, 1])));
+        assert!(hear(id, 0, false, None).1.is_some());
+        assert_eq!(hear(id, 1, false, None).1.unwrap().1, 0);
+        assert!(crate::free(id));
+    }
+
+    fn substring(id: u64) -> Option<Vec<u8>> {
+        let handle = find::<PageHandle>(id).unwrap();
+        let mut guard = handle.lock().unwrap();
+        let live = guard.as_mut().unwrap();
+        super::track_editor(live);
+        let (field, lease) = live.editing;
+        let parts = [Input::Int(id as i64), Input::Int(field?.0 as i64), Input::Int(lease as i64)];
+        let request = [Input::Text("editing"), Input::List(&parts), Input::Text("substring"), Input::Int(0), Input::Int(5)];
+        crate::page::queries::answer(id, live, &request, &mut crate::page::Reason::Unavailable)
+    }
+
+    #[test]
+    fn a_host_checker_never_gets_the_text_of_a_private_field() {
+        install_field_host();
+        for field in [
+            "TextField(\"Name\", text: $name).lineLimit(3).secure(true)",
+            "TextField(\"Name\").lineLimit(3).secretField(\"pin\")",
+            "CodeField(count: 4)",
+            "TextField(\"Name\", text: $name).lineLimit(3).contentType(\"password\")",
+            "TextField(\"Name\", text: $name).lineLimit(3).contentType(\"oneTimeCode\")",
+        ] {
+            let id = hosted(&format!("state name = \"wrold \"\n{field}.frame(width: 200, height: 50)"));
+            type_field(id, Typed::Focus(Some(0), None));
+            type_field(id, Typed::Text("1234"));
+            assert_eq!(hear(id, 0, true, None), (false, None), "{field}");
+            assert_eq!(substring(id), None, "{field}");
+            assert!(crate::free(id));
+        }
+        let id = hosted("state hidden = false\nstate name = \"\"\nTextField(\"Name\", text: $name).lineLimit(3).secure(hidden).frame(width: 200, height: 50)");
+        type_field(id, Typed::Focus(Some(0), None));
+        type_field(id, Typed::Paste("hello wrold "));
+        let (stamp, ..) = hear(id, 0, true, None).1.unwrap();
+        hear(id, 0, true, Some((stamp, &[6, 11])));
+        assert_eq!(marked(id), [6..11]);
+        update_first_slot(id, Input::Bool(true));
+        assert_eq!(hear(id, 1, true, None).1, None);
+        assert_eq!(marked(id), []);
+        assert!(find::<PageHandle>(id).unwrap().lock().unwrap().as_ref().unwrap().spelling.is_empty());
         assert!(crate::free(id));
     }
 

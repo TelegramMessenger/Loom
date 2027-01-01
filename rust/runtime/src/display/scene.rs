@@ -524,7 +524,16 @@ impl Scene {
             page.effects.get(&view.element).and_then(|fx| fx.shader())
                 .is_some_and(|shader| shader.is_effect() == clock.frames.is_some())
         });
-        self.named_clocks.retain(|name, _| self.clocks.iter().any(|clock| clock.shared.as_ref() == Some(name)));
+        if self.named_clocks.len() > 2 {
+            let live: std::collections::HashSet<&str> = self
+                .clocks
+                .iter()
+                .filter_map(|clock| clock.shared.as_deref())
+                .collect();
+            self.named_clocks.retain(|name, _| live.contains(name.as_ref()));
+        } else if !self.named_clocks.is_empty() {
+            self.named_clocks.retain(|name, _| self.clocks.iter().any(|clock| clock.shared.as_ref() == Some(name)));
+        }
     }
 
     pub fn effect_clock_count(&self) -> usize {
@@ -723,11 +732,20 @@ impl Scene {
 
     fn keep_switches(&mut self) {
         let kept = &self.kept_ranges;
+        let sorted = kept.len() >= 8
+            && kept.windows(2).all(|w| w[0].before.checked_add(w[0].count).is_some_and(|end| end <= w[1].before));
         self.toggle_positions.retain(|_, position| {
             if std::mem::take(&mut position.drawn) {
                 return true;
             }
-            let range = kept.iter().find(|range| (range.before..range.before + range.count).contains(&position.command));
+            let range = if sorted {
+                let at = kept.partition_point(|range| range.before <= position.command);
+                at.checked_sub(1)
+                    .and_then(|i| kept.get(i))
+                    .filter(|range| position.command < range.before + range.count)
+            } else {
+                kept.iter().find(|range| (range.before..range.before + range.count).contains(&position.command))
+            };
             position.command = range.map_or(0, |range| position.command - range.before + range.first);
             range.is_some()
         });
@@ -3445,16 +3463,22 @@ impl Traversal<'_> {
         let (kind, own, leaf) = (node.kind, node.frame, node.kids.count == 0);
         let transparent = kind.transparent();
         if has_effects && matches!(kind, Kind::Media | Kind::VStack | Kind::ZStack | Kind::HStack)
-            && !is_alone && !self.native_loops && self.movers.has_motion(e)
+            && !is_alone && !self.native_loops
             && matches!(self, Self::Layout(_)) && scope.pass.includes.is_none()
-            && self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).is_some_and(|motion| motion.scrub.is_none())
+            && self.effects.get(&e).and_then(|fx| fx.motions.as_ref()).is_some_and(|motion| {
+                motion.scrub.is_none() && (self.movers.has_motion(e) || motion.keyframes.as_ref().is_some_and(|keys| keys.carries()))
+            })
         {
             let mut wake = None;
             let frame = if self.paints[e as usize].insets { self.layer(e, own) } else { own };
             let shown = self.moved(e, kind, frame, scope, &mut wake);
-            let start = into.commands.len();
+            let (start, first) = (into.commands.len(), into.playing.len());
             self.compose_layer_slow(e, scope, false, true, PreMoved::Known(shown), into);
             if let Some(wait) = wake {
+                if self.carry_leaves(e, shown, scope, (start, first), into).is_some() {
+                    into.turns_at = Some(into.turns_at.map_or(wait, |at| at.min(wait)));
+                    return;
+                }
                 if wait == FRAME && self.movers.lag == 0. && self.movers.tail == 0.
                     && let Some(stage) = scope.stage()
                     && !self.movers.clocks.above(&self.layout.tree, e)
@@ -3703,7 +3727,36 @@ impl Traversal<'_> {
             now,
             step,
             shade,
+            carrier: None,
         })
+    }
+
+    fn views_in(&self, e: u32) -> usize {
+        self.layout.tree.children(e).iter().map(|&child| if self.layout.tree.n(child).kind.transparent() { self.views_in(child) } else { 1 }).sum()
+    }
+
+    fn carry_leaves(&self, e: u32, shown: Option<Shown>, scope: &Scope<'_>, (start, first): (usize, usize), into: &mut Scene) -> Option<()> {
+        let node = self.layout.tree.n(e);
+        let now = scope.stage().filter(|_| self.movers.lag == 0. && self.movers.tail == 0.)?.time;
+        let motion = self.movers.motions.get(&e).filter(|m| !m.has_running_tracks() && !self.movers.clocks.above(&self.layout.tree, e))?;
+        let track = motion.playing().filter(|t| !t.is_paused() && t.source.carries())?.clone();
+        let (pose, mut at) = match into.commands.get(start)?.step {
+            Step::Group { effect: Effect::Transform(pose), end } if end as usize == into.commands.len() => (pose, start + 1),
+            _ => (Affine::moved(0., 0.), start),
+        };
+        let mut carrier = super::leaf::Carrier { track, rest: shown?.turn.offset, is_mirrored: node.has(bit::MIRRORED) };
+        carrier.rest = carrier.place(carrier.track.progress(now)?);
+        let is_alone = [pose.a, pose.b, pose.c, pose.d] == [1., 0., 0., 1.]
+            && (pose.tx - carrier.rest[0]).abs() < 1e-6 && (pose.ty - carrier.rest[1]).abs() < 1e-6
+            && into.playing.len() - first == self.views_in(e)
+            && into.playing[first..].iter().all(|(from, end, playing)| {
+                std::mem::replace(&mut at, *end) == *from && matches!(playing, Playing::Leaf(leaf) if leaf.carrier.is_none())
+            });
+        if !is_alone || at != into.commands.len() { return None; }
+        for (.., playing) in &mut into.playing[first..] {
+            if let Playing::Leaf(leaf) = playing { Arc::make_mut(leaf).carrier = Some(carrier.clone()); }
+        }
+        Some(())
     }
 
     fn compose_layer_slow(&mut self, e: u32, scope: &Scope<'_>, is_alone: bool, has_effects: bool, pre_moved: PreMoved, into: &mut Scene) {
@@ -4409,6 +4462,9 @@ impl Traversal<'_> {
                     if kind == Kind::Particles && emitter.is_sprite() {
                         pen.open(Effect::Clip(Shell { frame, radii: [0.; 4], smooth: false }));
                     }
+                    if leaf && self.clips_children_with(e, kind, Some(effects)) {
+                        pen.open(Effect::Clip(shell));
+                    }
                     let first = pen.into.commands.len();
                     let wake = flow.emit(base, now, |spark| {
                         if pen.into.commands.len() >= MAX_LAYERS {
@@ -4440,7 +4496,6 @@ impl Traversal<'_> {
                         pen.close(depth);
                         true
                     });
-                    pen.close(emitter_depth);
                     if let Some(wake) = wake && runs && self.movers.loops().is_some() && flow.reaches(frame, clip, base) {
                         let end = pen.into.commands.len();
                         if !pen.unseen && emitter.loops_separately() && (first < end || !self.native_loops && first < MAX_LAYERS) {
@@ -4454,6 +4509,7 @@ impl Traversal<'_> {
                             pen.again(wake);
                         }
                     }
+                    pen.close(emitter_depth);
                     pen.into.emissions.put(view, emission);
                 }
                 let keyframes = effects.motions.as_ref().and_then(|motions| motions.keyframes.as_ref());

@@ -163,6 +163,7 @@ type PublicFrame = ();
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PaintState {
     Current,
+    Changed,
     Text,
     Required,
     Faded(usize),
@@ -1192,7 +1193,7 @@ fn restage_at(window: &mut Window, cx: &mut App, prepared: Option<f64>) {
         PaintState::Current => covered || scene.looks_like(&shown.scene)
             || PENDING.with_borrow(|p| p.feedback) && scene.same_overlay_frame(&shown.scene),
         PaintState::Faded(end) => scene.matches_underlay(&shown.scene, end),
-        PaintState::Required | PaintState::Text => false,
+        PaintState::Changed | PaintState::Required | PaintState::Text => false,
     };
     let same_strip = !unchanged && shown.paint == PaintState::Current && !shown.is_marked
         && shown.is_open() && scene.same_strip(&shown.scene, window);
@@ -1258,13 +1259,13 @@ pub(super) fn replace_picture(id: u32, old: gpui::ImageId, image: &std::sync::Ar
     if !can_play_image(id) { return false; }
     let Some(queued) = NEXT.with(|slot| slot.try_borrow().ok().map(|s| s.clone())) else { return false };
     let Some(mut shown) = queued.or_else(|| SHOWN.with(|slot| slot.try_borrow().ok()?.clone())) else { return false };
-    if !shown.is_open() || shown.paint != PaintState::Current { return false; }
+    if !shown.takes_changes() { return false; }
     let Some((inside, visible)) = shown.scene.replace_picture(old, image, change.unwrap_or_default()) else { return false };
     if visible && !inside && !shown.steps.as_ref().is_some_and(|steps| steps.plays(&shown.scene)) { shown.steps = None; }
     shown.source = None;
     frame_log::count(frame_log::Work::Replaced);
     if (!visible || contact::flight::FLIGHT.get().is_some()) && !NEXT.with_borrow(Option::is_some) {
-        if visible { shown.paint = PaintState::Required; }
+        if visible { shown.paint = PaintState::Changed; }
         SHOWN.set(Some(shown));
     } else {
         NEXT.set(Some(shown));
@@ -1279,7 +1280,7 @@ pub(super) fn received_frames(watching: &[(u64, u64)], delivered: bool, outline:
     let queued = NEXT.with_borrow(Option::is_some);
     let target = if queued { &NEXT } else { &SHOWN };
     let Some(visible) = target.with_borrow_mut(|shown| {
-        let s = shown.as_mut().filter(|s| s.paint == PaintState::Current && s.is_open() && !s.scene.handing_over())?;
+        let s = shown.as_mut().filter(|s| s.takes_changes() && !s.scene.handing_over())?;
         s.scene.received_frames(watching, delivered, outline)
     }) else { return false };
     if visible && !queued && !FOLLOWING.get() && !PENDING.with_borrow_mut(|p| std::mem::replace(&mut p.inline, true)) {
@@ -1293,7 +1294,7 @@ pub(super) fn update_inline(key: u64, data: std::sync::Arc<gpui::RenderImage>) -
     let queued = NEXT.with_borrow(Option::is_some);
     let target = if queued { &NEXT } else { &SHOWN };
     let Some(changed) = target.with_borrow_mut(|shown| {
-        let s = shown.as_mut().filter(|s| s.paint == PaintState::Current && s.is_open() && !s.scene.handing_over())?;
+        let s = shown.as_mut().filter(|s| s.takes_changes() && !s.scene.handing_over())?;
         s.scene.update_inline(key, data, s.scale, queued)
     }) else { return false };
     if !changed { return true; }
@@ -1334,6 +1335,10 @@ fn next_look() -> Option<f64> {
 impl Shown {
     fn is_open(&self) -> bool {
         self.private_page.is_none() && (!self.private_scene || protected_surface())
+    }
+
+    fn takes_changes(&self) -> bool {
+        matches!(self.paint, PaintState::Current | PaintState::Changed) && self.is_open()
     }
 
     fn finish_navigation(&mut self) {
@@ -1381,7 +1386,7 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
     }
     let steps = (!scene.handing_over() && !scene.keeps_overlays()).then(|| shown.steps.clone().filter(|steps| !steps.is_whole()).unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, shown.scale, cx))));
     cx.notify(shown.view);
-    let paint = if shown.paint == PaintState::Required && contact::flight::FLIGHT.get().is_some() { PaintState::Current } else { shown.paint };
+    let paint = if matches!(shown.paint, PaintState::Changed | PaintState::Required) && contact::flight::FLIGHT.get().is_some() { PaintState::Current } else { shown.paint };
     NEXT.set(Some(Shown { scene, steps, paint, ..shown }));
 }
 
@@ -2880,15 +2885,18 @@ pub fn loom_host_run(
     title: char_p::Ref<'_>,
     width: f32,
     height: f32,
+    place_file: char_p::Ref<'_>,
     frame: extern "C" fn(f32, f32, f32, f64),
     mouse: extern "C" fn(u32, f32, f32, u32, u32, u32),
     scroll: extern "C" fn(f32, f32, f32, f32, bool, u32),
     key: extern "C" fn(u32, u32, u32),
 ) -> bool {
-    run(title.to_str().to_owned(), [width, height], Hooks { frame, input: Some(Input { mouse, scroll, key }) })
+    let path = place_file.to_str();
+    let place_file = (!path.is_empty()).then(|| (path.into(), true));
+    run(title.to_str().to_owned(), [width, height], place_file, Hooks { frame, input: Some(Input { mouse, scroll, key }) })
 }
 
-pub(super) fn run(title: String, [width, height]: [f32; 2], hooks: Hooks) -> bool {
+pub(super) fn run(title: String, [width, height]: [f32; 2], place_file: Option<(std::path::PathBuf, bool)>, hooks: Hooks) -> bool {
     HOOKS.set(Some(hooks));
     loom_bridge::set_pointer_capture(super::pointer_lock::host_capture());
     #[cfg(target_os = "windows")]
@@ -2901,6 +2909,9 @@ pub(super) fn run(title: String, [width, height]: [f32; 2], hooks: Hooks) -> boo
         return false;
     };
     text::install_platform(platform.text_system());
+    if let Some((file, report_failure)) = place_file {
+        place::keep_file(file, report_failure);
+    }
     let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
     app.run(move |cx: &mut App| {
         #[cfg(target_os = "windows")]
@@ -2996,6 +3007,7 @@ pub(super) fn run(title: String, [width, height]: [f32; 2], hooks: Hooks) -> boo
     });
     #[cfg(target_os = "linux")]
     super::pasteboard::keep();
+    place::finish_file();
     !REFUSED.get()
 }
 

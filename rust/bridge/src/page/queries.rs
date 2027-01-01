@@ -327,7 +327,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 if snap.revision != *revision as u64 { return None }
                 let instance = integer(*instance)?;
                 let spot = snap.layout.text_spot(snap.session, instance, Point::default()).ok()??;
-                let rows = super::interaction::measured_rows(&snap, &live.metrics, instance, spot.inner, &spot.text)?;
+                let rows = super::interaction::measured_rows(&snap, &live.metrics, instance, spot.inner, &spot.text, None)?;
                 let part = rows.frame(integer(*from)?..integer(*to)?, false);
                 let mut w = Writer(Vec::new());
                 w.floats(&[part.x, part.y, part.width, part.height])?;
@@ -338,6 +338,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             [Input::Text("textMenuAt"), x, y] => return live.text_menu(Point { x: number(*x)?, y: number(*y)? }),
             _ => {}
         }
+    }
+    if let [Input::Text("markText"), way, Input::List(ask)] = request {
+        return live.select_at(*way, ask);
     }
     if let [Input::Text("editing"), args @ ..] = request {
         return super::interaction::editing(id, live, args, reason);
@@ -445,6 +448,27 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         let result = live.spell(&speller, usize::try_from(revision).ok()?, waits, focused, lookup)?;
         let mut w = Writer(Vec::new());
         result.write(&mut w)?;
+        return Some(w.0);
+    }
+    if let [Input::Text("pageSpell"), Input::Null, Input::Int(revision), Input::Bool(focused), ref answer @ ..] = *request {
+        let (stamp, ranges) = match *answer {
+            [] => (None, Vec::new()),
+            [Input::Int(stamp), Input::List(ends)] => {
+                let ends = ends.iter().map(|&end| integer::<usize>(end)).collect::<Option<Vec<_>>>()?;
+                (Some(stamp as u64), ends.as_chunks::<2>().0.iter().map(|&[start, end]| start..end).collect())
+            }
+            _ => return None,
+        };
+        let _fonts = live.library.lend_fonts();
+        let mut host = super::spelling::Checker::Host { answer: stamp.map(|stamp| (stamp, &ranges[..])), asked: None };
+        let changed = live.turn_spelling(usize::try_from(revision).ok()?, focused, &mut host)?.changed;
+        let mut w = Writer(Vec::new());
+        w.byte(changed.into())?;
+        if let super::spelling::Checker::Host { asked: Some(asked), .. } = host {
+            w.u64(asked.stamp)?;
+            w.u64(asked.start as u64)?;
+            w.string(&asked.text)?;
+        }
         return Some(w.0);
     }
     if matches!(request.first(), Some(Input::Text("hitIDs" | "hitRows" | "hitTargets" | "hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap" | "control" | "takesClick" | "tap" | "menu" | "menuText" | "inlineAction" | "concealed" | "fieldAt" | "tokenAt" | "wheelTargets" | "hostTargets" | "horizontalSwipe" | "cursor" | "pointer" | "text"))) {
@@ -758,6 +782,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     wait = wait.min(deadline - now.unwrap_or(live.surface.now));
                 }
             }
+            if live.screen_stack.as_ref().is_some_and(|nav| nav.turning()) { wait = wait.min(1. / 60.); }
             if wait.is_finite() { w.floats(&[wait.max(0.)])?; }
         }
         [Input::Text("chartLegend"), index, time] => {
@@ -2840,6 +2865,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             let [top, bottom] = tree.scroll(e).map_or([0.; 2], |s| [s.inset_top, s.inset_bottom]);
             w.u64(snapshot.session.instances().get(at as usize)?.identity.0)?;
             w.floats(&[offset.x, offset.y, content.width, content.height, size.width, size.height, top, bottom])?;
+            if let Some(goal) = snapshot.layout.scroll_goal(e) { w.floats(&[goal])?; }
         }
         [Input::Text("heldRow"), target, slide] => {
             let at = match target {

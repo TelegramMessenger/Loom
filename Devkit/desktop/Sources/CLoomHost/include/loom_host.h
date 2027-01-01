@@ -165,7 +165,6 @@ float loom_text_ascent(uint32_t id);
 float loom_text_x(uint32_t id, uint32_t line, uint32_t byte);
 LoomTextExtent loom_text_extent(uint32_t id, uint32_t line, uint32_t start, uint32_t end);
 LoomTextGlyph loom_text_glyph(uint32_t id, uint32_t line, uint32_t byte);
-uint32_t loom_text_byte(uint32_t id, uint32_t line, float x);
 uint32_t loom_text_extents(uint32_t id, uint32_t line, uint32_t from, uint32_t to);
 float loom_text_extent_edge(uint32_t id, uint32_t line, uint32_t from, uint32_t to, uint32_t index, bool end);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
@@ -272,6 +271,7 @@ static inline bool loom_panel_copy(uint32_t id, void *_Nonnull data, size_t leng
 void loom_panel_close(uint32_t id);
 
 bool loom_host_run(const char *_Nonnull title, float width, float height,
+                   const char *_Nonnull place_file,
                    void (*_Nonnull frame)(float width, float height, float scale, double time),
                    void (*_Nonnull mouse)(uint32_t kind, float x, float y, uint32_t button, uint32_t clicks, uint32_t modifiers),
                    void (*_Nonnull scroll)(float x, float y, float dx, float dy, bool precise, uint32_t modifiers),

@@ -79,7 +79,7 @@ private extension Face {
 }
 
 extension LoomView: ScreenTextHost {
-    func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { (surface as? Screen).flatMap { openTextMenu($0.text(element, at: local), anywhere: anywhere) } }
+    func opensTextMenu(_ element: Element, at local: CGPoint, anywhere: Bool) -> Bool? { (surface as? Screen).flatMap { openTextMenu($0.text(element, at: local, word: $0.word(in: element, at: local)), anywhere: anywhere) } }
 }
 
 extension Screen {
@@ -90,7 +90,7 @@ extension Screen {
     }
 }
 
-extension Screen: LoomViewSurface {
+extension Screen: LoomWordSurface {
     convenience init(_ request: LoomViewSurfaceRequest) throws {
         try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
                       palette: Palette(request.context.theme), libraries: request.context.libraries, trust: request.trust, fallback: request.environment)
@@ -407,11 +407,17 @@ extension Screen: LoomViewSurface {
         hit(point) { $0.kind == .text }.map { text($0.element, at: $0.local) }
     }
 
-    func text(_ element: Element, at local: CGPoint) -> LoomSurfaceText {
+    public func word(at point: CGPoint) -> NSRange? { hit(point) { $0.kind == .text }.flatMap { word(in: $0.element, at: $0.local) } }
+
+    func word(in element: Element, at local: CGPoint) -> NSRange? {
+        hostedPage?.select(element, at: local, TextSelection.look).map { $0.text.text.units($0.text.range) }
+    }
+
+    func text(_ element: Element, at local: CGPoint, word: NSRange? = nil) -> LoomSurfaceText {
         let placed = type.selectable(element), marks = type.marks(element, at: local, slop: 1), link = marks.first { $0.link != nil && $0.shown > 0 }
         let found = link.flatMap { link in type.links(element).first { $0.target == link.link && $0.frame.insetBy(dx: 0, dy: -1).contains(local) } }
         let range = link.flatMap { $0.start < $0.end ? placed.text.units(placed.span(of: $0)) : nil }
-        return LoomSurfaceText(element, word: placed.text.units(TextSelection.span(placed.text, placed.offset(local, under: true), .word)),
+        return LoomSurfaceText(element, word: word ?? NSRange(location: 0, length: 0),
                                link: link?.link.map { ($0, view(found?.frame ?? placed.area, of: element)) }, linkRange: range,
                                linkHeader: link != nil && range == nil ? found?.text : nil, isConcealed: marks.contains { $0.spoiler && $0.shown == 0 })
     }
@@ -837,10 +843,10 @@ public final class DesktopStage: LoomWindowSystem {
         var isOwed: Bool { answered == nil && request != nil && Loaded.clock - asked < DesktopStage.picturePatience }
         var isShown: Bool { loom_host_page_shows_picture(picture?.id ?? waiting ?? 0) }
         var isLate: Bool { isOwed || answered == turn && picture != nil }
-        let identity: UInt64
+        let identity: UInt64, name: String, content: String
 
-        init(_ source: LoomImageSource, scale: CGFloat, identity: UInt64) {
-            (self.source, self.identity) = (source, identity)
+        init(_ source: LoomImageSource, _ name: String, _ content: String, scale: CGFloat, identity: UInt64) {
+            (self.source, self.name, self.content, self.identity) = (source, name, content, identity)
             self.scale = Double(max(1, scale))
         }
 
@@ -1926,8 +1932,8 @@ public final class DesktopStage: LoomWindowSystem {
 
     private static var identities: UInt64 = 0
 
-    private static func identity(of source: LoomImageSource) -> UInt64 {
-        if let known = stages.live.lazy.flatMap({ $0.loaded.values }).first(where: { $0.source === source }) { return known.identity }
+    private static func identity(of name: String, _ content: String, in source: LoomImageSource) -> UInt64 {
+        if let known = stages.live.lazy.flatMap({ $0.loaded.values }).first(where: { ($0.content == content || $0.name == name) && $0.source === source }) { return known.identity }
         identities += 1
         return identities
     }
@@ -1937,7 +1943,8 @@ public final class DesktopStage: LoomWindowSystem {
         if let known = loaded[number], known.source === source { known.turn = turn; return known }
         let scale = window.backingScaleFactor
         let options = source.appliesTransforms(name) ? LoomImageOptions(contentMode: mode) : LoomImageOptions()
-        let entry = Loaded(source, scale: scale, identity: Self.identity(of: source))
+        let content = source.contentIdentity(name)
+        let entry = Loaded(source, name, content, scale: scale, identity: Self.identity(of: name, content, in: source))
         (entry.turn, loaded[number]) = (turn, entry)
         entry.request = source.loadImage(name, size: size, scale: scale, options: options) { [weak entry] image, animated in
             let show: () -> Void = { entry?.show(image, animated: animated) }

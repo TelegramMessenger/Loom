@@ -558,16 +558,18 @@ impl Stage {
             return part.has_room(area) && !self.layers.reads_item(part.items.start, &area)
                 && !part.rounds.iter().any(|round| round.trims(&area, self.scale));
         }
-        items.iter().all(|item| {
+        let is_cut = |round: &Round| round.finds(items, |item| match &item.shape {
+            Shape::Group(_, area) => round.trims(&layer::whole_pixels(area.intersect(&item.clip), self.scale), self.scale),
+            _ => round.cuts(item, self.scale),
+        });
+        !part.rounds.iter().any(is_cut) && items.iter().all(|item| {
             if let Shape::Group(_, area) = &item.shape {
                 let area = layer::whole_pixels(area.intersect(&item.clip), self.scale);
-                return part.is_particle() && !self.layers.reads_item(part.items.start, &area) && part.has_room(area)
-                    && !part.rounds.iter().any(|round| round.trims(&area, self.scale));
+                return part.is_particle() && !self.layers.reads_item(part.items.start, &area) && part.has_room(area);
             }
             let is_plain = matches!(item.shape, Shape::Quad(..) | Shape::Path(..) | Shape::Image(_) | Shape::Specks(_))
                 || part.is_particle() && matches!(item.shape, Shape::Text(..) | Shape::Shadow(..));
             is_plain && layer::drawn(item).is_none_or(|area| !self.layers.reads_item(part.items.start, &area) && part.has_room(layer::whole_pixels(area, self.scale)))
-                && !part.rounds.iter().any(|round| round.cuts(item, self.scale))
         })
     }
 
@@ -1218,7 +1220,6 @@ impl Scene {
     pub(in crate::desktop) fn received_frames(&mut self, watching: &[(u64, u64)], delivered: bool, outline: bool) -> Option<bool> {
         let frame = self.frame.as_ref()?;
         let mut shown = false;
-        let mut found = false;
         let mut shared = false;
         let mut seen = std::collections::HashSet::new();
         for part in self.parts.iter_mut() {
@@ -1226,16 +1227,16 @@ impl Scene {
             if !watching.contains(&cycle.address()) { continue; }
             if !outline && cycle.restages { return None; }
             if !outline { cycle.notified = true; }
-            found = true;
+            seen.insert(cycle.address());
             if watching.len() > 1 {
-                seen.insert(cycle.address());
                 shared |= delivered && cycle.shared();
             }
             part.due = 0.;
             part.follows = true;
             shown |= !frame.is_behind(&part.items) && part.in_view(frame, self.scroll.as_ref());
         }
-        (found && (watching.len() == 1 || shared || seen.len() == watching.len())).then_some(shown)
+        let is_answered = |at: &(u64, u64)| seen.contains(at) || delivered && crate::desktop::media::frame_pictures::is_settled(at);
+        (shared || watching.iter().all(is_answered)).then_some(shown)
     }
 
     pub(in crate::desktop) fn update_inline(&mut self, key: u64, data: std::sync::Arc<gpui::RenderImage>, scale: f32, queued: bool) -> Option<bool> {
@@ -1364,12 +1365,23 @@ impl Scene {
     }
 
     pub(super) fn next_part(&self, follows: bool) -> Option<f64> {
-        let arc = if follows { None } else { self.next_arc() };
-        let refresh = loom_host_refresh();
-        let next_frame = self.time + refresh;
-        self.visible_parts().filter(|part| part.follows == follows && part.due.is_finite() && !part.suspended())
-            .filter(|part| !part.is_particle() || arc.is_none_or(|at| part.due.max(next_frame) + refresh < at))
-            .map(|part| part.due).reduce(f64::min)
+        let mut next = None;
+        let mut arc = None;
+        for part in self.parts.iter() {
+            if part.follows != follows || !part.due.is_finite() || next.is_some_and(|at| part.due >= at) {
+                continue;
+            }
+            if part.suspended() || !self.shows_part(part) {
+                continue;
+            }
+            if follows || !part.is_particle() || arc.get_or_insert_with(|| self.next_arc()).is_none_or(|at| {
+                let refresh = loom_host_refresh();
+                part.due.max(self.time + refresh) + refresh < at
+            }) {
+                next = Some(part.due);
+            }
+        }
+        next
     }
 
     pub fn next_look(&self) -> Option<f64> {
@@ -1522,6 +1534,40 @@ fn only_a_step_that_changes_a_part_copies_the_list() {
     assert!(scene.parts[0].shown.is_none());
     assert_eq!(played.parts[0].shown.as_ref().unwrap().items().len(), 1);
     reset();
+}
+
+#[test]
+fn each_clock_takes_the_earliest_visible_finite_deadline() {
+    let part = |at: usize, due, follows| Part {
+        number: at as u32,
+        draw: Draw::Replacement,
+        clip: Default::default(),
+        rounds: Vec::new(),
+        room: None,
+        above: Vec::new(),
+        items: at..at + 1,
+        shown: None,
+        wait: 0.,
+        due,
+        follows,
+        sampled: 0.,
+        recorded: 0.,
+    };
+    let mut scene = Scene::of(Frame { hidden: 1, ..Default::default() });
+    scene.parts = vec![
+        part(0, 1., false),
+        part(1, 7., false),
+        part(2, f64::NEG_INFINITY, false),
+        part(3, 4., true),
+        part(4, f64::NAN, true),
+        part(5, 5., false),
+        part(6, 5., false),
+        part(7, 9., false),
+    ].into();
+    assert_eq!(scene.next_part(false), Some(5.));
+    assert_eq!(scene.next_part(true), Some(4.));
+    scene.parts.edit()[3].due = f64::INFINITY;
+    assert_eq!(scene.next_part(true), None);
 }
 
 #[test]
