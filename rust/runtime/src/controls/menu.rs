@@ -196,9 +196,20 @@ pub fn searchable(title: &str) -> String {
     searchable_cow(title).into_owned()
 }
 
+fn plain(letter: &str) -> &str {
+    match letter {
+        "’" => "'",
+        _ => letter,
+    }
+}
+
+fn same(a: &str, b: &str) -> bool {
+    equal(plain(a), plain(b))
+}
+
 fn starts_with(title: &str, query: &str) -> bool {
     let mut letters = characters(title);
-    characters(query).all(|letter| letters.next().is_some_and(|next| equal(next, letter)))
+    characters(query).all(|letter| letters.next().is_some_and(|next| same(next, letter)))
 }
 
 pub struct UnicodeMenuText;
@@ -322,7 +333,7 @@ impl MenuKeyboard {
             return Ok(MenuAction::Shortcut(shortcut));
         }
         if key.flags & COMMAND == 0 {
-            let punctuation = matches!(key.characters, "-" | ".") && !self.query.is_empty();
+            let punctuation = matches!(key.characters, "-" | "." | "'" | "’") && !self.query.is_empty();
             let typed = if punctuation {
                 key.characters
             } else if key.name == "space" && !self.query.is_empty() {
@@ -806,6 +817,36 @@ mod visibility_tests {
         }
         assert_eq!(title_without_emoji("1 hour").as_ref(), "1 hour");
         assert_eq!(title_without_emoji("📁 Folder").as_ref(), " Folder");
+    }
+
+    fn typed(titles: &[&str], keys: &[&str], pause: f64) -> Option<usize> {
+        let rows: Vec<_> = titles.iter().map(|title| item(title, false)).collect();
+        let (mut kb, mut selected) = (MenuKeyboard::new(true), None);
+        for (press, key) in keys.iter().enumerate() {
+            let action = kb.type_text(&UnicodeMenuText, key, press as f64 * pause, &rows, selected);
+            if let Ok(MenuAction::Search(Some(row))) = action {
+                selected = Some(row);
+            }
+        }
+        selected
+    }
+
+    #[test]
+    fn an_apostrophe_inside_a_name_extends_the_search() {
+        let names = ["O'Brien", "O'Connor"];
+        for title in [names, ["O’Brien", "O’Connor"]] {
+            for keys in [&["O'C"][..], &["O", "'", "C"], &["O’C"], &["O", "’", "C"]] {
+                assert_eq!(typed(&title, keys, 0.1), Some(1), "{title:?} {keys:?}");
+            }
+        }
+        assert_eq!(typed(&names, &["O", "'", "'", "C"], 0.1), Some(1));
+        assert_eq!(typed(&names, &["O", "'", "C"], 1.), Some(0));
+        assert_eq!(typed(&names, &["'", "O"], 0.1), Some(0));
+        assert_eq!(typed(&[], &["O", "'"], 0.1), None);
+        assert_eq!(typed(&["Olga", "Oscar"], &["O", "'", "s"], 0.1), Some(1));
+        let mut rows = [item("O'Connor", false), item("O'Connor", false)];
+        rows[0].enabled = false;
+        assert_eq!(UnicodeMenuText.find(&rows, "o’c", true), Ok(Some(1)));
     }
 
 }
