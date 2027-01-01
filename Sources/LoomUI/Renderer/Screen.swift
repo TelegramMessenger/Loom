@@ -616,7 +616,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private(set) weak var hostFocusTarget: Element? { didSet { if let hostFocusTarget { hostFocus?(hostFocusTarget) } } }
     private weak var spoken: Element?
     public func speak(_ element: Element?) { spoken = element }
-    var wantedFocus: (id: String?, selectAll: Bool)?
+    var wantedFocus: (id: String, selectAll: Bool)?
     var wantedShakes: [(id: String, whole: Bool, silent: Bool)] = []
     var leavesRust = false
     public var nested: [String: Screen] = [:]
@@ -2460,11 +2460,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         requestHostFrame(252)
     }
 
-    func focusField(_ id: String?, selectAll: Bool, reveals: Bool = true) -> Bool {
-        guard hasKeyboard(), var target = runtime.request([.string("firstEditor"), .string(id ?? "")], observing: true),
+    func focusField(_ id: String, selectAll: Bool) -> Bool {
+        guard hasKeyboard(), var target = runtime.request([.string("firstEditor"), .string(id)], observing: true),
               let instance = target.integer(8), let found = runtime.projectedElement(instance: instance) else { return false }
-        if reveals { unrevealed = found }
-        if !reveals, !painter.isHosted(found) { return openInput(found, selectAll: selectAll && found.kind != .timePicker, reveals: false) }
+        unrevealed = found
         return focus(found, selectAll: selectAll)
     }
 
