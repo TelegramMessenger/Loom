@@ -318,6 +318,56 @@ fn a_copy_menu_left_open_copies_nothing_once_its_text_may_not_be_copied() {
 }
 
 #[test]
+fn a_protected_text_among_joined_ones_is_never_copied() {
+    let source = |locked: bool| format!(r#"
+        state locked = {locked}
+        VStack(spacing: 0) {{
+            Text("one").selectable("page").frame(width: 300, height: 40)
+            Text("two").selectable("page").frame(width: 300, height: 40).preventsCapture(locked)
+            Text("three").selectable("page").frame(width: 300, height: 40)
+        }}
+    "#);
+    let all = |page: &Page| drag(page, [1., 20.], &[[290., 60.], [290., 100.]], 1, Modifiers::default());
+    let hidden = |asked: Vec<String>| assert!(asked.iter().all(|asked| !asked.contains("two")), "{asked:?}");
+    play(&source(true), [300., 120.], &[
+        &|page| all(page),
+        &|page| {
+            assert!(selected(page).is_some_and(|text| text.starts_with("one") && !text.contains("two")));
+            keys(page, &["ctrl-a", "ctrl-c"]);
+            right(page, [150., 20.]);
+        },
+        &|page| pick(page, "Copy"),
+        &|_| {
+            let asked = asked();
+            assert!(asked.iter().any(|asked| asked.starts_with("copy one")), "{asked:?}");
+            hidden(asked);
+        },
+    ]);
+    play(&source(false), [300., 120.], &[
+        &|page| all(page),
+        &|page| {
+            assert!(asked().iter().any(|asked| asked.contains("two")));
+            assert!(page.set("locked", Input::Bool(true)));
+        },
+        &|page| {
+            assert_eq!(selected(page), None);
+            keys(page, &["ctrl-c"]);
+        },
+        &|_| hidden(asked()),
+    ]);
+    play(&source(false), [300., 120.], &[
+        &|page| all(page),
+        &|page| right(page, [150., 20.]),
+        &|page| {
+            asked();
+            assert!(page.set("locked", Input::Bool(true)));
+        },
+        &|page| pick(page, "Copy"),
+        &|_| assert_eq!(asked(), NOTHING),
+    ]);
+}
+
+#[test]
 fn a_right_click_on_a_link_copies_its_address() {
     let source = r#"
         Text("See [our **full** terms](https://example.com/terms) now").markdown().selectable().frame(width: 300, height: 40).id("text").onLink { emit("link", url) }

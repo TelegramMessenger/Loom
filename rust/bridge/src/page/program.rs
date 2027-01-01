@@ -405,6 +405,10 @@ pub fn act_on_spoken(id: u64, revision: u64, part: u32, request: &[Input<'_>]) -
     lead(id, || told(interaction::act_on_page(id, revision, part, TOLD, Some(Asked::Tree(Input::List(request)))))).is_some()
 }
 
+pub fn selected_identities(id: u64) -> Vec<u64> {
+    with_live(id, |live| Some(live.selected_identities())).unwrap_or_default()
+}
+
 pub fn selected_text(id: u64) -> Option<String> {
     with_live(id, |live| live.selected_string())
 }

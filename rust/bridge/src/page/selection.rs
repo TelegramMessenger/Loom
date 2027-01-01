@@ -578,14 +578,19 @@ pub(super) fn check(selection: &mut Option<Selection>, snap: &Snapshot<'_, '_>, 
 }
 
 impl LivePage {
-    fn guards(&mut self, identity: InstanceId) -> bool {
-        self.surface.forbids_selection || self.surface.guards_private && self.page.keeps_private(identity.0)
+    fn guards(&mut self, selection: &Selection) -> bool {
+        self.surface.forbids_selection
+            || self.surface.guards_private && selection.parts().any(|part| self.page.keeps_private(part.identity.0))
     }
 
     pub(super) fn drop_guarded(&mut self) {
-        if let Some(identity) = self.selection.as_ref().map(|selection| selection.identity) && self.guards(identity) {
-            self.selection = None;
+        if let Some(selection) = self.selection.take() && !self.guards(&selection) {
+            self.selection = Some(selection);
         }
+    }
+
+    pub(super) fn selected_identities(&self) -> Vec<u64> {
+        self.selection.iter().flat_map(Selection::parts).map(|part| part.identity.0).collect()
     }
 
     pub(super) fn selection_menu(&mut self) -> Option<Vec<u8>> {
@@ -1122,7 +1127,7 @@ impl LivePage {
                     if let Some(s) = &mut self.selection && !s.is_empty() && self.page.keeps_selection(index, s.identity) {
                         s.press = None;
                     } else {
-                        self.selection = self.press_text(index, point, clicks, modifiers & SHIFT != 0).filter(|selection| !self.guards(selection.identity));
+                        self.selection = self.press_text(index, point, clicks, modifiers & SHIFT != 0).filter(|selection| !self.guards(selection));
                     }
                     index += 1;
                 }

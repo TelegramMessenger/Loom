@@ -60,7 +60,7 @@ impl Page {
         self.touch(at, modifiers, &[Input::Int(control::CONTEXT_MENU), x, y]);
     }
 
-    fn copy_menu(&self, at: [f64; 2]) -> Option<(bool, (u64, String))> {
+    fn copy_menu(&self, at: [f64; 2]) -> Option<(bool, (Vec<u64>, String))> {
         let [x, y] = point(at);
         let answer = self.ask(&[Input::Text("textMenuAt"), x, y])?;
         let mut answer = Reader(&answer);
@@ -74,7 +74,9 @@ impl Page {
         answer.flag()?;
         let copied = answer.text()?;
         let identity = with_page(self.0.id, |page| Some(page.snapshot().ok()?.session.instances().get(instance as usize)?.identity.0))??;
-        Some((is_link, (identity, if is_link { target } else { copied })))
+        let mut made_of = loom_bridge::selected_identities(self.0.id);
+        made_of.push(identity);
+        Some((is_link, (made_of, if is_link { target } else { copied })))
     }
 
     pub(super) fn open_menu_at_caret(&self) {
@@ -108,7 +110,7 @@ impl Page {
         }
     }
 
-    fn show_menu(&self, at: [f64; 2], offer: EditOffer, copied: Option<(u64, String)>) {
+    fn show_menu(&self, at: [f64; 2], offer: EditOffer, copied: Option<(Vec<u64>, String)>) {
         self.0.hands.copied.replace(copied);
         if !self.0.is_inner && window::open_edit_menu(self.0.id, spot(at), offer) {
             self.changed();
@@ -158,8 +160,8 @@ impl Page {
     fn choose(&self, choice: Option<EditChoice>) {
         const EDITS: u32 = CONTROL | COMMAND;
         let Some(EditChoice { command, .. }) = choice else { return };
-        if matches!(command, EditCommand::Copy | EditCommand::CopyLink) && let Some((identity, text)) = self.0.hands.copied.take() {
-            if with_page(self.0.id, |page| page.keeps_private(identity)) == Some(false) {
+        if matches!(command, EditCommand::Copy | EditCommand::CopyLink) && let Some((made_of, text)) = self.0.hands.copied.take() {
+            if with_page(self.0.id, |page| made_of.iter().all(|&identity| !page.keeps_private(identity))) == Some(true) {
                 self.copy(&text);
             }
             return;
