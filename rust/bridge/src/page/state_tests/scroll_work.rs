@@ -490,12 +490,12 @@ fn rows_moved_by_an_animated_insert_under_a_resting_pointer_hear_their_hover() {
         state over = "-"
         state told = ""
         on go() { withAnimation(0.3) { rows = [-1] + rows } }
-        ScrollView { List(spacing: 0) {
+        List(spacing: 0) {
             for i in rows key i {
                 Rect().frame(width: 300, height: 50).id("r\(i)")
                     .onHover { if hovering { over = "r\(i)"; told = told + "+\(i)" } else { over = "-"; told = told + "-\(i)" } }
             }
-        } }.fillWidth().fillHeight()
+        }.frame(width: 300, height: 300, alignment: .topLeading)
     "#;
     let mut view = View::open(source, 980);
     view.hover(125.);
@@ -510,5 +510,5 @@ fn rows_moved_by_an_animated_insert_under_a_resting_pointer_hear_their_hover() {
         view.render();
     }
     view.rest();
-    assert_eq!(view.told(), "+2-2+1");
+    assert_eq!(view.told(), "+2-2+1", "{:?}", crate::with_page_snapshot(view.page.0, |s| (0..s.session.instances().len()).filter_map(|at| s.layout.element(at)).map(|at| s.layout.shifted_frame(at).y).collect::<Vec<_>>()));
 }
