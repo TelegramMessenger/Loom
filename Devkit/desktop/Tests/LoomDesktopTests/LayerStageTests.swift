@@ -135,7 +135,6 @@ final class LayerStageTests: LayerWindowTestCase {
     }
 
     func testAGrowingMenuPanelIsDrawnSmallerWithRounderCorners() throws {
-        hold(RustHostedPage.isOn, false) { RustHostedPage.isOn = $0 }
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let content = ground(CGRect(x: 0, y: 0, width: 200, height: 100), red), clock = LoomHostMotion.now, start = HeldClock.start
@@ -144,11 +143,13 @@ final class LayerStageTests: LayerWindowTestCase {
         defer { LoomHostMotion.now = clock }
         let panel = LoomMenuPanel(content: content, backdrop: .veil, dark: false, fill: .white, cornerRadius: 9)
         panel.frame.origin = CGPoint(x: 60, y: 60)
-        try show(panel)
+        try openWindow("Menu", with: panel)
+        stage.arrange(in: size, scale: 1, time: start)
         panel.animateShow(anchor: .zero)
         for next in [0.03, 0.1, 0.2, 0.4] {
             time = next
-            draw()
+            stage.arrange(in: size, scale: 1, time: start + time)
+            stage.screen.takeUpdates()
             let shape = LoomMenuBubble.pose(opened: start, closed: nil, at: start + time, still: false, restingRadius: 9, size: panel.bounds.size), scale = Double(shape?.scale ?? 1), radius = Double(shape?.radius ?? 9)
             let top = 160 - 100 * scale, fills = shown("fill").filter { $0["fill"] != nil }, pictures = shown("picture").filter { $0["picture"] != nil }
             let expected: [[String: Double]] = [["x": 60, "y": top, "clipWidth": 200 * scale, "clipHeight": 100 * scale, "scaleX": scale, "scaleY": scale, "radius": radius * scale, "opacity": panel.shownOpacity],
@@ -161,7 +162,6 @@ final class LayerStageTests: LayerWindowTestCase {
     }
 
     func testTheWindowGrowsAMenuAndItsShadowFromThePressedCorner() throws {
-        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
         try staged { back, pass in
             let content = ground(CGRect(x: 0, y: 0, width: 200, height: 100), red)
@@ -170,6 +170,7 @@ final class LayerStageTests: LayerWindowTestCase {
             back.addSubview(panel)
             panel.animateShow(anchor: .zero)
             pass(0.03)
+            XCTAssertTrue(stage.screen.drawsRustPage)
             let growing = try captured()
             let centre = growing.rgb(112, 134), corner = growing.rgb(64, 156)
             XCTAssertGreaterThan(centre.r, centre.g + 40)
@@ -188,7 +189,7 @@ final class LayerStageTests: LayerWindowTestCase {
         defer { SimpleLayer.screenScale = screen }
         for (scale, zoom) in [1, 1.25, 1.5, 2, 3.75].flatMap({ scale in [1, 0.985, 0.9].map { (scale, $0) } }) as [(CGFloat, CGFloat)] {
             SimpleLayer.screenScale = scale
-            let shadow = LoomMenuShadowLayer(radius: 8, opacity: 0.32, drop: 3), host = ground(CGRect(origin: .zero, size: size), .white), panel = CGRect(x: 90, y: 90, width: 220, height: 120)
+            let shadow = LoomMenuShadowLayer(radius: 8, opacity: 0.32, drop: 3), host = ground(CGRect(origin: .zero, size: size), .white), panel = CGRect(x: 90.3, y: 89.4, width: 220, height: 120)
             shadow.update(roundedRect: panel, cornerRadius: 12)
             shadow.setAffineTransform(LoomTransform(scaleX: zoom, y: zoom))
             host.layer?.addSublayer(shadow)
@@ -199,6 +200,8 @@ final class LayerStageTests: LayerWindowTestCase {
             let above = shade(panel.midX, panel.midY - half - 2), below = shade(panel.midX, panel.midY + half + 2)
             XCTAssertLessThan(above, 250)
             XCTAssertLessThan(below, above, "the shadow drops")
+            for x in -45...45 { XCTAssertEqual(shade(panel.midX + CGFloat(x), panel.midY - half - 2), above, "a continuous edge") }
+            XCTAssertGreaterThan(shade(panel.midX, panel.midY - half - 12), above)
         }
     }
 
@@ -1025,7 +1028,6 @@ final class LayerStageTests: LayerWindowTestCase {
     }
 
     func testTheWindowScalesAPopoverShadowWithItsClearCentre() throws {
-        hold(RustHostedPage.isOn, true) { RustHostedPage.isOn = $0 }
         hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
         try staged { back, pass in
             let panel = ground(CGRect(x: 100, y: 70, width: 200, height: 160), .clear)
