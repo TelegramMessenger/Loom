@@ -481,7 +481,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         && time.as_secs_f64() >= live.surface.now
         && (time.as_secs_f64() <= end || matches!(request.first(), Some(Input::Text("rect"))))
     {
-        page.sample_motion(time.as_secs_f64().min(end));
+        page.sample_motion(time.as_secs_f64());
     }
     let mut w = Writer(Vec::new());
     match *request {
