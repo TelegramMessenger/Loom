@@ -337,3 +337,13 @@ fn the_window_hears_a_press_over_a_page_inside_before_it_and_may_take_it_away() 
         assert_eq!((window, heard), (Vec::new(), expected.iter().map(|line| line.to_string()).collect()), "{outer}");
     }
 }
+
+#[test]
+fn a_view_is_dragged_with_the_left_button() {
+    let (heard, _) = run(r#"Rect().frame(width: 200, height: 200).onDrag { emit("drag", ended) }"#, [200., 200.], &[
+        &|page, _| hold(page, 20., 50.),
+        &|page, _| mouse_at(page, 80., 90., true),
+        &|page, _| let_go(page, 80., 90.),
+    ]);
+    assert_eq!(heard, ["drag false", "drag true"]);
+}

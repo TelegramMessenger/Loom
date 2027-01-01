@@ -1,7 +1,7 @@
-use super::{super::{pinch, touch}, Input, Page, Point, input::{LINE, PHASE_CHANGED, PHASE_ENDED, PHASE_NONE, point, touched}};
+use super::{super::{pinch, touch}, Input, Page, Point, input::{LINE, PHASE_CANCELLED, PHASE_CHANGED, PHASE_ENDED, PHASE_NONE, point, touched}};
 use loom_bridge::{Roll, commands::control};
 
-const PHASES: [i64; 4] = [1, PHASE_CHANGED, PHASE_ENDED, 16];
+const PHASES: [i64; 4] = [1, PHASE_CHANGED, PHASE_ENDED, PHASE_CANCELLED];
 const BEGAN: i64 = 1;
 const FINGER_DOWN: u32 = 0;
 

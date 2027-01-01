@@ -25,6 +25,7 @@ const LISTED: [&str; 8] = ["left", "right", "up", "down", "home", "end", "escape
 pub(super) const PHASE_NONE: i64 = 0;
 pub(super) const PHASE_CHANGED: i64 = 4;
 pub(super) const PHASE_ENDED: i64 = 8;
+pub(super) const PHASE_CANCELLED: i64 = 16;
 
 const CONSUMED: u8 = 1;
 const COPIED: u8 = 2;
@@ -101,6 +102,7 @@ pub(super) struct Hands {
     pub(super) keyed: Cell<Option<[f64; 2]>>,
     pub(super) is_pressed: Cell<bool>,
     pub(super) turns: Cell<bool>,
+    sweeps: Cell<bool>,
     looked: Cell<Option<[u64; 2]>>,
     editor: Cell<Option<Editor>>,
     pub(super) selected: Cell<[u32; 2]>,
@@ -148,6 +150,11 @@ pub(super) fn documented(name: &str) -> &str {
         "pagedown" => "pageDown",
         name => name,
     }
+}
+
+fn drag(kind: i64, at: [f64; 2], modifiers: u32) -> [Input<'static>; 5] {
+    let [x, y] = point(at);
+    [Input::Int(kind), x, y, Input::Double(PressTravel::DRAG_THRESHOLD), Input::Int(flags(modifiers))]
 }
 
 pub(super) fn point([x, y]: [f64; 2]) -> [Input<'static>; 2] {
@@ -408,6 +415,9 @@ impl Page {
             Input::Int(control::WHEEL), x, y, dx, dy, phases[0], phases[1], Input::Bool(is_precise), Input::Int(0), Input::Bool(true),
         ];
         self.0.hands.keyed.set(None);
+        if is_precise {
+            self.0.hands.sweeps.set(momentum == PHASE_NONE && phase != PHASE_ENDED && phase != PHASE_CANCELLED);
+        }
         let is_consumed = self.turn(at, modifiers, &[Input::List(&rolls), Input::List(&wheel)]);
         self.0.hands.turns.set(true);
         is_consumed
@@ -556,6 +566,10 @@ impl Page {
                     continue;
                 }
                 Pointer::Leave => {
+                    let is_held = self.0.holder.borrow().sweeping() == Some(page.0.id);
+                    if page.0.hands.sweeps.get() && !is_held && let Some(at) = at {
+                        page.wheel(at, [0.; 2], true, [PHASE_CANCELLED, PHASE_NONE], modifiers);
+                    }
                     page.leave_all(at);
                     continue;
                 }
@@ -593,7 +607,8 @@ impl Page {
         match (kind, button) {
             (0, 1) if hands.is_pressed.get() => {
                 hands.pointer.set(Some(at));
-                self.touch(at, modifiers, &[Input::Int(control::MOVE_PRESS), x, y, Input::Double(PressTravel::DRAG_THRESHOLD)]);
+                let moved = [Input::Int(control::MOVE_PRESS), x, y, Input::Double(PressTravel::DRAG_THRESHOLD)];
+                self.give(at, flags(modifiers), None, &[Input::List(&moved), Input::List(&drag(control::DRAG_MOVE, at, modifiers))]);
                 if hands.editor.get().is_some_and(|editor| editor.typing == Typing::Entry) {
                     self.edit(&[Input::Int(typing::DRAG), x, y, Input::Bool(is_shifted)]);
                 }
@@ -612,7 +627,8 @@ impl Page {
             (1, 0) => {
                 hands.pointer.set(Some(at));
                 hands.is_pressed.set(true);
-                self.touch(at, modifiers, &[Input::Int(control::PRESS), x, y, Input::Int(clicks.into())]);
+                let press = [Input::Int(control::PRESS), x, y, Input::Int(clicks.into())];
+                self.give(at, flags(modifiers), None, &[Input::List(&press), Input::List(&[Input::Int(control::DRAG_BEGIN), x, y])]);
                 match self.closed_search(at) {
                     _ if self.read(|page| page.session.declines_focus()) == Some(true) => (),
                     Some(field) => self.type_row(&[Input::Int(typing::FOCUS), Input::Int(field as i64), Input::Int(0)]),
@@ -621,7 +637,8 @@ impl Page {
             }
             (1, 1) => self.press_menu(at, modifiers),
             (2, 0) if hands.is_pressed.replace(false) => {
-                self.touch(at, modifiers, &[Input::Int(control::RELEASE), x, y, Input::Null, Input::Bool(false), Input::Int(clicks.into())]);
+                let released = [Input::Int(control::RELEASE), x, y, Input::Null, Input::Bool(false), Input::Int(clicks.into())];
+                self.give(at, flags(modifiers), None, &[Input::List(&released), Input::List(&drag(control::DRAG_END, at, modifiers))]);
                 self.publish();
             }
             (3, _) => self.leave(None),
@@ -641,8 +658,7 @@ impl Page {
     }
 
     fn drag_right(&self, kind: i64, at: [f64; 2], modifiers: u32) {
-        let [x, y] = point(at);
-        self.touch(at, modifiers, &[Input::Int(kind), x, y, Input::Double(PressTravel::DRAG_THRESHOLD), Input::Int(flags(modifiers))]);
+        self.touch(at, modifiers, &drag(kind, at, modifiers));
     }
 
     fn play_key(&self, name: &str, modifiers: u32) -> Option<bool> {

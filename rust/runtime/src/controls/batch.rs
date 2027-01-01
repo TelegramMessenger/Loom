@@ -2634,7 +2634,7 @@ impl Controls {
     }
 
     pub(crate) fn holds_wheel_axis(&self, time: f64) -> bool {
-        self.wheel_router.locked(time)
+        self.wheel_router.locked(time) || self.paging.is_paging()
     }
 
     pub fn adjust(&mut self, instance: u32, id: InstanceId, direction: i32) -> Option<Change> {
