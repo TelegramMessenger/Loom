@@ -327,7 +327,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 if snap.revision != *revision as u64 { return None }
                 let instance = integer(*instance)?;
                 let spot = snap.layout.text_spot(snap.session, instance, Point::default()).ok()??;
-                let rows = super::interaction::measured_rows(&snap, &live.metrics, instance, spot.inner, &spot.text)?;
+                let rows = super::interaction::measured_rows(&snap, &live.metrics, instance, spot.inner, &spot.text, None)?;
                 let part = rows.frame(integer(*from)?..integer(*to)?, false);
                 let mut w = Writer(Vec::new());
                 w.floats(&[part.x, part.y, part.width, part.height])?;
@@ -448,6 +448,27 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         let result = live.spell(&speller, usize::try_from(revision).ok()?, waits, focused, lookup)?;
         let mut w = Writer(Vec::new());
         result.write(&mut w)?;
+        return Some(w.0);
+    }
+    if let [Input::Text("pageSpell"), Input::Null, Input::Int(revision), Input::Bool(focused), ref answer @ ..] = *request {
+        let (stamp, ranges) = match *answer {
+            [] => (None, Vec::new()),
+            [Input::Int(stamp), Input::List(ends)] => {
+                let ends = ends.iter().map(|&end| integer::<usize>(end)).collect::<Option<Vec<_>>>()?;
+                (Some(stamp as u64), ends.as_chunks::<2>().0.iter().map(|&[start, end]| start..end).collect())
+            }
+            _ => return None,
+        };
+        let _fonts = live.library.lend_fonts();
+        let mut host = super::spelling::Checker::Host { answer: stamp.map(|stamp| (stamp, &ranges[..])), asked: None };
+        let changed = live.turn_spelling(usize::try_from(revision).ok()?, focused, &mut host)?.changed;
+        let mut w = Writer(Vec::new());
+        w.byte(changed.into())?;
+        if let super::spelling::Checker::Host { asked: Some(asked), .. } = host {
+            w.u64(asked.stamp)?;
+            w.u64(asked.start as u64)?;
+            w.string(&asked.text)?;
+        }
         return Some(w.0);
     }
     if matches!(request.first(), Some(Input::Text("hitIDs" | "hitRows" | "hitTargets" | "hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap" | "control" | "takesClick" | "tap" | "menu" | "menuText" | "inlineAction" | "concealed" | "fieldAt" | "tokenAt" | "wheelTargets" | "hostTargets" | "horizontalSwipe" | "cursor" | "pointer" | "text"))) {

@@ -4221,6 +4221,77 @@ fn a_mark_that_plays_on_its_own_shows_what_a_page_drawn_at_that_moment_shows() {
 }
 
 #[test]
+fn a_view_squeezed_to_nothing_leaves_nothing_that_plays() {
+    use loom_runtime::{display::Step, model::SlotId, page::Page, session::{Event, Input}};
+
+    let light = r##"Circle().fill("#000000").frame(width: 10, height: 10).keyframes(opacity: [1, 0.2], duration: 0.8, repeat: true, autoreverse: true)"##;
+    let sparks = r##"Particles(count: 12, colors: ["#000000"]).frame(width: 40, height: 40).cornerRadius(15).clip()"##;
+    for mark in [light, sparks] {
+        let source = format!(r##"state size = 0.0
+            ZStack(alignment: .topLeading) {{
+                ZStack {{ {mark} }}.scale(size)
+                Rect().fill("#ff0000").frame(width: 30, height: 30)
+                Rect().fill("#0000ff").frame(width: 60, height: 10).margin(top: 45)
+            }}.fillWidth().fillHeight()"##);
+        let bytes = compiled(&source);
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], beat(1.), &mut Room).unwrap();
+        for (size, now) in [(0., 1.2), (1., 1.4), (0., 1.6)] {
+            page.step(&[Event::Set(SlotId(0), Input::Double(size))], &[], beat(now), &mut Room).unwrap();
+            let shot = page.step(&[], &[], beat(now + 0.1), &mut Room).unwrap();
+            let scene = shot.display.drawing().unwrap();
+            let played = (0..scene.commands.len()).filter(|&at| scene.playing_at(at).is_some()).count();
+            assert_eq!(played, size as usize, "{mark} at {size}");
+            let tail = &scene.commands[scene.commands.len() - 2..];
+            assert!(tail.iter().all(|command| matches!(command.step, Step::Fill { .. })), "{mark} at {size}");
+        }
+    }
+}
+
+#[test]
+fn a_sliding_group_hands_its_slide_to_the_shapes_it_holds() {
+    use loom_runtime::display::{Affine, Effect, Playing, Scene, Step};
+    use loom_runtime::page::{Page, Surface};
+
+    let place = |scene: &Scene, at: usize| scene.commands[..=at].iter().enumerate().fold([0.; 2], |[x, y], (from, command)| match command.step {
+        Step::Group { effect: Effect::Transform(Affine { tx, ty, .. }), end } if from < at && at < end as usize => [x + tx, y + ty],
+        _ => [x, y],
+    });
+    let shapes = |scene: &Scene| (0..scene.commands.len()).filter(|&at| matches!(scene.commands[at].step, Step::Fill { .. } | Step::Path { .. })).collect::<Vec<_>>();
+    let source = r##"ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
+            Circle().fill("#ff0000").frame(width: 4, height: 4).margin(leading: 3, top: 8).keyframes(x: [-1.5, 1.5, -1.5], duration: 1.3, repeat: true, curve: "linear")
+            for x in [10, 20] { Rect().fill("#ff0000").frame(width: 4, height: 4).margin(leading: x).keyframes(y: [0, 6, 2], duration: 0.9, repeat: true, autoreverse: true) }
+        }.frame(width: 30, height: 20).keyframes(x: [-1, 7, 0], y: [2, 0, 5], duration: 2, repeat: true, curve: "linear")
+    }.fillWidth().fillHeight()"##;
+    let bytes = compiled(source);
+    for (is_mirrored, start) in [(false, 1.1), (false, 1.7), (true, 1.1), (true, 1.7)] {
+        let surface = |now| Surface { right_to_left: is_mirrored, ..beat(now) };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface(1.), &mut Room).unwrap();
+        let shot = page.step(&[], &[], surface(start), &mut Room).unwrap();
+        let scene = shot.display.drawing().unwrap();
+        assert_eq!((scene.wake, scene.next_wake()), (None, Some(1. / 60.)), "{start}");
+        let marks = shapes(scene).into_iter().map(|at| {
+            let (first, (.., Playing::Leaf(leaf))) = (0..=at).rev().find_map(|from| Some((from, scene.playing_at(from)?))).unwrap() else { panic!() };
+            (leaf.clone(), place(scene, first))
+        }).collect::<Vec<_>>();
+        assert_eq!(marks.len(), 3);
+        for step in 0..90 {
+            let now = start + f64::from(step) / 41.;
+            let shot = page.step(&[], &[], surface(now), &mut Room).unwrap();
+            let scene = shot.display.drawing().unwrap();
+            for ((leaf, ground), at) in marks.iter().zip(shapes(scene)) {
+                let (shown, expected) = (leaf.sample(now - start).unwrap(), place(scene, at));
+                let [x, y] = [0, 1].map(|axis| ground[axis] + shown.offset[axis]);
+                assert!((x - expected[0]).abs() < 1e-9 && (y - expected[1]).abs() < 1e-9, "{now}: {x} {y}, {expected:?}");
+                let (Step::Fill { shell, .. }, reach) = (shown.step, leaf.reach()) else { panic!() };
+                let [left, top] = [shell.frame.x + shown.offset[0] - reach.x, shell.frame.y + shown.offset[1] - reach.y];
+                assert!(left >= -1e-9 && top >= -1e-9 && left + 4. <= reach.width + 1e-9 && top + 4. <= reach.height + 1e-9, "{now}: {left} {top} {reach:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_ring_that_moves_slowly_asks_for_a_frame_only_when_it_has_moved() {
     use loom_runtime::{display::Step, model::SlotId, page::Page, session::{Event, Input}};
 

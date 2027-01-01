@@ -25,8 +25,10 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
     }
     private var held: (work: DispatchWorkItem, point: CGPoint)?, windowPress: CGPoint?, pressesEntry = false, hoverPlace: NSPoint?
     static var switchSecureEntry: (Bool) -> Void = { _ = $0 ? EnableSecureEventInput() : DisableSecureEventInput() }
+    static var readsSensitive: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
     private var guardsTyping = false
     private(set) var holdsSecureEntry = false
+    var secretInputs: [String: (field: LoomSecretField, input: LoomFieldSecretInput)] = [:]
     private var base: LoomTheme, tokens: LoomDocumentTokenState
     package var makeRevealIcon: LoomRevealIconFactory?
     package var allowsRevealDirection: ((CGFloat) -> Bool)?
@@ -336,6 +338,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
             self?.releaseSlots()
             self?.releaseShaders()
             self?.guardTyping(focused: false)
+            self?.secretInputs.values.forEach { $0.field.follow(nil) }
             page?.close()
         }
         if session.dropTargets { registerForDraggedTypes(LoomDropContents.types) } else { unregisterDraggedTypes() }
@@ -531,6 +534,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
             if !asked, !session.hasPendingChanges { break }
         }
         guardTyping()
+        if !secretInputs.isEmpty { followSecretFields() }
         onHostLayout?()
         guard asked else { return }
         asked = false
@@ -816,6 +820,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         }
         session.onPagePresentation?(mounted)
         if mounted && changed && page?.closed == false {
+            checkSpelling()
             if let awaited { revealWhenReady(id: awaited.id, flash: awaited.flash) }
             onUpdate?(LoomMetrics())
         }
@@ -982,6 +987,12 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
         needsLayout = true
     }
 
+    package func setSecretText(_ text: String?, for name: String) {
+        guard !name.isEmpty, self.text.setSecretText(text, for: name) else { return }
+        shaderGeneration &+= 1
+        resourcesChanged()
+    }
+
     package func invalidateMedia(_ matching: (String) -> Bool) {
         let names = slots.mounts.values.compactMap { matching($0.element.style.image) ? LoomApp.Value.string($0.element.style.image) : nil }
         guard !names.isEmpty, session.request([.string("mediaChanged"), .list(names)]) != nil else { return }
@@ -1041,7 +1052,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
             if existing == nil, let input = control as? LoomNativeTextInput {
                 input.onSubmit = { [weak self, weak element] text in
                     guard let self, let element, element.renderObject != nil else { return }
-                    LoomNativeControlChange.submit(text, of: element, in: session, field: nil)
+                    LoomNativeControlChange.submit(text, of: element, in: session, field: secretInputs[element.style.secretField]?.field)
                 }
             }
             made = control
@@ -1214,9 +1225,94 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
                                     linkText: flags & 2 != 0 ? name : nil, selectionRange: range(copied)))
         return true
     }
+    var textChecker = LoomTextKitEditor.systemCheck, spellingGuesses = LoomTextKitEditor.systemGuesses
+    private static let spellDocument = NSSpellChecker.uniqueSpellDocumentTag()
+    private var spellingRevision = 0, spelled = false
+    private func check(_ text: String, _ types: NSTextCheckingTypes) -> [NSTextCheckingResult] {
+        textChecker(text, NSRange(location: 0, length: text.utf16.count), types, Self.spellDocument)
+    }
+    private func checkSpelling(clearing: Bool = false) {
+        guard session.document.has(.textField) else { return }
+        let focused = window?.firstResponder === self && editing != nil
+        guard focused || spelled else { return }
+        let isOn = LoomPageChecking.app?.read().isSpelling == true
+        guard isOn || clearing else { return }
+        spelled = focused
+        var answer: [LoomApp.Value] = []
+        while var reply = session.handle?.observe([.string("pageSpell"), .null, .int(spellingRevision), .bool(focused)] + answer), let changed = reply.byte() {
+            if changed == 1 { needsLayout = true }
+            guard let stamp = reply.integer(8), reply.integer(8) != nil, let text = reply.text() else { return }
+            let found = isOn ? check(text, NSTextCheckingResult.CheckingType.spelling.rawValue) : []
+            answer = [.int(Int(stamp)), .list(found.flatMap { [.int($0.range.location), .int(NSMaxRange($0.range))] })]
+        }
+    }
+    private func shownText(around range: NSRange) -> (start: Int, text: String)? {
+        var actual = NSRange()
+        return attributedSubstring(forProposedRange: range, actualRange: &actual).map { (actual.location, $0.string) }
+    }
+    private func substitute(after typed: String) {
+        guard let switches = LoomPageChecking.app?.read(), let last = typed.unicodeScalars.last else { return }
+        let caret = selectedRange()
+        guard caret.length == 0 else { return }
+        let kinds = LoomTextCheckingSession.SubstitutionKinds(rawValue: Int(LoomTextEditor.typingRequest(0, caret.location, typed, last,
+            switches.isQuotes, switches.isDashes, switches.isCorrection, switches.isReplacement).kinds))
+        let from = max(0, caret.location - 600)
+        guard !kinds.isEmpty, let shown = shownText(around: NSRange(location: from, length: caret.location - from)) else { return }
+        var text = shown.text as NSString
+        let found = check(shown.text, LoomTextKitEditor.checkingTypes(kinds)).compactMap(LoomTextKitEditor.candidate)
+        for change in LoomTextEditor.planSubstitutions(found, caret: text.length, typedLength: (typed as NSString).length) {
+            let rest = text.substring(from: NSMaxRange(change.range))
+            guard send([.int(12), .string(change.replacement + rest), .int(shown.start + change.range.location), .int(shown.start + text.length)], editor: editing?.id) else { return }
+            text = text.replacingCharacters(in: change.range, with: change.replacement) as NSString
+        }
+    }
+    private func spellingItems(at event: NSEvent) -> [NSMenuItem] {
+        guard let window, let id = editing?.id, var bounds = session.handle?.observe([.string("editing"), id, .string("bounds")]),
+              bounds.rect()?.contains(convert(event.locationInWindow, from: nil)) == true else { return [] }
+        guard LoomPageChecking.app?.read().isSpelling == true else { return [] }
+        let index = characterIndex(for: window.convertToScreen(NSRect(origin: event.locationInWindow, size: .zero)).origin)
+        guard index != NSNotFound, let shown = shownText(around: NSRange(location: max(0, index - 600), length: 1200)),
+              let word = check(shown.text, NSTextCheckingResult.CheckingType.spelling.rawValue).map(\.range)
+                .first(where: { $0.location <= index - shown.start && index - shown.start <= NSMaxRange($0) }) else { return [] }
+        let titles = LoomTextEditor.TextCheckingMenuTitles()
+        var menu = TextEditorMenu()
+        (menu.noGuesses, menu.ignoreSpelling, menu.learnSpelling) = (titles.noGuesses, titles.ignoreSpelling, titles.learnSpelling)
+        menu.misspelling = .init(range: NSRange(location: shown.start + word.location, length: word.length), word: (shown.text as NSString).substring(with: word),
+                                 guesses: spellingGuesses(shown.text, word, Self.spellDocument))
+        return menu.spelling.map { LoomTextKitEditor.menuItem($0, target: self) }
+    }
+    @objc private func applySpellingGuess(_ item: NSMenuItem) {
+        guard let choice = item.representedObject as? TextEditorSpellingChoice, let replacement = choice.replacement,
+              shownText(around: choice.range)?.text == choice.word else { return }
+        edit(replacement, choice.range)
+    }
+    private func keep(_ item: NSMenuItem, _ keeping: (String) -> Void) {
+        guard let choice = item.representedObject as? TextEditorSpellingChoice else { return }
+        keeping(choice.word)
+        spellingRevision += 1
+        checkSpelling()
+    }
+    @objc private func ignoreSpelling(_ item: NSMenuItem) { keep(item) { NSSpellChecker.shared.ignoreWord($0, inSpellDocumentWithTag: Self.spellDocument) } }
+    @objc private func learnSpelling(_ item: NSMenuItem) { keep(item) { NSSpellChecker.shared.learnWord($0) } }
+    private func switchItems() -> [NSMenuItem] {
+        guard shownText(around: NSRange(location: 0, length: 0)) != nil, let switches = LoomPageChecking.app?.read() else { return [] }
+        return LoomPageChecking.menu.enumerated().map { index, entry in
+            let item = NSMenuItem(title: LoomTextKitEditor.stockTitle(entry.action, entry.title), action: #selector(toggleChecking(_:)), keyEquivalent: "")
+            (item.target, item.tag, item.state) = (self, index, switches[keyPath: entry.isOn] ? .on : .off)
+            return item
+        } + [.separator()]
+    }
+    @objc private func toggleChecking(_ item: NSMenuItem) {
+        guard var switches = LoomPageChecking.app?.read() else { return }
+        switches[keyPath: LoomPageChecking.menu[item.tag].isOn].toggle()
+        LoomPageChecking.app?.write(switches)
+        spellingRevision += 1
+        checkSpelling(clearing: true)
+    }
     package override func menu(for event: NSEvent) -> NSMenu? {
         guard var reply = session.handle?.observe([.string("selectionMenu")]), let count = reply.count(), count > 0 else { return nil }
         let menu = NSMenu()
+        (spellingItems(at: event) + switchItems()).forEach(menu.addItem)
         for index in 0..<count {
             guard let group = reply.byte(), let label = reply.text(), let action = reply.text() else { return nil }
             if index > 0 && group != 0 { menu.addItem(.separator()) }
@@ -1365,7 +1461,7 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextInp
     }
 
     @discardableResult func send(_ event: [LoomApp.Value], editor: LoomApp.Value? = nil) -> Bool {
-        guard page?.closed == false, var reply = session.input(event, surface: surface, editor: editor),
+        guard page?.closed == false, var reply = session.input(event, surface: surface, editor: editor, telling: secretInputs.isEmpty ? nil : tellSecrets),
               let flags = reply.byte() else { return false }
         needsLayout = true
         guardTyping()
@@ -1397,7 +1493,7 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextInp
         return moved
     }
 
-    private var editing: (id: LoomApp.Value, field: UInt64, body: LoomRustReader)? {
+    var editing: (id: LoomApp.Value, field: UInt64, body: LoomRustReader)? {
         guard page?.closed == false, let handle = session.handle, var reply = handle.observe([.string("editing")]),
               let lease = reply.integer(8), let size = reply.count(), size > 48, let field = reply.integer(8) else { return nil }
         return (.list([handle.id, field, lease].map { .int(Int(truncatingIfNeeded: $0)) }), field, reply)
@@ -1508,7 +1604,8 @@ extension LoomMacPageView: LoomPageView, LoomHorizontalScrollConsumer, NSTextInp
         var input: [LoomApp.Value] = [.int(selected == nil ? 12 : 14), .string(text)]
         if let range = Range(range) { input += [.int(range.lowerBound), .int(range.upperBound)] }
         if let selected, let span = Range(selected) { input += [.int(span.lowerBound), .int(span.upperBound)] }
-        if send(input, editor: id), selected != nil { composition = id }
+        guard send(input, editor: id) else { return }
+        if selected != nil { composition = id } else if range.location == NSNotFound { substitute(after: text) }
     }
     package func insertText(_ string: Any, replacementRange: NSRange) { edit(string, replacementRange) }
     package func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) { edit(string, replacementRange, marking: selectedRange) }
