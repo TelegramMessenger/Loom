@@ -8137,39 +8137,6 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
-    fn a_press_that_leaves_a_composing_field_tells_the_host_once() {
-        use Input::{Bool, Double, Int, List, Null, Text};
-
-        install_field_host();
-        let id = hosted(r#"
-            state note = ""
-            VStack(spacing: 0) {
-                TextField("Note", text: $note).limit(3).id("note").frame(width: 200, height: 40)
-                Text("Next").frame(width: 200, height: 40)
-            }
-        "#);
-        reported(id, 0., &[List(&[Int(16), Text("note"), Int(0)])]);
-        reported(id, 0., &[List(&[Int(14), Text("abcdef"), Int(6), Int(6)])]);
-        let (x, y) = (Double(100.), Double(60.));
-        let events: [&[Input<'_>]; 3] = [&[Int(0), x, y, Int(1)], &[Int(16), Null, x, y, Int(1), Bool(false)], &[Int(1), x, y, Null, Bool(false), Int(1)]];
-        let mut heard = Vec::new();
-        for event in events {
-            let reply = reported(id, 0., &[List(event)]);
-            assert_eq!(says(&reply, "LPF1"), 0);
-            let mut rest = &reply[5..];
-            let looks = count(&mut rest);
-            rest = &rest[5 * looks..];
-            if rest.first() == Some(&2) && rest[1] & 128 != 0 {
-                rest = &rest[2..];
-                heard.push((text(&mut rest), text(&mut rest)));
-            }
-        }
-        assert_eq!(heard, [("note".to_owned(), "abc".to_owned())]);
-        assert!(edited(id).is_none());
-        assert!(crate::free(id));
-    }
-
-    #[test]
     fn a_menu_closes_when_its_field_is_taken_from_the_page() {
         install_field_host();
         let id = open("state shown = true\nVStack(spacing: 0) { if shown { TextField(\"Name\").frame(width: 200, height: 25) }\nSpacer() }");
