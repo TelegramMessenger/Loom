@@ -260,7 +260,7 @@ fn a_text_under_prevents_capture_gives_no_selection_or_menu() {
 
 #[test]
 fn an_inner_page_keeps_its_own_prohibition_frame_after_frame() {
-    let inner = r#"Text("Hello").selectable().frame(width: 300, height: 40)"#;
+    let inner = r#"Text("Hello").frame(width: 300, height: 40).onLink { }"#;
     let bytes = loom_compiler::compile(inner, &Options {
         trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false,
     }).unwrap().document.encoded().unwrap();
@@ -275,14 +275,11 @@ fn an_inner_page_keeps_its_own_prohibition_frame_after_frame() {
                     held.forbid_selection(is_forbidden);
                     inside = Some(held);
                 }
-                1 | 2 => {}
-                3 => left(inside.as_ref().unwrap(), [150., 20.], 2),
+                1 | 2 | 3 => {}
                 4 => {
-                    let inside = inside.as_ref().unwrap();
-                    assert_eq!(selected(inside).is_none(), is_forbidden);
-                    keys(inside, &["ctrl-c"]);
+                    let menu = inside.as_ref().unwrap().ask(&[Input::Text("textMenuAt"), Input::Double(150.), Input::Double(20.)]);
+                    assert_eq!(menu.is_none(), is_forbidden);
                 }
-                5 => assert_eq!(asked().iter().any(|asked| asked.starts_with("copy")), !is_forbidden),
                 _ => return false,
             }
             true
