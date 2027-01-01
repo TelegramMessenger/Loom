@@ -346,7 +346,11 @@ impl MenuKeyboard {
                 let old_len = self.query.len();
                 self.query.push_str(typed);
                 let query = change_case::<false>(&self.query);
-                let repeats = self.submenus && query.split(&*change_case::<false>(typed)).all(str::is_empty);
+                let lower = change_case::<false>(typed);
+                let unit: Vec<_> = characters(&lower).collect();
+                let all: Vec<_> = characters(&query).collect();
+                let repeats = self.submenus
+                    && all.chunks(unit.len()).all(|part| part.len() == unit.len() && part.iter().zip(&unit).all(|(a, b)| same(a, b)));
                 let start = selected.filter(|&row| repeats && row < entries.len()).map_or(0, |row| row + 1);
                 let search = |query: &str| match rules.find(&entries[start..], query, self.submenus) {
                     Ok(None) if start > 0 => rules.find(entries, query, self.submenus),
@@ -864,6 +868,20 @@ mod visibility_tests {
         let mut rows = [item("ΝΙΚΟΣ", false), item("ΝΙΚΟΣ", false)];
         rows[0].enabled = false;
         assert_eq!(UnicodeMenuText.find(&rows, "νικος", true), Ok(Some(1)));
+    }
+
+    #[test]
+    fn the_same_accented_letter_cycles_in_either_unicode_form() {
+        let names = ["Éloise", "Émile", "Éric"];
+        for keys in [["É", "E\u{301}"], ["E\u{301}", "É"], ["é", "E\u{301}"]] {
+            assert_eq!(typed(&names, &keys, 0.1), Some(1), "{keys:?}");
+            assert_eq!(typed(&names, &keys, 1.), Some(1), "{keys:?}");
+        }
+        assert_eq!(typed(&names, &["É", "E\u{301}", "É", "É"], 0.1), Some(0));
+        assert_eq!(typed(&names, &["É", "e"], 0.1), Some(0));
+        assert_eq!(typed(&[], &["É", "E\u{301}"], 0.1), None);
+        assert_eq!(typed(&["Anna", "Alan", "Aaron"], &["a", "a"], 0.1), Some(1));
+        assert_eq!(typed(&["ırmak", "irem", "ilk"], &["i", "ı"], 0.1), Some(1));
     }
 
 }
