@@ -38,6 +38,16 @@ fn mermaid_active_tasks_keep_the_lighter_bar_over_the_section() {
 }
 
 #[test]
+fn drawio_adaptive_paints_keep_their_static_fallbacks() {
+    let exported = r##"<svg viewBox="0 0 82 162"><g transform="translate(0.5,0.5)">
+        <rect x="0" y="0" width="80" height="60" fill="#ffffff" stroke="#000000" pointer-events="all" style="fill: var(--ge-adaptive-bg, #ffffff); stroke: var(--ge-adaptive-fg, #000000);"/></g></svg>"##;
+    let painted = exported
+        .replace("var(--ge-adaptive-bg, #ffffff)", "#ffffff")
+        .replace("var(--ge-adaptive-fg, #000000)", "#000000");
+    assert_eq!(icon(exported), icon(&painted));
+}
+
+#[test]
 fn mermaid_pie_slices_mix_the_series_color_with_the_background() {
     let exported = r#"<svg viewBox="0 0 524 450" style="--_pi1:var(--mermaid-pie1,color-mix(in srgb,var(--_bg) 50%,#e879f9));--_bg:var(--mermaid-background,#ffffff)">
         <g transform="translate(225,225)"><path d="M0,-185A185,185 0 0,1 160.21,92.5L0,0Z" fill="var(--_pi1)"/></g></svg>"#;

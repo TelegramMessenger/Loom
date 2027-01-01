@@ -418,6 +418,15 @@ fn apply_cleaned<'s>(
             }
         }
     }
+    for name in [Name::Fill, Name::Stroke] {
+        if let Some(raw) = out.get(name)
+            && raw.starts_with("var(")
+            && let Some(value) = variable(raw, out)
+            && (value.eq_ignore_ascii_case("none") || color(value, Some(0)).is_some())
+        {
+            out.set(name, value.to_string());
+        }
+    }
 }
 
 pub(crate) fn apply_inline_style<'a>(
