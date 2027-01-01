@@ -687,7 +687,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public convenience init(document: Document, title: String, size: CGSize, state: [String: Value], rightToLeft: Bool = false, palette: Palette? = nil, images: Images? = nil, libraries: LoomLibraries = .standard, trust: LoomTrust = .app, fallback: LoomEnvironment? = nil) throws {
-        let clock = Clock(), environment = try Environment(nil)
+        let clock = Clock(), environment = Environment()
         environment.fallback = fallback
         var parts = Parts(document: document, title: title, size: size, theme: try palette ?? Palette(file: nil, name: "Day"), images: try images ?? Images(icons: nil, media: nil),
                           environment: environment, libraries: clock.install(in: libraries, for: document), clock: clock)
