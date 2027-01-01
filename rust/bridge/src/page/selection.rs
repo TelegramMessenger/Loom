@@ -222,7 +222,7 @@ fn moved(old: &str, new: &str, range: &Range<usize>) -> Option<Range<usize>> {
     new.ends_with(old.get(range.start..)?).then(|| start..start + range.len())
 }
 
-fn without(range: Range<usize>, covered: &[Range<usize>]) -> Vec<Range<usize>> {
+pub(super) fn without(range: Range<usize>, covered: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut shown = vec![range];
     for hidden in covered {
         shown = shown.into_iter().flat_map(|part| {
@@ -677,14 +677,20 @@ impl LivePage {
         if !is_anywhere && target.is_none() && held.is_none() { return None }
         let [chosen, linked] = [&word, &link].map(|range| range.as_ref().and_then(units));
         fn list<'a>(range: &'a Option<[Input<'static>; 2]>) -> Input<'a> { range.as_ref().map_or(Input::Null, |range| Input::List(range)) }
+        let whole = 0..text.len();
+        let kept = std::mem::replace(&mut place.range, whole.clone());
+        let visible = place.shown(&snap, &self.metrics)?;
+        place.range = kept;
+        let covered = visible.iter().fold(vec![whole], |hidden, shown| hidden.into_iter().flat_map(|part| without(part, std::slice::from_ref(shown))).collect());
+        let covered = covered.iter().map(|range| Some(utf16(&text, range.start)?..utf16(&text, range.end)?)).collect::<Option<Vec<_>>>()?;
         let parts = [list(&linked), Input::Null];
         let reply = if let Some(held) = &held {
             super::text_menu::held(held, &self.selected_string()?, link.clone().and_then(|link| text.get(link)), selection_only)?
         } else {
-            super::text_menu::menu(&[
+            super::text_menu::menu_without(&[
                 Input::Text(&text), Input::Bool(is_anywhere), Input::Null, if target.is_some() { Input::List(&parts) } else { Input::Null }, list(&chosen),
                 Input::Bool(selection_only), Input::Bool(false), Input::Bool(false), Input::Bool(is_selectable),
-            ])?
+            ], &covered)?
         };
         if is_selectable && held.is_none() && let Some(range) = if target.is_some() { link } else { word } {
             (place.anchor, place.range) = (range.clone(), range);

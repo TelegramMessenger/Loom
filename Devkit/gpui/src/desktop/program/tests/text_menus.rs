@@ -212,6 +212,34 @@ fn a_secret_text_has_no_copy_menu() {
 }
 
 #[test]
+fn a_copy_menu_leaves_out_what_a_spoiler_still_covers() {
+    let source = r#"
+        Text("seen ||hidden|| words").markdown(.rich).frame(width: 300, height: 40, alignment: .leading).id("text").onLink { }
+    "#;
+    let (word, spoiler, blank) = ([10., 20.], [55., 20.], [290., 20.]);
+    play(source, [300., 40.], &[
+        &|page| right(page, blank),
+        &|page| pick(page, "Copy"),
+        &|page| {
+            assert_eq!(asked(), ["copy seen  words"]);
+            right(page, word);
+        },
+        &|page| pick(page, "Copy"),
+        &|page| {
+            assert_eq!(asked(), ["copy seen"]);
+            left(page, spoiler, 1);
+        },
+        &|page| right(page, blank),
+        &|page| pick(page, "Copy"),
+        &|_| assert_eq!(asked(), ["copy seen hidden words"]),
+    ]);
+    play(r#"Text("||hidden word||").markdown(.rich).frame(width: 200, height: 40).onLink { }"#, [200., 40.], &[
+        &|page| right(page, [5., 20.]),
+        &|page| assert_eq!(rows(page), NOTHING),
+    ]);
+}
+
+#[test]
 fn a_right_click_on_a_link_copies_its_address() {
     let source = r#"
         Text("See [our **full** terms](https://example.com/terms) now").markdown().selectable().frame(width: 300, height: 40).id("text").onLink { emit("link", url) }
