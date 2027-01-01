@@ -428,19 +428,23 @@ fn a_click_and_a_removed_control_end_the_focus() {
 #[test]
 fn tab_goes_on_from_the_place_of_a_removed_control() {
     for (stops, key, expected) in [
-        (3, "tab", "open-b"),
-        (3, "shift+tab", "first"),
-        (5, "tab", "open-c"),
-        (5, "shift+tab", "delete-a"),
-        (7, "tab", "first"),
-        (7, "shift+tab", "delete-b"),
+        (1, "tab", "first"),
+        (1, "shift+tab", "delete-c"),
+        (4, "tab", "open-b"),
+        (4, "shift+tab", "first"),
+        (6, "tab", "open-c"),
+        (6, "shift+tab", "delete-a"),
+        (8, "tab", "hide"),
+        (8, "shift+tab", "delete-b"),
     ] {
         let mut screen = FocusScreen::open(
             r#"
+            state hint = true
             state notice = false
             state rows = ["a", "b", "c"]
             VStack(spacing: 0) {
                 if notice { Text("Deleted") }
+                if hint { Button("Hide") { hint = false }.id("hide") }
                 Button("First") { }.id("first")
                 for row in rows key row {
                     HStack {
