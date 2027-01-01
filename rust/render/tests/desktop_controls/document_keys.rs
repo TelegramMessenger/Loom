@@ -55,8 +55,8 @@ impl Screen {
     }
 
     fn focused(&mut self, id: &str) {
-        let at = self.page.named_instance(id).unwrap() as usize;
-        self.typed(Typed::Focus(Some(at), None));
+        let field = ["draft", "password"].iter().position(|&name| name == id);
+        self.typed(Typed::Focus(field, None));
         self.take();
     }
 
