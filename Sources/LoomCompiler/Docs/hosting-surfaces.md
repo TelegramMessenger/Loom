@@ -20,7 +20,7 @@ For a pre-shaped layout or measurement, pass the same data as document spans: a 
   `.singleLine` for one unadjusted line across newlines, and `.textView` to measure paragraphs alongside editable text. On macOS, `LoomCoreTextBackend.coreLayout` accepts a native base font and ink for platform bindings.
   A native font preserves the layout's immutable selection source. Reuse the layout's lines for display.
 - `TextSystem.shapeSpans(text, font:, color:, theme:, maxWidth:, alignment:, lineLimit:)` shapes the spans into a `LoomHostTextLayout` stamped with `theme.identity`. Colours resolve through the theme: tokens (`"accent"`), hex and `light|dark` pairs.
-- `registry.publish(id, spans:, font:, theme:, maxWidth:, lineLimit:)` uses `shapeSpans` to register a document's span layout (fixed colours unless `fixedColors: false`). It returns its `size` and hosted `spans` without building an attributed string in the host. Empty spans unregister the id.
+- `registry.register(id, layout.withFixedColors())` registers that layout and returns its generation. `LoomHostText.spans(id:, generation:, text:)` makes the value for the document. For an empty text `shapeSpans` returns `nil`, so call `unregister(id)` instead.
 - A run's `weight`, `size`, `italic`, `mono`, `rounded` and `code` change its font, and `strike` strikes it through. `link` collects the link (in the `link` colour unless the run has one), and `emoji` leaves a clear placeholder whose rect goes to the layout's `emojis`.
 - Standard multiline layouts support `quote`, including a header, icon, header link and several styled runs in one block. The document and the host use the same line breaking and quote painter. Other line modes fall back for quotes.
 - Runs with a `background`, `image`, `spoiler`, `underline`, `badge` or `block` return `nil`; pass those spans to the document instead.
@@ -44,7 +44,6 @@ A range takes its glyph rects, a hotspot a rect in the layout's coordinates insi
 Actions are live only under a view with `onTextAction` (the `input` topic). The pointer shows the action's cursor, even over a host `pointerCursor`. A click runs `tap` unless it made a selection, hovering runs `enter` and `exit`, and a right-click runs `menu` with `menuEvent` set.
 Each action is an accessibility link whose press and show-menu run `tap` and `menu`. A host that filters clicks with `allowsHitTest` asks `loomView.textAction(at:)` for the id, payload, frame and cursor under a point.
 Spoilers need no action: `loomView.concealsSpoiler(at:)` tells such a host whether a still concealed spoiler is under a point, and a revealed one is plain text again.
-`layout.withSelectionGeometry(_:)` sets per-line drag and selection paint offsets, such as the inset of a right-to-left line in a quote, without a drawing decoration.
 
 ### Connected text backgrounds and raster images
 

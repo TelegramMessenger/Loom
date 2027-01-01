@@ -1086,7 +1086,13 @@ impl<'doc> Page<'doc> {
         let draws = self.display.drawing().is_none();
         let result = self.session.show(&mut self.layout, host, size)
             .and_then(|_| self.follow_added_tokens(host, size))
-            .and_then(|_| self.navigation.step(&mut self.layout, &mut self.session, host, size, surface.now, draws));
+            .and_then(|_| {
+                if draws && self.layout.is_moving() {
+                    self.advance_scrolls(host, size, Moment { now: surface.now, reduces_motion: true }, None).map(|_| ())
+                } else {
+                    self.navigation.step(&mut self.layout, &mut self.session, host, size, surface.now, draws)
+                }
+            });
         self.layout.host_kept.clear();
         self.layout.free_scroll = None;
         self.layout.previewing_placement = false;
@@ -1814,6 +1820,15 @@ impl<'doc> Page<'doc> {
             .advance(ticket, &self.layout, &mut self.session, current, limit)
     }
 
+    pub fn take_scroll_effects(&mut self) -> Result<bool> {
+        let requests = self.session.take_scrolls()?;
+        let took = !requests.is_empty();
+        for request in requests {
+            self.request_scroll_after(request, None);
+        }
+        Ok(took)
+    }
+
     pub fn request_scroll(&mut self, request: crate::layout::request::ScrollRequest) {
         self.layout.scroll_to(request);
     }
@@ -2077,16 +2092,23 @@ impl<'doc> Page<'doc> {
         self.act_on_told(nodes, row, action, self.surface.now, host)
     }
 
-    pub fn turn_told(&mut self, identity: u64, action: AccessAction, now: f64, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
+    pub fn turn_told(&mut self, identity: u64, action: AccessAction, now: f64, animated: bool, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
         if !now.is_finite() || !matches!(action, AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_)) {
             return Ok(false);
         }
         self.sync_controls()?;
         let nodes = self.access_rows(host, true, self.lists_protected(host))?;
         let Some(row) = nodes.iter().position(|node| {
-            node.role == access::Role::ScrollBar && self.session.instances()[node.instance as usize].identity.0 == identity
+            matches!(node.role, access::Role::ScrollBar | access::Role::ScrollArea)
+                && self.session.instances()[node.instance as usize].identity.0 == identity
         }) else { return Ok(false) };
-        self.act_on_told(nodes, row, action, now, host)
+        let reduced = self.surface.reduces_motion;
+        if !animated {
+            self.surface.reduces_motion = true;
+        }
+        let result = self.act_on_told(nodes, row, action, now, host);
+        self.surface.reduces_motion = reduced;
+        result
     }
 
     pub fn act_on_told(&mut self, nodes: Vec<AccessNode>, row: usize, action: AccessAction, now: f64, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
@@ -2462,8 +2484,8 @@ impl<'doc> Page<'doc> {
                 )
             };
             let performed = match action {
-                _ if node.role == access::Role::ScrollBar => Ok(target.scroll.is_some_and(|position| {
-                    let turns = access::turn(&self.session, &mut self.layout, node.element, position, action);
+                _ if matches!(node.role, access::Role::ScrollBar | access::Role::ScrollArea) => Ok(target.scroll.is_some_and(|position| {
+                    let turns = access::turn(&self.session, &mut self.layout, node.element, position, action, !self.surface.reduces_motion);
                     if turns && !position.horizontal {
                         state.controls.bars.scrolled = Some((self.layout.identity(node.element), self.surface.now));
                     }

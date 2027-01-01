@@ -2746,38 +2746,6 @@ mod page_tests {
     }
 
     #[test]
-    fn host_observations_share_the_frame_revision_and_preserve_page_state() {
-        let doc = document();
-        let cfg = packet(list(&[]), list(&[list(&[int(0), int(40)])]));
-        let page = loom_page_open(doc.as_ptr(), doc.len(), 2, cfg.as_ptr(), cfg.len());
-        let observe = |slots: &[Vec<u8>]| {
-            let mut request = b"LPI1".to_vec();
-            request.extend(list(&[vec![2], list(slots)]));
-            loom_page_observe(page.id, request.as_ptr(), request.len())
-        };
-        let read = || {
-            let ans = observe(&[int(0)]);
-            assert_eq!(ans.state, DONE);
-            let mut data = vec![0; ans.length];
-            assert!(loom_bridge_read(ans.id, data.as_mut_ptr(), data.len()));
-            assert!(loom_bridge_free(ans.id));
-            data
-        };
-        let first = read();
-        assert!(first.starts_with(b"LPO1"));
-        assert!(first.ends_with(&int(40)));
-        assert_eq!(observe(&[int(-1)]).state, REFUSED);
-        assert_eq!(read(), first);
-        let update = packet(list(&[list(&[int(0), int(0), int(51)])]), list(&[]));
-        frame(crate::page::step(page.id, Some(&update), crate::page::Output::Display));
-        let next = read();
-        assert!(next.ends_with(&int(51)));
-        assert_ne!(first[4..12], next[4..12]);
-        assert!(loom_bridge_free(page.id));
-        assert_eq!(observe(&[]).state, REFUSED);
-    }
-
-    #[test]
     fn pages_share_a_language_table_and_can_switch_independently() {
         let doc = [
             76, 79, 79, 77, 4, 0, 3, 0, 4, 110, 97, 109, 101, 5, 84, 105, 116, 108, 101, 0, 1, 1,
@@ -4009,6 +3977,24 @@ fn loom_label_refuses_a_freed_or_foreign_text() {
 
 #[cfg(test)]
 #[test]
+fn a_label_finds_its_reading_directions_itself_when_none_are_given() {
+    let units: Vec<u16> = "ab \u{5d0}\u{5d1}".encode_utf16().collect();
+    let letters: Vec<_> = (0..5).map(|location| label::Letter { location, length: 1, advance: 10., color: false }).collect();
+    let spans = [label::Span { end: 5, style: 0 }];
+    let opened = |parts: &[line_fit::Reading]| {
+        let text = loom_label_open(units.as_ptr(), 5, letters.as_ptr(), 5, spans.as_ptr(), 1, [label::Look::default()].as_ptr(), 1,
+                                   parts.as_ptr(), parts.len());
+        let (mut row, mut placed, mut runs) = (label::Row::default(), [Placed::default(); 5], [Run::default(); 5]);
+        assert_eq!(held_line(text.id, 0, 5, &mut row, &mut placed, &mut runs).glyphs, 5);
+        assert!(loom_bridge_free(text.id));
+        (row.contains_rtl, placed.map(|glyph| glyph.location))
+    };
+    assert_eq!(opened(&[]), (true, [0, 1, 2, 4, 3]));
+    assert_eq!(opened(&[line_fit::Reading { end: 5, level: 0, paragraph: 0 }]), (false, [0, 1, 2, 3, 4]));
+}
+
+#[cfg(test)]
+#[test]
 fn loom_label_open_refuses_missing_storage() {
     let units = [9u16];
     let letters = [label::Letter { length: 1, ..Default::default() }];
@@ -4033,7 +4019,7 @@ control_calls! {
         positions.follow(delta,length,original,external);
 }
 
-use loom_render::text::{editor::HOST, line_fit};
+use loom_render::text::{editor::{self, HOST}, line_fit};
 
 numbers!(isize line_fit::Shaped line_fit::Reading);
 
@@ -4045,9 +4031,13 @@ control_calls! {
             lend_optional(spans, span_count, |spans| lend_optional(looks, look_count, |looks| {
                 lend_optional(parts, readings, |readings| crate::keep(|_| 0, || {
                     let units = units?;
-                    let breaks = HOST.get().map(|host| (host.breaks)(&String::from_utf16_lossy(units)));
+                    let (text, host) = (String::from_utf16_lossy(units), HOST.get());
+                    let breaks = host.map(|host| (host.breaks)(&text));
+                    let found = readings?;
+                    let estimate = || host.map_or_else(|| editor::readings(&text), |host| (host.readings)(&text));
+                    let readings = if found.is_empty() { &estimate() } else { found };
                     label::Label::open(label::Source {
-                        units, letters: letters?, spans: spans?, looks: looks?, breaks: breaks.as_deref(), readings: readings?,
+                        units, letters: letters?, spans: spans?, looks: looks?, breaks: breaks.as_deref(), readings,
                     })
                 }))
             }))

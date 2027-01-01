@@ -30,7 +30,6 @@ pub struct Ask {
 #[derive(Clone, Copy, Default)]
 pub struct Found {
     pub width: f64,
-    pub turned_width: f64,
     pub height: f64,
     pub box_width: f64,
     pub boxes: usize,
@@ -194,6 +193,10 @@ impl LineSource for Typeset<'_> {
         Ok(Piece { line, start: 0, length: 0 })
     }
 
+    fn contains_rtl(&self, piece: &Piece) -> bool {
+        piece.line.contains_rtl()
+    }
+
     fn measure(&self, piece: &Piece) -> Measure {
         Measure {
             start: piece.start,
@@ -243,13 +246,15 @@ pub fn lay(
     if (length <= 0 && !is_page) || !has_room || ask.first < 0 || ask.first > length {
         return None;
     }
+    let mut units = Units { held: [0; WINDOW], first: 0, count: 0 };
+    let prose = ask.prose && ask.first < length && letter_breaks::reads(units.at(given.text, ask.first));
     let mut source = Typeset {
         given,
         length,
         first: ask.first,
         offset: if is_page || options.is_some_and(|options| options.quote) { 0. } else { LINE_OFFSET },
-        units: Units { held: [0; WINDOW], first: 0, count: 0 },
-        prose: ask.prose,
+        units,
+        prose,
         made: Vec::new(),
     };
     let laid = match options {
@@ -286,7 +291,6 @@ fn flowed(
     let has_source = options.quote && laid.source.is_some();
     let found = Found {
         width: laid.flow.width,
-        turned_width: laid.flow.turned_width,
         height: laid.flow.height,
         box_width: laid.flow.box_width,
         boxes: laid.boxes.len(),
