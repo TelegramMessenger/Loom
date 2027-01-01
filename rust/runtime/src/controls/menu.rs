@@ -199,6 +199,7 @@ pub fn searchable(title: &str) -> String {
 fn plain(letter: &str) -> &str {
     match letter {
         "’" => "'",
+        "ς" => "σ",
         _ => letter,
     }
 }
@@ -847,6 +848,22 @@ mod visibility_tests {
         let mut rows = [item("O'Connor", false), item("O'Connor", false)];
         rows[0].enabled = false;
         assert_eq!(UnicodeMenuText.find(&rows, "o’c", true), Ok(Some(1)));
+    }
+
+    #[test]
+    fn a_final_sigma_matches_a_sigma_in_a_menu_search() {
+        let names = ["ΝΙΚΟΛΑ", "ΝΙΚΟΣ"];
+        for keys in [&["ΝΙΚΟΣ"][..], &["νικος"], &["νικοσ"], &["ν", "ι", "κ", "ο", "ς"]] {
+            assert_eq!(typed(&names, keys, 0.1), Some(1), "{keys:?}");
+        }
+        assert_eq!(typed(&["Σοφία", "Σταύρος"], &["ς", "σ"], 0.1), Some(1));
+        assert_eq!(typed(&names, &["ν", "ι", "κ", "ο", "ς"], 1.), Some(0));
+        assert_eq!(typed(&[], &["ς"], 0.1), None);
+        assert_eq!(typed(&["Irmak", "Işık"], &["I", "ş"], 0.1), Some(1));
+        assert_eq!(typed(&["ırmak", "irem"], &["i", "r"], 0.1), Some(1));
+        let mut rows = [item("ΝΙΚΟΣ", false), item("ΝΙΚΟΣ", false)];
+        rows[0].enabled = false;
+        assert_eq!(UnicodeMenuText.find(&rows, "νικος", true), Ok(Some(1)));
     }
 
 }
