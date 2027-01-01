@@ -1617,3 +1617,63 @@ fn what_a_page_waits_for_comes_with_the_frames_it_asks_for() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+#[test]
+fn a_time_that_has_passed_wakes_no_page_again() {
+    use loom_runtime::session::Input::{Bool, Double, Int, List, Null, Text};
+    super::interaction::tests::install_field_host();
+    let rows = |rule: &str, moves: &str| format!(r#"state gone = false
+        ScrollView {{ VStack(spacing: 0) {{ for n in range(60) key n {{ Rect().frame(width: 190, height: 40){rule} }}{moves} }} }}
+            .frame(width: 200, height: 200).id("list").hidden(gone)"#);
+    let across = "state gone = false\nScrollView(.horizontal) { Rect().frame(width: 4000, height: 190) }.frame(width: 200, height: 200).id(\"list\")";
+    let tip = "state gone = false\nRect().frame(width: 200, height: 200).tooltip(\"Word\").hidden(gone)";
+    let effect = r#"import effects
+        state gone = false
+        on ended() {}
+        Rect().frame(width: 200, height: 200).id("seat").onTap { effects.play("frames:a:once", "seat", ["duration": 0.5, "size": 8, "then": "ended"]) }"#;
+    let field = "state gone = false\nstate text = \"abcdefghijklmnopqrstuvwxyz\"\nTextField(\"Name\", text: $text).frame(width: 120, height: 48).hidden(gone)";
+    let press = |x, y| vec![Int(0), Double(x), Double(y), Int(1)];
+    let hover = vec![Int(2), Double(50.), Double(50.), Null, Bool(false)];
+    let pull = |x, y| vec![Int(6), Double(x), Double(y), Double(3.)];
+    let wheel = vec![Int(3), Double(50.), Double(50.), Double(0.), Double(-30.), Int(0), Int(0), Bool(false), Int(0), Bool(true)];
+    let files = [Text("/a.txt")];
+    let drop = vec![Text("drop"), Text("over"), Double(50.), Double(196.), Int(1), List(&files), Text(""), Text("")];
+    let text = vec![vec![Int(16), Int(0), Double(20.), Double(24.), Int(1), Bool(false)], pull(190., 24.)];
+    let live = format!("on liveScroll(phase, y, id, t) {{}}\n{}", rows("", ""));
+    for (name, source, events, hides, asked) in [
+        ("horizontal bar", across.to_owned(), vec![press(190., 196.)], false, 0),
+        ("tooltip", tip.to_owned(), vec![hover.clone()], false, 2),
+        ("tooltip hidden before it shows", tip.to_owned(), vec![hover], true, 0),
+        ("effect", effect.to_owned(), vec![press(50., 50.), vec![Int(1), Double(50.), Double(50.), Null, Bool(false)]], false, 31),
+        ("live scroll", live, vec![wheel], false, 1),
+        ("lifted row", rows("", ".onMove(hold: true) {}"), vec![press(50., 20.)], false, 1),
+        ("row hidden before it lifts", rows("", ".onMove(hold: true) {}"), vec![press(50., 20.)], true, 1),
+        ("files over a hidden list", rows(".onDrop {}", ""), vec![drop], true, 1),
+        ("text over a hidden field", field.to_owned(), text, true, 1),
+        ("bar of a hidden list", rows("", ""), vec![press(196., 190.)], true, 0),
+    ] {
+        let mut stage = Stage::open(&source);
+        stage.page(|live| live.page.set_keeps_tooltip(name.starts_with("tooltip")));
+        if name == "effect" {
+            let play = [Text("effects.play"), Int(1), Int(0), Int(2), Int(3)];
+            stage.ask(&[Text("bindings"), List(&[List(&play)])]);
+        }
+        assert_eq!(stage.draw(0., &[]), None, "{name}");
+        for event in &events {
+            if let Text(_) = event[0] { stage.ask(event); } else { stage.events([0., 0.], &[event]); }
+        }
+        if hides { stage.draw(0.02, &[("gone", Bool(true))]); }
+        let mut frames = [0; 2];
+        for (at, until) in [(0, 20.), (1, 23.)] {
+            loop {
+                let moving = stage.page(|live| live.page.host_motion_schedule().0);
+                let wait = moving.then_some(1. / 60.).or_else(|| stage.wake());
+                let Some(wait) = wait.filter(|wait| stage.time + wait <= until && frames[at] < 500) else { break };
+                frames[at] += 1;
+                stage.draw(stage.time + wait + 1e-6, &[]);
+            }
+            stage.time = until;
+        }
+        assert_eq!((frames, stage.wake()), ([asked, 0], None), "{name}");
+    }
+}
