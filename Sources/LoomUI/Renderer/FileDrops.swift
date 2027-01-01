@@ -37,29 +37,16 @@ extension Screen {
     }
 
     private func shieldsDrops(at p: CGPoint, contents: LoomDropContents) -> Bool {
-        guard runtime.dropTargets, document.uses(.aboveNatives) else { return false }
-        var plan = LoomDropShieldPlan()
-        func gather(_ e: Element) {
-            if painter.look(e).hidden { return }
-            if e.style.aboveNatives, LoomDropShieldPlan.covers(e, isShown: hostRaises(e)) { plan.cover(window(e).bounds(CGRect(origin: .zero, size: e.frame.size)), kinds: e.style.dropKinds) }
-            for child in e.children where e.hostsChosenAlternative(child) { gather(child) }
-        }
-        gather(runtime.root)
-        return plan.kinds & contents.kinds != 0 && plan.area(in: CGRect(origin: .zero, size: size))?.contains(p) == true
+        guard runtime.dropTargets, document.uses(.aboveNatives),
+              var reply = runtime.request([.string("dropShield"), .double(0), .double(0), .double(size.width), .double(size.height), hostRaiseFlags], observing: true),
+              let kinds = reply.byte(), let x = reply.double(), let y = reply.double(), let width = reply.double(), let height = reply.double() else { return false }
+        return kinds & contents.kinds != 0 && CGRect(x: x, y: y, width: width, height: height).contains(p)
     }
 
     private func acceptsFieldText(at p: CGPoint, contents: LoomDropContents) -> Bool {
-        guard Self.isPlainText(contents), isReached?(p) != false, let (e, _) = fieldDrop(at: p) else { return false }
-        return !e.takesDrop(of: contents.kinds)
-    }
-
-    private func takesDrop(_ e: Element) -> Bool {
-        Field.takes(e) && !Field.takesKeys(e) && !Field.secret(e) && !e.style.disabled && !e.style.declinesFocus
-    }
-
-    func fieldDrop(at p: CGPoint) -> (Element, CGPoint)? {
-        guard let (e, local) = hit(p, Self.interactive), takesDrop(e), !clears(e, at: local) else { return nil }
-        return (e, local)
+        guard Self.isPlainText(contents), isReached?(p) != false,
+              var reply = runtime.request([.string("textDrop"), .double(p.x), .double(p.y)], observing: true) else { return false }
+        return reply.byte() == 1
     }
 
     private func takesDrops(at p: CGPoint, contents: LoomDropContents) -> Bool {
@@ -68,8 +55,8 @@ extension Screen {
             dropChild(at: p, contents: contents) != nil
     }
 
-    private func dropChild(at p: CGPoint, contents: LoomDropContents, raisedOnly: Bool = false) -> Screen? {
-        guard raisedOnly ? !raised.isEmpty : !nested.isEmpty && !shieldsDrops(at: p, contents: contents) else { return nil }
+    private func dropChild(at p: CGPoint, contents: LoomDropContents, raisedOnly: Bool = false, own: Bool? = nil) -> Screen? {
+        guard raisedOnly ? !raised.isEmpty : !nested.isEmpty && !(own ?? shieldsDrops(at: p, contents: contents)) else { return nil }
         var found: Screen?
         _ = hit(p) { e in
             guard e.kind == .media else { return false }
@@ -116,7 +103,8 @@ extension Screen {
     public func dragFiles(to p: CGPoint?) {
         if p != nil, carried.kinds != DropKinds.app { fillBoard() }
         let contents = carried
-        let shielded = p.map { shieldsDrops(at: $0, contents: contents) || dropChild(at: $0, contents: contents, raisedOnly: true) != nil } ?? false
+        let own = p.map { shieldsDrops(at: $0, contents: contents) }
+        let shielded = own == true || p.flatMap { dropChild(at: $0, contents: contents, raisedOnly: true) } != nil
         let page = p == nil ? nil : hostedPage.flatMap { $0.takesDrops() ? $0 : nil }
         if let p, !shielded, drawsRustPage, let page {
             if !hoverRustDrop(page, contents, at: p), acceptsFieldText(at: p, contents: contents) { leaveRustDrop() }
@@ -125,7 +113,7 @@ extension Screen {
         if page == nil { leaveRustDrop() }
         let takesEditor = !shielded && Self.isPlainText(contents) && (p.map { dropInput?($0, nil) == true } ?? false)
         if !takesEditor { _ = dropInput?(nil, nil) }
-        let under = takesEditor ? nil : p.flatMap { dropChild(at: $0, contents: contents) }
+        let under = takesEditor ? nil : p.flatMap { dropChild(at: $0, contents: contents, own: own) }
         if draggedChild !== under { draggedChild?.dragFiles(to: nil) }
         draggedChild = under
         if let under, let p {
@@ -157,8 +145,8 @@ extension Screen {
         if !shielded, Self.isPlainText(contents), dropInput?(p, contents.text) == true { return true }
         if let under = draggedChild {
             if under.dropFiles(at: under.local(p)) { return true }
-        } else if !shielded, acceptsFieldText(at: p, contents: contents), let (e, _) = fieldDrop(at: p) {
-            if landText(contents.text, on: e, at: p) { return true }
+        } else if !shielded, acceptsFieldText(at: p, contents: contents), landText(contents.text, at: p) {
+            return true
         }
         return hostedPage?.drop(contents, phase: "land", at: p) ?? false
     }
