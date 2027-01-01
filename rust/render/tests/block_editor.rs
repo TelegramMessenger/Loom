@@ -527,3 +527,173 @@ fn pressing_after_a_composed_character_inserts_after_all_its_utf16_units() {
         );
     }
 }
+
+use loom_render::text::{
+    blocks::{ButtonAlignment, button_row, fit_buttons},
+    editor::Layout,
+};
+use loom_runtime::layout::host_text::HostTextStep;
+
+const BUTTON_ROW: button_row::ButtonRow = button_row::ButtonRow {
+    height: 32.,
+    spacing: 6.,
+    limit: 8,
+    padding: 7.,
+    minimum_padding: 6.,
+};
+
+const BUTTON_STYLE: button_row::Style = button_row::Style {
+    is_link: false,
+    badge_reserve: 0.,
+};
+
+fn button_label(text: &str) -> Layout {
+    let settings = settings(368.);
+    let style = Arc::new(Style {
+        font: settings.plain.clone(),
+        ..Style::default()
+    });
+    let mut label = Layout::new(settings);
+    let units = text.encode_utf16().collect::<Vec<_>>();
+    label.replace(0..0, &units, [(units.len(), style)]);
+    label
+}
+
+#[test]
+fn a_button_retries_with_less_padding_before_cutting_the_drawn_label() {
+    let text = "Open the settings";
+    let mut label = button_label(text);
+    let full = label.used().unwrap().width;
+    let fit = |label: &mut Layout, room| {
+        fit_buttons(
+            &BUTTON_ROW,
+            std::slice::from_mut(label),
+            ButtonAlignment::Left,
+            room,
+            false,
+            |_| BUTTON_STYLE,
+        )
+    };
+    let narrow = fit(&mut label, full + 13.);
+    assert_eq!(narrow.frames[0].width, full + 12.);
+    assert_eq!(narrow.attachments[0].padding, 6.);
+    assert!(!narrow.attachments[0].truncated);
+    let cut = fit(&mut label, full / 2.);
+    assert_eq!(cut.attachments[0].padding, 6.);
+    assert!(cut.attachments[0].truncated);
+    let drawn = label.used().unwrap();
+    assert_eq!(cut.frames[0].width, drawn.width + 12.);
+    let mut steps = Vec::new();
+    label.draw(drawn, 1., ORIGIN, &[], &[], &mut steps).unwrap();
+    let Some(HostTextStep::Letters(mark)) = steps.last() else {
+        panic!()
+    };
+    assert_eq!(mark.text, "…");
+    let Some(HostTextStep::Letters(prefix)) = steps.first() else {
+        panic!()
+    };
+    assert_eq!(
+        cut.attachments[0].visible,
+        prefix.text.encode_utf16().count()
+    );
+    let wide = fit(&mut label, 368.);
+    assert_eq!(wide.frames[0].width, full + 14.);
+    assert_eq!(wide.attachments[0].padding, 7.);
+    assert!(!wide.attachments[0].truncated);
+    assert!(label.text().units().iter().copied().eq(text.encode_utf16()));
+    let title = "פתח…".encode_utf16().collect::<Vec<_>>();
+    let style = label.text().style(0).unwrap().clone();
+    label.replace(0..label.text().len(), &title, [(title.len(), style)]);
+    let literal = fit(&mut label, 368.);
+    assert!(!literal.attachments[0].truncated);
+    assert_eq!(literal.attachments[0].visible, title.len());
+    assert_eq!(literal.attachments[0].padding, 7.);
+    let no_room = fit(&mut label, 12.);
+    assert!(no_room.attachments[0].truncated);
+    assert_eq!(no_room.attachments[0].visible, title.len());
+    assert_eq!(no_room.frames[0].width, 12.);
+    label.replace(0..title.len(), &[], []);
+    let empty = fit(&mut label, 12.);
+    assert!(!empty.attachments[0].truncated);
+    assert_eq!(empty.attachments[0].width, 0.);
+}
+
+#[test]
+fn a_clipped_rtl_button_keeps_the_ellipsis_and_carets_inside_the_line() {
+    let mut label = button_label("אבגדהוז");
+    let clipped = fit_buttons(
+        &BUTTON_ROW,
+        std::slice::from_mut(&mut label),
+        ButtonAlignment::Left,
+        40.,
+        false,
+        |_| BUTTON_STYLE,
+    );
+    assert!(clipped.attachments[0].truncated);
+    let drawn = label.used().unwrap();
+    let mut steps = Vec::new();
+    label
+        .draw(drawn, 1., Point::default(), &[], &[], &mut steps)
+        .unwrap();
+    let [HostTextStep::Letters(mark), HostTextStep::Letters(letters)] = steps.as_slice() else {
+        panic!("{steps:?}")
+    };
+    assert!(mark.text.ends_with('…'));
+    assert_eq!(mark.x, 0.);
+    assert!(letters.x > 0. && letters.x < drawn.width);
+    assert_eq!(clipped.attachments[0].width, drawn.width);
+    assert_eq!(label.caret_frame(0, false).x, drawn.width);
+    let visible = letters.text.encode_utf16().count();
+    let length = label.text().len();
+    assert!(visible < length);
+    assert_eq!(clipped.attachments[0].visible, visible);
+    assert_eq!(label.caret_frame(visible, false).x, letters.x);
+    assert_eq!(label.caret_frame(length, false).x, mark.x);
+}
+
+#[test]
+fn button_labels_show_text_after_a_line_break() {
+    let titles = [
+        ("Open\u{2028}the settings", "Open the settings"),
+        ("Open\nthe settings", "Open the settings"),
+        ("\nOpen", " Open"),
+        ("a\nb\nc", "a b c"),
+        ("a\rb", "a b"),
+        ("a\r\nb", "a  b"),
+        ("a\u{000b}b", "a b"),
+        ("a\u{000c}b", "a b"),
+        ("a\u{0085}b", "a b"),
+        ("a\u{2029}b", "a b"),
+    ];
+    let mut labels = titles.map(|(text, _)| button_label(text));
+    labels[0].set(Settings {
+        one_line: true,
+        ..settings(354.)
+    });
+    let prefix = labels[0].line(0).used.width;
+    let packed = fit_buttons(
+        &BUTTON_ROW,
+        &mut labels,
+        ButtonAlignment::Left,
+        368.,
+        false,
+        |_| BUTTON_STYLE,
+    );
+    assert!(packed.attachments[0].width > prefix);
+    for (index, (original, expected)) in titles.into_iter().enumerate() {
+        let label = &mut labels[index];
+        assert_eq!(label.text().len(), original.encode_utf16().count());
+        let mut steps = Vec::new();
+        let drawn = label.used().unwrap();
+        label
+            .draw(drawn, 1., Point::default(), &[], &[], &mut steps)
+            .unwrap();
+        let [HostTextStep::Letters(letters)] = steps.as_slice() else {
+            panic!("{steps:?}")
+        };
+        assert_eq!(letters.text, expected);
+        assert_eq!(letters.x, 0.);
+        assert_eq!(packed.frames[index].width, drawn.width + 14.);
+        assert!(!packed.attachments[index].truncated);
+    }
+}
