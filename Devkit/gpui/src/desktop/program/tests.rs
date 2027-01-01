@@ -4,6 +4,8 @@ use loom_compiler::{Options, libraries::{Libraries, Library}};
 
 type Heard = Rc<RefCell<Vec<String>>>;
 
+mod switch;
+
 struct Told(Heard);
 
 fn shown(args: &[Input<'_>]) -> String {
