@@ -2633,10 +2633,6 @@ impl Controls {
         live.is_some() || removed.is_some()
     }
 
-    pub(crate) fn holds_wheel_axis(&self, time: f64) -> bool {
-        self.wheel_router.locked(time) || self.paging.is_paging()
-    }
-
     pub fn adjust(&mut self, instance: u32, id: InstanceId, direction: i32) -> Option<Change> {
         let Some(next) = self.steps.step(id, direction) else {
             return Some(Change::Adjust {

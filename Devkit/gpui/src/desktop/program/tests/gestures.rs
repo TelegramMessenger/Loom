@@ -68,17 +68,33 @@ fn a_replaced_inner_page_hears_its_pinch_cancelled_at_the_last_point() {
 }
 
 #[test]
-fn an_inner_page_that_leaves_hears_its_pinch_cancelled() {
-    let outer = r#"state shown = true
-        VStack(spacing: 0) { Rect().frame(width: 200, height: 50); if shown { Media("one").frame(width: 200, height: 150) } }.frame(width: 200, height: 200)"#;
-    let (_, heard) = run(outer, [200., 200.], &[
-        &|page, heard| inside(page, OLD, heard),
-        &|page, _| pinch(page, 30., 60., 0., TouchPhase::Started),
-        &|page, _| _ = page.set("shown", Input::Bool(false)),
-        &|_, _| (),
-        &|page, _| pinch(page, 30., 60., 0., TouchPhase::Ended),
+fn an_inner_page_that_leaves_or_is_hidden_hears_its_pinch_cancelled() {
+    for inner in [r#"if shown { Media("one").frame(width: 200, height: 150) }"#, r#"Media("one").frame(width: 200, height: 150).hidden(!shown)"#] {
+        let outer = format!("state shown = true\nVStack(spacing: 0) {{ Rect().frame(width: 200, height: 50); {inner} }}.frame(width: 200, height: 200)");
+        let (_, heard) = run(&outer, [200., 200.], &[
+            &|page, heard| inside(page, OLD, heard),
+            &|page, _| pinch(page, 30., 60., 0., TouchPhase::Started),
+            &|page, _| _ = page.set("shown", Input::Bool(false)),
+            &|_, _| (),
+            &|page, _| pinch(page, 30., 60., 0., TouchPhase::Ended),
+        ]);
+        assert_eq!(heard, ["child old 0.0 false 30.0 10.0 false", "child old 0.0 true 30.0 10.0 true"], "{inner}");
+    }
+}
+
+#[test]
+fn an_inner_page_takes_the_turn_over_it_and_its_replacement_cancels_it() {
+    let turned = |x: f32, y: f32, degrees: f32, phase: u32| move |_: &Page, _: &Heard| crate::desktop::program::gestures::pinched(true, phase, x, y, degrees);
+    let old = r#"Rect().fillWidth().fillHeight().onRotate { emit("old", degrees, x, y, cancelled) }"#;
+    let (began, changed, late) = (turned(30., 60., 0., 0), turned(40., 80., 6., 1), turned(50., 90., 6., 1));
+    let (_, heard) = run(UNDER, [200., 200.], &[
+        &|page, heard| inside(page, old, heard),
+        &began,
+        &changed,
+        &|page, heard| inside(page, "Rect()", heard),
+        &late,
     ]);
-    assert_eq!(heard, ["child old 0.0 false 30.0 10.0 false", "child old 0.0 true 30.0 10.0 true"]);
+    assert_eq!(heard, ["child old 0.0 30.0 10.0 false", "child old 6.0 40.0 30.0 false", "child old 0.0 40.0 30.0 true"]);
 }
 
 #[test]
@@ -190,25 +206,8 @@ fn an_open_menu_keeps_the_finger_from_the_slider_below() {
     assert_eq!(heard, ["value"]);
 }
 
-const PAGER: &str = r#"state shown = 0
-    Pager(selection: $shown) { Rect(); Rect() }.fillWidth().fillHeight()"#;
-const ROWS: &str = r#"ScrollView { VStack(spacing: 0) { Media("one").frame(width: 200, height: 100); Rect().frame(width: 200, height: 400) } }.frame(width: 200, height: 200)"#;
-
 fn offset(page: &Page) -> f64 {
     loom_bridge::scroll_places(page.0.id, loom_bridge::Point { x: 100., y: 150. }).first().map_or(-1., |place| place[1])
-}
-
-#[test]
-fn a_notch_during_a_page_swipe_in_an_inner_page_does_not_scroll_the_page_around_it() {
-    let places = RefCell::new(Vec::new());
-    run(ROWS, [200., 200.], &[
-        &|page, heard| inside(page, PAGER, heard),
-        &|_, _| (),
-        &|page, _| scroll(page, 100., 50., -30., 0.),
-        &|page, _| page.input(PlatformInput::Scroll(ScrollEvent { position: at(100., 50.), delta: ScrollDelta::Lines(gpui::point(0., -1.)), ..Default::default() })),
-        &|page, _| places.borrow_mut().push(offset(page)),
-    ]);
-    assert_eq!(places.into_inner(), [0.]);
 }
 
 const LIVE: &str = "import scroll\non liveScroll(phase, y, id, t) { emit(\"live\", phase, y, id) }\n";
@@ -306,7 +305,7 @@ fn the_window_and_the_pages_inside_hear_each_step_of_a_scroll_once() {
     let child = format!("{HEARS_WINDOW}Rect().fillWidth().fillHeight().onScroll {{ emit(\"view\", phase) }}");
     let (window, heard) = run(&outer, [200., 80.], &[
         &|page, heard| inside(page, &child, heard),
-        &|_, _| (),
+        &|page, _| mouse_at(page, 100., 20., false),
         &|page, _| scroll(page, 100., 20., 0., -20.),
         &|page, _| scroll(page, 100., 60., 0., -20.),
         &|page, _| scroll(page, 100., 20., 0., -20.),
@@ -346,4 +345,23 @@ fn a_view_is_dragged_with_the_left_button() {
         &|page, _| let_go(page, 80., 90.),
     ]);
     assert_eq!(heard, ["drag false", "drag true"]);
+}
+
+#[test]
+fn a_finger_stops_the_glide_of_a_notch() {
+    let outer = r#"ScrollView { Rect().frame(width: 200, height: 900) }.frame(width: 200, height: 200)"#;
+    let places = RefCell::new(Vec::new());
+    let notch: &dyn Fn(&Page, &Heard) = &|page, _| {
+        let view = page.0.view.get();
+        page.0.view.set(View { is_capturing: false, ..view });
+        page.scroll([100., 100.], [0., -120.], false, 0);
+        page.0.view.set(view);
+    };
+    let read: &dyn Fn(&Page, &Heard) = &|page, _| places.borrow_mut().push(offset(page));
+    let down: &dyn Fn(&Page, &Heard) = &|page, _| finger(page, TouchPhase::Started, 100., 100.);
+    let mut steps = vec![notch, read, read, down];
+    steps.extend([read; 30]);
+    run(outer, [200., 200.], &steps);
+    let places = places.into_inner();
+    assert!(places.last().is_some_and(|&last| last < 120.), "{places:?}");
 }

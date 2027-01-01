@@ -157,7 +157,7 @@ impl Page {
     }
 }
 
-extern "C" fn pinched(is_rotation: bool, phase: u32, x: f32, y: f32, amount: f32) {
+pub(super) extern "C" fn pinched(is_rotation: bool, phase: u32, x: f32, y: f32, amount: f32) {
     if let Some(page) = touched() {
         let phase = PHASES.get(phase as usize).copied().unwrap_or(PHASE_NONE);
         page.pinch(is_rotation, phase, [x.into(), y.into()], amount.into());

@@ -3806,10 +3806,6 @@ impl<'doc> Page<'doc> {
         self.after_slide(None, |controls, scene, _| controls.holds_pinch(scene, kind))
     }
 
-    pub fn holds_wheel_axis(&self, time: f64) -> bool {
-        self.interaction.as_ref().is_some_and(|state| state.controls.holds_wheel_axis(time))
-    }
-
     pub fn wheel_blocked(&mut self, point: Point, paging: bool, slide: Option<Scroll>) -> Result<bool> {
         if paging || !self.session.document().facts().has_swallows_scroll {
             return Ok(false);

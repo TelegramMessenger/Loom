@@ -453,9 +453,6 @@ impl Page {
                 if roll != Roll::Lift {
                     break;
                 }
-            } else if roll == Roll::Notch && page.with(|held| held.holds_wheel_axis(now)) == Some(true) {
-                is_consumed = true;
-                break;
             }
         }
         if self.0.hands.pointer.get().is_some() || self.0.holder.borrow().under().is_some() {
