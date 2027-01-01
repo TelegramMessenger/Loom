@@ -61,7 +61,7 @@ extension Screen {
         _ = hit(p) { e in
             guard e.kind == .media else { return false }
             let id = Painter.source(e)
-            found = raised[id].flatMap { $0.presented == nil && $0.screen.shieldsDrops(at: $0.screen.local(p), contents: contents) ? $0.screen : nil }
+            found = own != nil ? nil : raised[id].flatMap { $0.presented == nil && $0.screen.shieldsDrops(at: $0.screen.local(p), contents: contents) ? $0.screen : nil }
             if found == nil, !raisedOnly, let child = nested[id], child.takesDrops(at: child.local(p), contents: contents) { found = child }
             return found != nil
         }
@@ -104,7 +104,8 @@ extension Screen {
         if p != nil, carried.kinds != DropKinds.app { fillBoard() }
         let contents = carried
         let own = p.map { shieldsDrops(at: $0, contents: contents) }
-        let shielded = own == true || p.flatMap { dropChild(at: $0, contents: contents, raisedOnly: true) } != nil
+        let above = own == true ? nil : p.flatMap { dropChild(at: $0, contents: contents, raisedOnly: true) }
+        let shielded = own == true || above != nil
         let page = p == nil ? nil : hostedPage.flatMap { $0.takesDrops() ? $0 : nil }
         if let p, !shielded, drawsRustPage, let page {
             if !hoverRustDrop(page, contents, at: p), acceptsFieldText(at: p, contents: contents) { leaveRustDrop() }
@@ -113,7 +114,7 @@ extension Screen {
         if page == nil { leaveRustDrop() }
         let takesEditor = !shielded && Self.isPlainText(contents) && (p.map { dropInput?($0, nil) == true } ?? false)
         if !takesEditor { _ = dropInput?(nil, nil) }
-        let under = takesEditor ? nil : p.flatMap { dropChild(at: $0, contents: contents, own: own) }
+        let under = takesEditor ? nil : above ?? p.flatMap { dropChild(at: $0, contents: contents, own: own) }
         if draggedChild !== under { draggedChild?.dragFiles(to: nil) }
         draggedChild = under
         if let under, let p {
