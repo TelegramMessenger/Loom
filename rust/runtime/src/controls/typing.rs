@@ -1421,6 +1421,25 @@ mod tests {
     }
 
     #[test]
+    fn a_selection_dropped_on_itself_changes_nothing_and_leaves_no_undo_step() {
+        use super::Press;
+        for system in [System::Linux, System::Windows] {
+            let area = Frame { x: 0., y: 0., width: 130., height: 24. };
+            let rows = Rows { rows: vec![row(0..10, 0.)], area };
+            for to in [0, 3, 5] {
+                let mut field = Typing::new(InstanceId(1), "alpha beta", false, 0, system);
+                let press = Press { point: Point { x: 10., y: 10. }, clicks: 1, extends: false };
+                let point = Point { x: to as f64 * 10., y: 10. };
+                field.apply(&AsciiCharacters, &rows, system, Typed::Select([0, 5])).unwrap();
+                assert!(field.hold_selection(press, 1, &rows) && field.lift_text(point));
+                field.apply(&AsciiCharacters, &rows, system, Typed::Drop { point, offset: Some(to), flags: 0 }).unwrap();
+                let edit = &field.editor.edit;
+                assert_eq!((edit.text(), edit.selection(), edit.undo_depth()), ("alpha beta", 0..5, 0), "{to}");
+            }
+        }
+    }
+
+    #[test]
     fn a_private_text_shown_in_clear_is_edited_by_its_letters_and_never_leaves_the_field() {
         use super::{OPTION, Press};
         for system in [System::Linux, System::Windows] {

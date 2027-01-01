@@ -228,6 +228,24 @@ fn hover_follows_the_drawn_position() {
 }
 
 #[test]
+fn a_pointer_that_goes_into_an_inner_view_keeps_the_hover_of_the_views_around_it() {
+    let mut view = Pointer::open(r#"
+        state row = 0
+        VStack(spacing: 0) {
+            HStack(spacing: 0) { Media("kid").frame(width: 100, height: 100); Rect().frame(width: 200, height: 100) }
+                .onHover { row = hovering ? 1 : 0 }
+            Rect().frame(width: 300, height: 300)
+        }.frame(width: 300, height: 400, alignment: .topLeading)
+    "#);
+    view.hover(at(200., 50.));
+    assert_eq!(view.state(), ["1"]);
+    for (point, row) in [(at(50., 50.), "1"), (at(50., 200.), "0")] {
+        view.send(&[Touch::LeaveLook, Touch::LeaveHover(point)]);
+        assert_eq!(view.state(), [row], "{point:?}");
+    }
+}
+
+#[test]
 fn a_change_of_theme_keeps_pointer_backgrounds_in_the_new_palette() {
     let mut view = Pointer::open(fixture!("theme-switch-keeps-pointer-backgrounds-in-the-new-palette"));
     let wear = |view: &mut Pointer, dark| {
