@@ -158,7 +158,7 @@ fn the_host_edit_menu_uses_its_localized_rows_colors_and_anchor() {
 #[cfg(all(test, feature = "capture"))]
 #[test]
 fn a_word_wider_than_the_widest_menu_is_cut_inside_it() {
-    use loom_runtime::{controls::edit_menu::OfferedCommand, layout::box_model::Size};
+    use loom_runtime::{controls::edit_menu::{EditCommand, OfferedCommand}, layout::box_model::Size};
     let _guard = crate::desktop::media::tests::exclusive();
     crate::desktop::text::tests::install_bundled();
     let mut paragraphs = Paragraphs::default();
