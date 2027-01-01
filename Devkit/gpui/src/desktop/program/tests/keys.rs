@@ -32,22 +32,33 @@ impl Program for Keys {
     }
 }
 
+fn bound() -> [NamedBinding<'static, 'static>; 2] {
+    let function = |name, max_arguments| NamedBinding { name, kind: FunctionKind::Action, access: Trust::App, min_arguments: 0, max_arguments, replies: &[] };
+    [function("ui.pass", 0), function("ui.focus", 2)]
+}
+
 fn embed(page: &Page, slot: &str, source: &str, heard: &Heard, name: &'static str) {
     let bytes = compiled(source);
     let environment = Environment::new(&[], &[]).unwrap();
-    let document = Within { bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment, passes_through: false };
+    let functions = bound();
+    let document = Within { bytes: &bytes, trust: Trust::App, state: &[], functions: &functions, environment, passes_through: false };
     page.embed(slot, document, Keys(heard.clone(), name)).unwrap();
 }
 
 fn run(source: &str, steps: &[&dyn Fn(&Page, &Heard)]) -> Vec<String> {
+    run_sized(source, 200., steps)
+}
+
+fn run_sized(source: &str, height: f32, steps: &[&dyn Fn(&Page, &Heard)]) -> Vec<String> {
     let _guard = exclusive();
     let bytes = compiled(source);
     let heard = Heard::default();
+    let functions = bound();
     let pictures: PictureSource = Rc::new(|_| None);
     let environment = Environment::new(&[], &[]).unwrap();
-    let document = Document { bytes: &bytes, trust: Trust::App, is_dark: false, is_right_to_left: false, is_fixture: false, background: None, glass: None, state: &[], functions: &[], environment, pictures, models: Vec::new(), sounds: None, fonts: None, menu: None, checks_words: false };
+    let document = Document { bytes: &bytes, trust: Trust::App, is_dark: false, is_right_to_left: false, is_fixture: false, background: None, glass: None, state: &[], functions: &functions, environment, pictures, models: Vec::new(), sounds: None, fonts: None, menu: None, checks_words: false };
     let told = heard.clone();
-    picture(document, [200., 200.], 1., Keys(heard.clone(), ""), move |index, page| {
+    picture(document, [200., height], 1., Keys(heard.clone(), ""), move |index, page| {
         steps.get(index as usize).inspect(|step| step(page, &told)).is_some()
     })
     .unwrap();
@@ -62,9 +73,7 @@ fn key_up(page: &Page, name: &'static str) {
     page.input(PlatformInput::KeyUp(KeyUpEvent { keystroke: Keystroke::parse(name).unwrap() }));
 }
 
-fn held(page: &Page, name: &'static str) {
-    page.input(PlatformInput::KeyDown(KeyDownEvent { keystroke: Keystroke::parse(name).unwrap(), is_held: true, prefer_character_input: false }));
-}
+const HELD_CONTROL: u32 = 2 | 16 | 32;
 
 const REPORTS: &str = "on key(name, modifiers, repeated) { emit(\"got\", name, modifiers, repeated) }\n";
 
@@ -76,11 +85,10 @@ fn shortcuts_reach_the_document_by_their_documented_names() {
         for name in ["ctrl-f", "ctrl-r", "ctrl-t", "ctrl-j", "ctrl-c", "ctrl-0", "ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6", "ctrl-7", "ctrl-8", "ctrl-9", "ctrl-shift-f"] {
             press(page, name);
         }
-        held(page, "ctrl-1");
         for name in ["ctrl-'", "ctrl-,", "ctrl--", "ctrl-.", "ctrl-/", "ctrl-;", "ctrl-=", "ctrl-[", "ctrl-]", "ctrl-`", "ctrl-\\", "ctrl-alt-f"] {
             press(page, name);
         }
-    }]);
+    }, &|page, _| page.key("1", HELD_CONTROL)]);
     let mut known = ["search", "cmdR", "cmdT", "j", "c"].map(|name| format!("got {name} ctrl false")).to_vec();
     known.extend((0..10).map(|digit| format!("got cmd{digit} ctrl false")));
     known.extend(["got f shift+ctrl false".to_owned(), "got cmd1 ctrl true".to_owned()]);
@@ -113,7 +121,7 @@ fn a_field_key_handler_sees_the_keys_of_an_entry_first() {
         &|page, _| page.focus_field("entry", false),
         &|page, _| ["shift-up", "tab", "left"].into_iter().for_each(|key| press(page, key)),
     ]);
-    assert_eq!(heard, ["field entry up", "field entry tab", "entry left"]);
+    assert_eq!(heard, ["entry Null", "field entry up", "field entry tab", "entry left"]);
 }
 
 #[test]
@@ -151,23 +159,19 @@ fn a_shortcut_leaves_marked_text_alone_in_a_field_of_any_page() {
         VStack(spacing: 0) {
             TextField("Out", text: $text).id("out").frame(width: 200, height: 40)
             Media("one").frame(width: 200, height: 40)
-        }.frame(width: 200, height: 200, alignment: .top)
+        }
     "#;
     let inner = "state text = \"\"\nTextField(\"In\", text: $text).frame(width: 200, height: 40)";
-    let heard = run(source, &[
+    let heard = run_sized(source, 80., &[
         &|page, heard| embed(page, "one", inner, heard, "inner "),
         &|page, _| page.focus_field("out", false),
         &|page, _| page.compose("ka", None),
-        &|page, heard| {
-            press(page, "ctrl-f");
-            take(heard, "marked");
-        },
+        &|page, _| press(page, "ctrl-f"),
+        &|_, heard| take(heard, "marked"),
         &|page, _| click(page, 20., 60.),
         &|page, _| page.compose("ka", None),
-        &|page, heard| {
-            press(page, "ctrl-f");
-            take(heard, "marked inside");
-        },
+        &|page, _| press(page, "ctrl-f"),
+        &|_, heard| take(heard, "marked inside"),
         &|page, _| page.compose("", None),
         &|page, _| press(page, "ctrl-f"),
     ]);
@@ -181,10 +185,10 @@ fn a_key_that_the_inner_page_does_not_take_goes_to_the_page_around_it() {
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 50)
             Media("one").frame(width: 200, height: 50)
-        }.frame(width: 200, height: 200, alignment: .top)
+        }
     "#;
     let inner = "on key(name) { if name == \"left\" { emit(\"child\", name) } else { ui.pass() } }\nRect().fillWidth().fillHeight()";
-    let heard = run(source, &[
+    let heard = run_sized(source, 100., &[
         &|page, heard| embed(page, "one", inner, heard, ""),
         &|page, _| mouse_at(page, 100., 75., false),
         &|page, _| ["left", "right", "escape", "tab"].into_iter().for_each(|key| press(page, key)),
@@ -229,10 +233,8 @@ fn a_passed_key_or_paste_stays_out_of_the_field_that_took_the_focus() {
         let from = if name == "shift-enter" { "note" } else { "tag" };
         let heard = run(source, &[
             &|page, _| page.focus_field(from, false),
-            &|page, heard| {
-                act(page);
-                take(heard, name);
-            },
+            &|page, _| act(page),
+            &|_, heard| take(heard, name),
             &|page, _| press(page, "z"),
         ]);
         let landed = if from == "note" { "title z" } else { "draft z" };
@@ -265,16 +267,16 @@ fn a_field_that_takes_the_keys_lets_go_of_the_keys_of_a_game() {
 
 #[test]
 fn an_inner_game_lets_go_of_its_keys_when_they_are_released_and_when_it_leaves() {
-    let source = "state shown = true\nVStack(spacing: 0) { if shown { Media(\"one\").frame(width: 200, height: 100) } }.frame(width: 200, height: 200, alignment: .top)";
+    let source = "state shown = true\nVStack(spacing: 0) { if shown { Media(\"one\").frame(width: 200, height: 100) } }.fillWidth().fillHeight().frame(alignment: .topLeading)";
     let game = format!("{HEARS_KEYS}{GAME}");
     let heard = run(source, &[
         &|page, heard| embed(page, "one", &game, heard, ""),
         &|page, _| mouse_at(page, 100., 50., false),
-        &|page, heard| {
+        &|page, _| {
             press(page, "up");
             key_up(page, "up");
-            take(heard, "released");
         },
+        &|_, heard| take(heard, "released"),
         &|page, _| press(page, "right"),
         &|page, heard| {
             take(heard, "leaves");
@@ -291,7 +293,7 @@ fn a_held_menu_key_opens_nothing() {
     let heard = run(source, &[
         &|page, _| press(page, "tab"),
         &|page, heard| {
-            held(page, "menu");
+            page.key("menu", 32);
             take(heard, "held");
         },
         &|page, _| press(page, "menu"),
