@@ -538,6 +538,12 @@ impl MenuStack {
         self.leaving = None;
         let pending = self.levels.get(level).is_some_and(|l| l.pending.is_some());
         let answer = self.moved(level, event, pending, now);
+        if level < self.levels.len() {
+            let stays = level + usize::from(!answer.cancel_child);
+            let mut cancels = std::mem::take(&mut self.cancels);
+            cancels.retain(|c| self.place(c.child).is_some_and(|child| child > stays));
+            self.cancels = cancels;
+        }
         if answer.cancel_child
             && let Some(child) = self.levels.get(level + 1)
         {

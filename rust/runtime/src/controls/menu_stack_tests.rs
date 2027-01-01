@@ -698,3 +698,49 @@ fn a_preview_is_not_left_over_after_a_key_or_a_closed_menu() {
     stack.check_hover(false, 2.1);
     assert_eq!(stack.due(2.2, under(None, false)), Due::Close);
 }
+
+fn cross(stack: &mut MenuStack, at: f64) {
+    stack.pointer(0, over(1, 10., 40.), at);
+    stack.exited(0, true, at + 0.03);
+}
+
+#[test]
+fn a_submenu_left_again_gets_the_whole_tenth() {
+    let mut stack = two();
+    for start in [1., 1.09] {
+        cross(&mut stack, start);
+        stack.pointer(1, over(0, 90., 10.), start + 0.03);
+        stack.exited(1, true, start + 0.06);
+    }
+    stack.pointer(0, over(1, 10., 40.), 1.18);
+    assert_eq!(stack.due(1.201, under(Some(1), false)), Due::Nothing);
+    assert_eq!(stack.count(), 2);
+    assert!((stack.wake(1.201).unwrap() - 0.079).abs() < 1e-9);
+    stack.due(1.281, under(Some(1), false));
+    assert_eq!(stack.count(), 1);
+}
+
+#[test]
+fn a_return_to_the_parent_row_restarts_the_tenth() {
+    let mut stack = two();
+    stack.select(0, Some(0), true);
+    stack.pointer(0, over(1, 10., 40.), 1.);
+    stack.pointer(0, over(0, 10., 10.), 1.03);
+    stack.pointer(0, over(1, 10., 40.), 1.09);
+    while stack.wake(1.15) == Some(0.) {
+        stack.due(1.15, under(Some(1), false));
+    }
+    assert_eq!(stack.count(), 2);
+}
+
+#[test]
+fn a_submenu_left_once_still_closes_after_a_tenth() {
+    let mut stack = two();
+    stack.pointer(0, over(1, 10., 40.), 1.);
+    stack.pointer(0, over(1, 12., 40.), 1.05);
+    assert!((stack.wake(1.05).unwrap() - 0.05).abs() < 1e-9);
+    let Due::Cancel(change) = stack.due(1.101, under(Some(1), false)) else {
+        panic!("no cancel");
+    };
+    assert_eq!(change.dismiss, Some(1));
+}
