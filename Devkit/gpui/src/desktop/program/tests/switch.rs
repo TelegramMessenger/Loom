@@ -285,7 +285,7 @@ fn a_passed_key_or_paste_acts_on_what_the_handler_changed() {
         &|page, _| press(page, "backspace"),
         &|page, heard| mark(heard, first_state(page)),
         &|page, _| presses(page, &["o", "l", "d"]),
-        &|_, _| field::paste_keyboard("new", false),
+        &|_, _| field::paste_keyboard("new"),
         &|page, heard| mark(heard, first_state(page)),
     ]);
     assert_eq!(heard, ["1234", "", "new"]);
