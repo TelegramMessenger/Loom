@@ -51,6 +51,43 @@ fn a_timer_asks_for_a_frame_and_changes_the_page_only_when_it_should() {
 }
 
 #[test]
+fn an_inner_page_keeps_its_timers_when_scrolled_away_and_loses_them_with_its_element() {
+    let _guard = exclusive();
+    let heard = Heard::default();
+    let (_shown, page) = started(r#"
+        state shows = true
+        state below = false
+        on hide { shows = false }
+        on scrolls { below = true }
+        on returns { below = false }
+        VStack {
+            if below { Rect().frame(width: 10, height: 5000) }
+            if shows { Media("child").frame(width: 100, height: 50) }
+        }
+    "#, &heard);
+    let child = put_inside(&page, "child", r#"on run { every(0.1) { emit("a") } } Rect().fillWidth().fillHeight()"#, &heard, "child");
+    drawn(&page, 0.);
+    assert!(child.handle("run", &[]));
+    drawn(&page, 0.01);
+    drawn(&page, 0.12);
+    assert_eq!(*heard.borrow(), ["child a"]);
+    assert!(page.handle("scrolls", &[]));
+    drawn(&page, 0.13);
+    drawn(&page, 0.14);
+    assert!(page.handle("returns", &[]));
+    drawn(&page, 0.15);
+    drawn(&page, 0.35);
+    let ticked = heard.borrow().len();
+    assert!(ticked > 1, "{ticked}");
+    assert!(page.handle("hide", &[]));
+    drawn(&page, 0.36);
+    let ticked = heard.borrow().len();
+    drawn(&page, 1.2);
+    drawn(&page, 1.4);
+    assert_eq!(heard.borrow().len(), ticked);
+}
+
+#[test]
 fn no_timer_of_an_inner_page_fires_after_its_window_closes() {
     let _guard = exclusive();
     let heard = Heard::default();
