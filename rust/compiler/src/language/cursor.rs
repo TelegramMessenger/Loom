@@ -245,7 +245,7 @@ pub fn receiver_call(units: &Units, closing: usize) -> Option<String> {
         let mut call = name.clone();
         while call != "Span" {
             let dot = skip(open - length(&call), &spaces);
-            let end = skip(dot.saturating_sub(1), &spaces);
+            let end = units.callee_end(dot.saturating_sub(1), Some(&ignored));
             if dot == 0 || !units.is(dot - 1, '.') || end == 0 || !units.is(end - 1, ')') {
                 return Some(name);
             }

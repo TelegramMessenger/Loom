@@ -51,3 +51,11 @@ fn a_loop_over_a_call_offers_loop_modifiers() {
         assert_eq!(complete(&page), ["rowHeight"], "{page}");
     }
 }
+
+#[test]
+fn a_comment_in_a_span_chain_keeps_span_modifiers() {
+    for gap in ["", " // Emphasize the code\n    ", " /* emphasis */ "] {
+        let page = format!(r#"Text {{ Span("Code"){gap}.bold().spo‸iler() }}"#);
+        assert_eq!(complete(&page), ["spoiler"], "{page}");
+    }
+}
