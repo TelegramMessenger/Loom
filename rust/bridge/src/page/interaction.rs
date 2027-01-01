@@ -747,8 +747,9 @@ fn typed_reply(live: &mut super::LivePage, input: Typed<'_>, surface: Surface, r
     let held_token = press.is_some() && snap.layout.holds_token();
     let (prior, room) = (snap.revision, press.and(host).and_then(|host| (host.room)(snap.layout)));
     let input = if let Typed::Drop { point, flags, .. } = input {
+        let shown = if host.is_none() { mac_rows(live) } else { None };
         let offset = live.page.drop_field(point, flags, &rules, system, surface, &mut live.metrics, |layout, other| {
-            let host = host?;
+            let Some(host) = host else { return other.map_or_else(|| shown.as_ref()?.caret_at(point), |_| None) };
             match other {
                 None => (host.spot)(layout, point, false).map(|hit| hit.index),
                 Some(_) => (host.rows)(FieldRows { layout, other }).caret_at(point),
@@ -961,7 +962,7 @@ pub(super) fn follow_search(live: &mut super::LivePage, event: &Control<'_>, sur
     Some(true)
 }
 
-fn follow_press(live: &mut super::LivePage, event: &Control<'_>, surface: Surface, modifiers: u32) -> Option<Vec<u8>> {
+pub(super) fn follow_press(live: &mut super::LivePage, event: &Control<'_>, surface: Surface, modifiers: u32) -> Option<Vec<u8>> {
     match *event {
         Control::ClickPress { point, .. } => {
             live.pressed_search = live.page.search_clear_press(point, surface.grid.factor).ok().flatten();
@@ -2012,6 +2013,10 @@ pub(super) fn act_on_page(id: u64, revision: u64, row: u32, action: u32, data: O
 
 #[cfg(test)]
 pub(crate) mod tests {
+    mod code_finished {
+        include!("code_finished_tests.rs");
+    }
+
     mod field_affix {
         include!("field_affix_tests.rs");
     }
