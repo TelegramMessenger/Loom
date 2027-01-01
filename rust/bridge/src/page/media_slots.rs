@@ -1881,7 +1881,7 @@ fn a_slot_follows_the_scroll_path_of_its_parent_between_page_updates() {
 #[test]
 fn a_slot_takes_the_place_its_path_gives_after_any_scroll() {
     use super::{Output, PageHandle, find, motion_tests::test_page, perform, queries};
-    use loom_runtime::page::Event;
+    use loom_runtime::session::Event;
     let slot = |media: &str| {
         let id = test_page(&format!(r#"import scroll
         on jump() {{ scroll.toOffset("scroll", 200, false) }}
