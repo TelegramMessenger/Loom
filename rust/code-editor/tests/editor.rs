@@ -1028,3 +1028,24 @@ fn a_draft_given_up_keeps_what_can_be_redone() {
         }
     }
 }
+
+#[test]
+fn a_read_only_editor_has_no_suggestions() {
+    for before in ["", "\n", "\r\n", "👍 e\u{301} "] {
+        let text = format!("{before}VSta");
+        let at = text.encode_utf16().count();
+        let mut page = Page::new(&text, at, "loom");
+        page.insert("c");
+        page.complete(at as i64 - 4, 5, &["VStack", "VStacks"]);
+        page.send("allowed", &[Value::Bool(false)]);
+        assert!(page.list("completions").is_empty());
+        page.press("return", &[]);
+        assert!(!page.names().contains(&"choose"), "{:?}", page.told);
+        page.complete(at as i64 - 4, 5, &["VStack", "VStacks"]);
+        assert!(page.list("completions").is_empty());
+        assert_eq!(page.text(), format!("{text}c"));
+        page.send("allowed", &[Value::Bool(true)]);
+        page.complete(at as i64 - 4, 5, &["VStack", "VStacks"]);
+        assert!(!page.list("completions").is_empty());
+    }
+}

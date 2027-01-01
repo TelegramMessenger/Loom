@@ -192,6 +192,9 @@ impl CodeEditor {
             }
             "allowed" => {
                 self.is_editable = flag(value(0));
+                if !self.is_editable {
+                    self.popup = None;
+                }
                 self.publish(page);
             }
             "marked" => {
@@ -934,7 +937,7 @@ impl CodeEditor {
     }
 
     fn completed(&mut self, head: usize, is_forced: bool, range: NsRange, items: Vec<CompletionItem>, page: &mut EditorAnswer) {
-        if head != self.buffer.head() || self.buffer.selection().length != 0 {
+        if !self.is_editable || head != self.buffer.head() || self.buffer.selection().length != 0 {
             return;
         }
         let units = self.buffer.units();
