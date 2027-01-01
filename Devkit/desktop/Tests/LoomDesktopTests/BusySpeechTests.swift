@@ -125,23 +125,25 @@ final class BusySpeechTests: ScreenTestCase {
     }
 
     func testTheTreeOfABusyPageInAWindowWithAnInnerPageAndACover() throws {
-        let window = try open("state modal = false\nstate waiting = true\nVStack { Button(\"Send\") {}.busy(waiting); Media(\"screen:child\").frame(width: 200, height: 100).accessibility(role: modal ? \"none\" : \"\") }")
+        let window = try open("state waiting = true\nVStack { Button(\"Send\") {}.busy(waiting); Media(\"screen:child\").frame(width: 200, height: 100) }")
         let child = try open("state waiting = true\nVStack { Text(\"Row\"); VStack { Button(\"Save\") {} }.busy(waiting) }")
-        let other = try open("state muted = false\nVStack { Toggle(\"Mute\", isOn: $muted) }")
+        let other = try open("state muted = false\nVStack { Toggle(\"Mute\", isOn: $muted); Media(\"screen:cover\").frame(width: 200, height: 100).accessibility(role: \"none\") }")
+        let covered = try open("state waiting = true\nVStack { Button(\"Hidden\") {}.busy(waiting) }")
         window.embedded = { $0 == "screen:child" ? child : nil }
+        other.embedded = { $0 == "screen:cover" ? covered : nil }
         window.frame(size, scale: 1, time: 0)
         other.frame(size, scale: 1, time: 0)
-        let held = ["button Send Loading true false false", "text Row  false true false", "button Save Loading true false false"]
+        let held = ["button Send Loading false false false", "text Row  false true false", "button Save Loading false false false"]
         XCTAssertEqual(tree(window, at: 1), held)
         XCTAssertEqual(tree(other, at: 1), ["toggle Mute  false true false"])
         for time in [1.3, 1.4] {
             window.frame(size, scale: 1, time: time)
             XCTAssertEqual(tree(window, at: time), held + ["text Loading  false true true", "text Loading  false true true"])
+            XCTAssertEqual(tree(other, at: time), ["toggle Mute  false true false"])
         }
-        window.change(0) { $0.set("modal", .bool(true)); $0.set("waiting", .bool(false)) }
+        wait(window, false)
         wait(child, false)
-        window.frame(size, scale: 1, time: 2)
-        XCTAssertEqual(tree(window, at: 2).filter { $0.hasPrefix("text Done") }, ["text Done  false true true"])
+        XCTAssertEqual(tree(window, at: 2).filter { $0.hasPrefix("text") }, ["text Row  false true false", "text Done  false true true", "text Done  false true true"])
     }
 
     func testNothingIsTimedWithoutAScreenReader() throws {
