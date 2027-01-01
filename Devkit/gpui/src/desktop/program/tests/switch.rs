@@ -192,10 +192,12 @@ fn a_focus_the_window_asks_for_takes_the_keys_from_an_inner_field() {
     let held = RefCell::new(None);
     let heard = run(source, [200., 100.], &[
         &|page, heard| *held.borrow_mut() = Some(embed(page, "one", inner, heard, "inner ")),
-        &|_, _| held.borrow().as_ref().unwrap().focus_field("inner", false),
+        &|page, _| { hold(page, 100., 25.); let_go(page, 100., 25.) },
+        &|_, _| assert!(edits(held.borrow().as_ref().unwrap())),
         &|page, _| _ = page.handle("show", &[]),
         &|page, _| assert!(edits(page)),
         &|page, _| press(page, "d"),
+        &|_, _| {},
         &|_, _| assert!(!edits(held.borrow().as_ref().unwrap())),
     ]);
     assert_eq!(heard, ["search d"]);
@@ -356,16 +358,21 @@ fn held_text_lights_no_view_it_is_carried_over_until_the_button_goes_up() {
             Rect().frame(width: 200, height: 60).hoverColor(.red).onTap {}.onHover { emit("hover", hovering) }
         }
     "#;
+    let picked = |page: &Page| page.read(|page| page.layout.focused_field().map(|(_, field)| (field.edit.text().to_owned(), field.edit.selection()))).unwrap();
+    let lit = |page: &Page| page.read(|page| page.layout.highlighted().is_some()).unwrap();
     let heard = run(source, [200., 100.], &[
         &|page, _| page.focus_field("note", true),
         &|_, _| {},
-        &|page, heard| { mark(heard, format!("before {:?}", loom_bridge::selected_text(page.0.id))); hold(page, 20., 20.) },
-        &|page, heard| { mark(heard, "down"); mouse_at(page, 24., 60., true) },
-        &|page, heard| { mark(heard, "moved"); mouse_at(page, 30., 70., true) },
-        &|page, heard| mark(heard, format!("held {} {}", page.0.hands.is_pressed.get(), page.read(|page| page.layout.highlighted().is_some()).unwrap())),
+        &|page, _| hold(page, 20., 20.),
+        &|page, _| mouse_at(page, 24., 60., true),
+        &|page, _| mouse_at(page, 30., 70., true),
+        &|page, heard| mark(heard, format!("held {:?} {}", picked(page), lit(page))),
         &|page, _| let_go(page, 30., 70.),
+        &|_, _| {},
+        &|page, heard| mark(heard, format!("released {}", lit(page))),
     ]);
-    assert_eq!(heard, ["held", "hover true"]);
+    let heard = heard.into_iter().filter(|event| !event.starts_with("hover")).collect::<Vec<_>>();
+    assert_eq!(heard, ["held Some((\"one two three\", 0..13)) false", "released true"]);
 }
 
 const HANDLE: &str = r#"
@@ -519,7 +526,10 @@ fn a_pager_turns_once_when_the_fingers_lift_after_a_flick() {
         Rect() }.frame(width: 200, height: 200).onChange { emit("page", newValue) }
     "#;
     for (dx, turned) in [(-30., &["page 1"][..]), (-3., &[]), (30., &[])] {
-        let moved = |phase| move |page: &Page, _: &Heard| pixels(page, [100., 100.], [dx, 0.], phase);
+        let moved = |phase| move |page: &Page, _: &Heard| {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            pixels(page, [100., 100.], [dx / 4., 0.], phase);
+        };
         let (begun, goes) = (moved(TouchPhase::Started), moved(TouchPhase::Moved));
         let heard = run(source, [200., 200.], &[
             &begun,
@@ -582,13 +592,18 @@ fn a_game_without_the_keys_hears_no_key_and_no_release() {
             embed(page, "one", GAME, heard, "one ");
             embed(page, "two", GAME, heard, "two ");
         },
-        &|page, _| mouse_at(page, 100., 25., false),
+        &|page, _| {
+            press(page, "w");
+            key_up(page, "w");
+        },
+        &|_, heard| mark(heard, "pressed"),
+        &|page, _| { hold(page, 100., 25.); let_go(page, 100., 25.) },
         &|page, _| {
             press(page, "w");
             key_up(page, "w");
         },
     ]);
-    assert_eq!(heard, ["one key w true", "one key w false"]);
+    assert_eq!(heard, ["pressed", "one key w true", "one key w false"]);
 }
 
 #[test]
@@ -773,6 +788,8 @@ fn marked(content: &str) -> (Vec<[f64; 4]>, f64) {
             }
         },
         &|_, _| {},
+        &|page, _| assert!(loom_bridge::selected_text(page.0.id).is_some(), "{content}"),
+        &|_, _| {},
         &|page, _| {
             loom_bridge::with_page_snapshot(page.0.id, |shown| {
                 let mut found = found.borrow_mut();
@@ -793,7 +810,7 @@ fn marked(content: &str) -> (Vec<[f64; 4]>, f64) {
 fn a_selected_word_is_as_high_as_the_line_the_page_draws() {
     for style in ["fontSize(13)", "fontSize(14)", "fontSize(16)", "fontSize(28)", "fontSize(14).lineHeight(points: 30)"] {
         let (rects, height) = marked(&format!(r#"Text("some").{style}.selectable()"#));
-        assert_eq!(rects.len(), 1, "{style}");
+        assert_eq!(rects.len(), 1, "{style} {height}");
         assert!((rects[0][3] - height).abs() <= 1., "{style} {} {height}", rects[0][3]);
     }
 }
@@ -813,4 +830,22 @@ fn selected_lines_with_space_between_them_are_one_filled_shape() {
             assert!((pair[0].rect.y + pair[0].rect.height - pair[1].rect.y).abs() < 0.01, "{content} {rects:?}");
         }
     }
+}
+
+#[test]
+fn rows_moved_by_an_animated_insert_under_a_resting_pointer_hear_their_hover() {
+    let source = r#"
+        state items = [1, 2, 3, 4, 5]
+        on go() { withAnimation(0.3) { items = [0] + items } }
+        List(spacing: 0) { for i in items key i { Rect().frame(width: 400, height: 50).onHover { emit("hover", i, hovering) } } }.frame(width: 400, height: 300, alignment: .topLeading)
+    "#;
+    let later: Step<'_> = &|page, _| page.wait(0.05);
+    let mut steps: Vec<Step<'_>> = vec![
+        &|page, _| mouse_at(page, 50., 125., false),
+        later,
+        &|page, heard| { mark(heard, "inserted"); _ = page.handle("go", &[]) },
+    ];
+    steps.extend([later; 12]);
+    let heard = run(source, [400., 300.], &steps);
+    assert_eq!(heard, ["hover 3 true", "inserted", "hover 3 false", "hover 2 true"]);
 }
