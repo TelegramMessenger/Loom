@@ -42,6 +42,13 @@ pub(super) fn takes(live: &mut LivePage, input: &Typed<'_>) -> Option<()> {
     set(&mut live.page, states)
 }
 
+/// Whether a key belongs to the text of the search field. The search itself takes Return and Escape only.
+pub(super) fn leaves_key(live: &mut LivePage, input: &Typed<'_>) -> bool {
+    use loom_runtime::controls::input_keys::navigation;
+    let Typed::Key { code, .. } = *input else { return false };
+    live.code.is_some() && live.page.entry_frame().is_none() && !matches!(navigation(code), Some("return" | "escape"))
+}
+
 /// Which of the commands of the edit menu the code editor offers now.
 pub(super) fn offered(live: &mut LivePage, selectors: [&str; 7]) -> Option<[bool; 7]> {
     live.code.as_ref()?;

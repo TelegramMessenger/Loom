@@ -1286,7 +1286,8 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 live.library.replace(library::Replies::read(replies)?)?;
                 live.page.set_loop_pause(pause);
                 live.metrics.install(updates, reset, total);
-                live.page.set_host_asked_document(modifiers & DOCUMENT_ASKED != 0);
+                let asked = modifiers & DOCUMENT_ASKED != 0 || super::code::leaves_key(live, &input);
+                live.page.set_host_asked_document(asked);
                 let answer = typed_reply(live, input, surface, report);
                 live.page.set_host_asked_document(false);
                 live.drag_revision = None;

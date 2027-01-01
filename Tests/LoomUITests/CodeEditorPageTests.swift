@@ -170,6 +170,9 @@ final class CodeEditorPageTests: XCTestCase {
         host.insertText("one", replacementRange: NSRange(location: NSNotFound, length: 0))
         host.updateNow()
         XCTAssertEqual(found(), "1 of 3")
+        for (letter, code) in [("q", 12), ("\u{7f}", 51), ("\u{f702}", 123), ("\u{7f}", 51), ("n", 45)] as [(String, UInt16)] { try key(letter, code, []) }
+        XCTAssertEqual(editor.page.value(of: "query"), .string("one"))
+        XCTAssertEqual(found(), "1 of 3")
         try click("find.next")
         XCTAssertEqual(found(), "2 of 3")
         try click("find.previous")
