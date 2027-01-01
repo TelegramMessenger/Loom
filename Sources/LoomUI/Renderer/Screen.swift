@@ -2593,32 +2593,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         requestHostFrame(257)
     }
 
-    func step(_ e: Element, by direction: Int) {
-        guard let page = hostedPage, let id = page.handles([e]).first?.id,
-              var answer = page.observe([.string("adjustStep"), .int(id), .int(direction)]),
-              let next = e.kind == .slider ? answer.double().map(Value.double) : answer.count().map(Value.int) else { return }
-        change(e, next)
-    }
-
-    func reveal(_ e: Element, _ part: CGRect? = nil, pages: Bool = true, margin: CGFloat = 0) {
-        var parent = e.parent
-        while let scroll = parent {
-            defer { parent = scroll.parent }
-            guard scroll.kind.isScroll, pages || !scroll.isPager else { continue }
-            finishOpening()
-            guard let back = window(scroll).inverse else { continue }
-            let frame = part.map(layer(e).then(back).bounds) ?? window(e).then(back).bounds(CGRect(origin: .zero, size: e.frame.size)), size = scroll.frame.size
-            let top = max(0, scroll.contentInsetTop), bottom = size.height - max(0, scroll.contentInsetBottom)
-            let room = top < bottom ? (top: top, bottom: bottom) : (top: 0, bottom: size.height)
-            func step(_ low: CGFloat, _ high: CGFloat, _ from: CGFloat, _ to: CGFloat) -> CGFloat { low < from ? low - from - margin : high > to ? min(high - to + margin, low - from) : 0 }
-            if scroll.kind == .hscroll {
-                scroll.scrollOffset.x = max(0, min(scroll.contentSize.width - size.width, scroll.scrollOffset.x + step(frame.minX, frame.maxX, 0, size.width)))
-            } else {
-                scroll.settleScroll(at: max(0, min(scroll.maxScrollOffset, scroll.scrollOffset.y + step(frame.minY, frame.maxY, room.top, room.bottom))))
-            }
-        }
-    }
-
     func page(_ name: String, back: Bool, repeats: Bool) {
         guard let hostedPage else { return }
         let move = { [weak hostedPage] in _ = hostedPage?.send([[.int(4), .string(name), .bool(repeats)]], at: .zero, modifiers: back ? UInt32(LoomModifierFlags.shift.rawValue) : 0) }
