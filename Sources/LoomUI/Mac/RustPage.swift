@@ -156,7 +156,6 @@ extension LoomBridgeObject {
         try? self.init(LoomBridgeAnswer(id: answer.id, length: answer.length, state: answer.state, reason: answer.reason))
     }
 
-    var motion: LoomRustScroll.Motion? { Self.bytes(LoomRustMotion(id)).flatMap(LoomRustScroll.read) }
     func nativeState(_ query: [UInt8]) -> UInt8 { (try? loom_page_observe(id, query, query.count).bytes())?.first ?? 1 }
 
     static func bytes(_ answer: LoomRustAnswer) -> [UInt8]? {
@@ -904,7 +903,7 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
         }
         if let cached, kind != .shader || (cached as? LoomLayer)?.shader?.list == shader { return cached }
         if kind == .shader, raw.first == 255 {
-            guard let layer = view.pipeline.pageShader(&reader, shader, size: frame.size, reusing: old?.layer as? LoomLayer) else { return nil }
+            guard let layer = view.pipeline.renderer.pageShader(&reader, shader, size: frame.size, reusing: old?.layer as? LoomLayer) else { return nil }
             return keep(layer, [])
         }
         var leaf = reader
@@ -1106,7 +1105,11 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
         for layer in display.layers(page: page.id, node: row.node, ordinal: row.ordinal) { LoomRevealMotion.pulse(layer, since: since) }
     }
     func reveal(_ id: String, _ edge: LoomRevealEdge?, _ previous: String, _ animated: Bool, _ flash: Bool) -> Bool {
-        guard jump(id, edge == nil ? 4 : edge == .top ? 5 : 6, previous, view.themeScale, animated, .nan) else { return false }
+        if isLive, view.layerScroll?.moving != nil { flushPendingSync() }
+        guard isLive, let page,
+              page.observe([.string("scrollEnqueue"), .string(id), .int(edge == nil ? 4 : edge == .top ? 5 : 6), .string(previous), .double(Double(view.themeScale)), .bool(animated), .double(.nan), .bool(true)]) != nil else { return false }
+        scrollingToRow = true
+        if view.layerScroll?.moving != nil { view.layerScroll?.tick(0) }
         cancelRevealFlash()
         flashRequest = flash ? id : nil
         sync(.scroll); flushPendingSync(); return revealLocation(id) != nil
@@ -1129,15 +1132,6 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
     private func indexedScroll(_ name: String?) -> Element? {
         guard let page, !places.isEmpty, var reply = page.observe([.string("scrollInstance"), name.map(Value.string) ?? .null]), let i = reply.count(), reply.isAtEnd else { return nil }
         return places.first { $0.instance == i }?.element
-    }
-    func enqueue(_ request: LoomScrollRequest) -> Bool { request.enqueue(jump) }
-    private func jump(_ id: String, _ kind: UInt8, _ anchor: String, _ value: CGFloat, _ animated: Bool, _ duration: Double) -> Bool {
-        let moving = isLive ? view.layerScroll?.moving : nil
-        if moving != nil { flushPendingSync() }
-        guard isLive, let page else { return false }
-        if let e = moving, let jump = page.previewScroll(id, kind: kind, anchor: anchor, value: value, animated: animated, duration: duration), places.contains(where: { $0.element === e && $0.instance == jump.scroll }) { view.layerScroll?.yield(e, toEdge: jump.edge) }
-        guard page.enqueueScroll(id, kind: kind, anchor: anchor, value: value, animated: animated, duration: duration) else { return false }
-        scrollingToRow = true; return true
     }
     private func readMotion() -> [LoomRustScroll]? {
         guard let motion = page?.motion else { return nil }
@@ -2040,6 +2034,9 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
         waiting = nil
         stepped = frameTime
         if observing, let commitObserver { observing = false; CFRunLoopRemoveObserver(CFRunLoopGetMain(), commitObserver, .commonModes) }
+        if view.runtime.pageSession?.pendingScroll == true, view.layerScroll?.moving != nil {
+            view.layerScroll?.tick(0)
+        }
         isWorking = true
         defer {
             isWorking = false
@@ -2233,11 +2230,12 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
         guard let target, let id = identity ?? lentIdentity(target) else { (tabTarget, tabFocus) = (nil, nil); return }
         (tabTarget, tabFocus) = (target, id)
     }
-    func tabRing() -> (frame: CGRect, radius: CGFloat)? {
-        guard let tabTarget, let identity = keyIdentity(tabTarget) else { return nil }
+    func tabRing(for target: Element? = nil) -> (frame: CGRect, radius: CGFloat)? {
+        guard let target = target ?? tabTarget,
+              let identity = keyIdentity(target) ?? view.runtime.projectedInstance(of: target).map({ .int(Int(truncatingIfNeeded: $0)) }) else { return nil }
         let offset = liveSlide()
         guard var r = observe([.string("tabRing"), identity, offset.scroll, .double(offset.distance)]), let index = r.count() else { return nil }
-        guard index != UInt32.max else { view.focus(nil); return nil }
+        guard index != UInt32.max else { if target === tabTarget { view.focus(nil) }; return nil }
         guard let frame = r.rect(), let radius = r.double() else { return nil }
         return (frame, CGFloat(radius))
     }
@@ -2616,6 +2614,10 @@ final class LoomRustPage: LoomRustSessionHost, LoomPageRows, LoomInputPage, Loom
             else if !settleScrolls(&elements) { return fail("scroll", reason) }
         } else {
             guard page != nil else { return }
+            if runtime.pageSession?.pendingScroll == true {
+                runtime.pageSession?.pendingScroll = false
+                scrollingToRow = true
+            }
             let nextSurface = currentSurface()
             if !scrollingToRow, runtime.pageSession?.dirty != true, onlyScrolls(nextSurface) {
                 if inputsChanged || !view.editedKeyFields.isEmpty { placeHostedLayers() }
@@ -2788,18 +2790,6 @@ enum LoomRustFallbacks {
     }
 }
 
-private extension LoomPipeline {
-    func pageShader(_ reader: inout LoomRustReader, _ list: LoomShaderList?, size: CGSize, reusing old: LoomLayer?) -> LoomLayer? {
-        guard reader.byte() != nil, let spec = reader.value(), let (passes, instances) = reader.shaderParts(), reader.isAtEnd else { return nil }
-        let layer = old ?? LoomLayer()
-        layer.bounds.size = size; layer.contentsScale = renderer.scale
-        renderer.bindShader(layer, .rect, spec, passes: passes, instances: instances, list: list)
-        layer.shader?.inputs?.refresh()
-        if layer.shader?.fill == true { layer.shader?.refresh() }
-        return layer
-    }
-}
-
 final class LoomRustLayerPage {
     private unowned let host: LoomLayerHost
     private var cleanup: Timer? { didSet { oldValue?.invalidate() } }
@@ -2873,7 +2863,7 @@ final class LoomRustLayerPage {
         guard result.state == 0, let raw = result.id == 0 ? bytes : (try? result.bytes()) else { return nil }
         var reader = LoomRustReader(raw, count: result.length), style = Style()
         let pipeline = host.pipeline, key = id << 8 | UInt64(kind.rawValue), old = parts[key]?.0
-        if kind == .shader, raw.first == 255, let layer = pipeline.pageShader(&reader, shader, size: frame.size, reusing: old) {
+        if kind == .shader, raw.first == 255, let layer = pipeline.renderer.pageShader(&reader, shader, size: frame.size, reusing: old) {
             parts[key] = (layer, nil); return layer
         }
         let isParticles = kind == .control && raw.first == NodeKind.particles.rawValue

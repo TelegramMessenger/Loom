@@ -20,8 +20,6 @@ public struct LoomShaderTextureSpec: Equatable {
     public let source: Source
     public let wrap: Wrap
     public let filter: Filter
-    public let columns: Int
-    public let rows: Int
     public var mipmapped: Bool { filter == .trilinear }
 
     public init?(_ value: Value) {
@@ -29,10 +27,7 @@ public struct LoomShaderTextureSpec: Equatable {
         if let grid = fields["grid"] {
             guard let list = grid.asList, list.count == 2,
                   let c = list[0].asDouble.flatMap(Int.init(exactly:)), let r = list[1].asDouble.flatMap(Int.init(exactly:)),
-                  let layout = LoomShaderInstanceGrid(columns: c, rows: r) else { return nil }
-            (columns, rows) = (layout.columns, layout.rows)
-        } else {
-            (columns, rows) = (1, 1)
+                  (1...256).contains(c), (1...256).contains(r) else { return nil }
         }
         guard let wrap = Wrap(rawValue: fields["wrap"]?.asString ?? "clamp"),
               let filter = Filter(rawValue: fields["filter"]?.asString ?? "linear") else { return nil }
@@ -73,7 +68,7 @@ public struct LoomShaderTextureSpec: Equatable {
     }
 
     public static func valid(_ width: Int, _ height: Int) -> Bool {
-        LoomTexturePixels.validShaderSize(width, height)
+        (1...2048).contains(width) && (1...2048).contains(height) && width * height <= 1_048_576
     }
 
     public static func noise(seed: UInt32, count: Int) -> [UInt8] {

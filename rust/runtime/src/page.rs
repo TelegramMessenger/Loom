@@ -1086,7 +1086,13 @@ impl<'doc> Page<'doc> {
         let draws = self.display.drawing().is_none();
         let result = self.session.show(&mut self.layout, host, size)
             .and_then(|_| self.follow_added_tokens(host, size))
-            .and_then(|_| self.navigation.step(&mut self.layout, &mut self.session, host, size, surface.now, draws));
+            .and_then(|_| {
+                if draws && self.layout.is_moving() {
+                    self.advance_scrolls(host, size, Moment { now: surface.now, reduces_motion: true }, None).map(|_| ())
+                } else {
+                    self.navigation.step(&mut self.layout, &mut self.session, host, size, surface.now, draws)
+                }
+            });
         self.layout.host_kept.clear();
         self.layout.free_scroll = None;
         self.layout.previewing_placement = false;
@@ -1814,6 +1820,15 @@ impl<'doc> Page<'doc> {
             .advance(ticket, &self.layout, &mut self.session, current, limit)
     }
 
+    pub fn take_scroll_effects(&mut self) -> Result<bool> {
+        let requests = self.session.take_scrolls()?;
+        let took = !requests.is_empty();
+        for request in requests {
+            self.request_scroll_after(request, None);
+        }
+        Ok(took)
+    }
+
     pub fn request_scroll(&mut self, request: crate::layout::request::ScrollRequest) {
         self.layout.scroll_to(request);
     }
@@ -2077,16 +2092,23 @@ impl<'doc> Page<'doc> {
         self.act_on_told(nodes, row, action, self.surface.now, host)
     }
 
-    pub fn turn_told(&mut self, identity: u64, action: AccessAction, now: f64, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
+    pub fn turn_told(&mut self, identity: u64, action: AccessAction, now: f64, animated: bool, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
         if !now.is_finite() || !matches!(action, AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_)) {
             return Ok(false);
         }
         self.sync_controls()?;
         let nodes = self.access_rows(host, true, self.lists_protected(host))?;
         let Some(row) = nodes.iter().position(|node| {
-            node.role == access::Role::ScrollBar && self.session.instances()[node.instance as usize].identity.0 == identity
+            matches!(node.role, access::Role::ScrollBar | access::Role::ScrollArea)
+                && self.session.instances()[node.instance as usize].identity.0 == identity
         }) else { return Ok(false) };
-        self.act_on_told(nodes, row, action, now, host)
+        let reduced = self.surface.reduces_motion;
+        if !animated {
+            self.surface.reduces_motion = true;
+        }
+        let result = self.act_on_told(nodes, row, action, now, host);
+        self.surface.reduces_motion = reduced;
+        result
     }
 
     pub fn act_on_told(&mut self, nodes: Vec<AccessNode>, row: usize, action: AccessAction, now: f64, host: &mut (impl TextHost + AccessHost)) -> Result<bool> {
@@ -2462,8 +2484,8 @@ impl<'doc> Page<'doc> {
                 )
             };
             let performed = match action {
-                _ if node.role == access::Role::ScrollBar => Ok(target.scroll.is_some_and(|position| {
-                    let turns = access::turn(&self.session, &mut self.layout, node.element, position, action);
+                _ if matches!(node.role, access::Role::ScrollBar | access::Role::ScrollArea) => Ok(target.scroll.is_some_and(|position| {
+                    let turns = access::turn(&self.session, &mut self.layout, node.element, position, action, !self.surface.reduces_motion);
                     if turns && !position.horizontal {
                         state.controls.bars.scrolled = Some((self.layout.identity(node.element), self.surface.now));
                     }
@@ -2821,7 +2843,7 @@ impl<'doc> Page<'doc> {
                     let at = self.named_instance(id).filter(|_| !id.is_empty())?;
                     let laid = self.layout.laid_instance(&self.session, at)?;
                     self.layout.element(laid as usize).filter(|&element| !self.layout.is_hidden(element))?;
-                    self.inspected_frame(laid).ok()
+                    self.drawn_frame(laid).ok()
                 }
                 effects::Place::Rect(rect) => Some(*rect),
                 effects::Place::Nowhere => None,
@@ -3096,6 +3118,19 @@ impl<'doc> Page<'doc> {
 
     pub fn inspected_frame(&mut self, instance: u32) -> Result<Frame> {
         self.inspected_frame_in(instance, None)
+    }
+
+    pub fn drawn_frame(&mut self, instance: u32) -> Result<Frame> {
+        let Some(e) = self.layout.element(instance as usize) else { return Err(Error::PageFault) };
+        if !self.layout.paints[e as usize].insets {
+            return self.inspected_frame(instance);
+        }
+        self.sync_controls()?;
+        let insets = self.layout.insets(e);
+        self.interaction
+            .as_ref()
+            .and_then(|state| state.view.drawn_inset_frame(instance, insets))
+            .ok_or(Error::PageFault)
     }
 
     pub fn inspected_frame_in(&mut self, instance: u32, container: Option<u32>) -> Result<Frame> {
@@ -3979,6 +4014,69 @@ impl<'doc> Page<'doc> {
         }).ok_or(Error::PageFault)?;
         if stopped.is_some() { return Err(Error::PageFault); }
         Ok(())
+    }
+
+    pub fn visit_uncovered_hits(
+        &mut self,
+        point: Point,
+        is_raised: impl Fn(InstanceId) -> bool,
+        mut visit: impl FnMut(crate::controls::hit::Hit, &Session<'doc>, &PageLayout) -> Option<()>,
+    ) -> Result<()> {
+        self.revision()?;
+        self.sync_controls()?;
+        let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = interaction.view.scene().ok_or(Error::PageFault)?;
+        let instances = self.session.instances();
+        let possible = scene.tree.nodes.iter().any(|n| n.above_natives);
+        let mut cover = crate::controls::hit::NativeCover::new(possible);
+        let stopped = interaction.controls.walk.first_with_covered(&scene.tree, scene.root, point, |hit| {
+            let hidden = cover.hides(&scene.tree.nodes, scene.targets, hit.instance, |at| {
+                instances.get(at as usize).is_none_or(|i| is_raised(i.identity))
+            });
+            !hidden && visit(hit, &self.session, &self.layout).is_none()
+        });
+        if stopped.is_some() { return Err(Error::PageFault); }
+        Ok(())
+    }
+
+    pub fn stops_click_before(&mut self, point: Point, hosts: &[InstanceId]) -> Result<bool> {
+        self.revision()?;
+        self.sync_controls()?;
+        let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = interaction.view.scene().ok_or(Error::PageFault)?;
+        let instances = self.session.instances();
+        let hit = interaction.controls.walk.first_with_covered(&scene.tree, scene.root, point, |hit| {
+            instances.get(hit.instance as usize).is_some_and(|i| hosts.contains(&i.identity))
+                || crate::controls::hit::stops_click(&scene.tree, scene.targets, hit.instance)
+        });
+        Ok(hit.is_some_and(|hit| !instances.get(hit.instance as usize).is_some_and(|i| hosts.contains(&i.identity))))
+    }
+
+    pub fn reaches_body(&mut self, point: Point) -> Result<bool> {
+        self.revision()?;
+        self.sync_controls()?;
+        let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
+        let scene = interaction.view.scene().ok_or(Error::PageFault)?;
+        let has_physics = |at: u32| {
+            self.layout.element(at as usize).and_then(|e| self.layout.effects.get(&e)).is_some_and(|fx| fx.has_physics())
+        };
+        let visible = |at: u32| {
+            std::iter::successors(Some(at), |&i| scene.tree.nodes.get(i as usize).and_then(|n| n.parent))
+                .all(|i| scene.tree.nodes.get(i as usize).is_some_and(|n| !n.invisible))
+        };
+        let top = interaction.controls.walk.first_with_covered(&scene.tree, scene.root, point, |hit| {
+            has_physics(hit.instance)
+                || scene.targets.get(hit.instance as usize).is_some_and(|t| t.control.interactive())
+                || (visible(hit.instance) && scene.tree.nodes.get(hit.instance as usize).is_some_and(|n| n.paints_at(hit.point)))
+        });
+        let Some(top) = top else { return Ok(false) };
+        for at in std::iter::successors(Some(top.instance), |&i| scene.tree.nodes.get(i as usize).and_then(|n| n.parent)) {
+            if scene.targets.get(at as usize).is_some_and(|t| t.control.kind == crate::controls::widgets::Kind::Field || t.is_picker) {
+                return Ok(false);
+            }
+            if has_physics(at) { return Ok(true); }
+        }
+        Ok(false)
     }
 
     pub fn hit_target(

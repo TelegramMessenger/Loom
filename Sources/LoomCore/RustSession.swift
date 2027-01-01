@@ -147,7 +147,6 @@ public final class LoomTestPage: LoomRules {
     public private(set) var evaluations: UInt64 = 0
     public private(set) var lists: [(element: Element, count: Int)] = []
     public var hasPendingChanges: Bool { pageSession?.dirty == true }
-    package var scrolls: [LoomRustScroll] { pageSession?.scrolls ?? [] }
     public init(document: Document, environment: LoomEnvironment? = nil, initialState: [String: Value] = [:], libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted) {
         self.trust = trust
         self.libraries = libraries
@@ -237,22 +236,22 @@ public enum LoomHeadlessPage {
     }
 }
 
+extension LoomBridgeObject {
+    package var motion: LoomRustScroll.Motion? { (try? use { loom_page_motion($0) }.bytes()).flatMap(LoomRustScroll.read) }
+}
+
 public final class LoomRustSession {
-    package var scrolls: [LoomRustScroll] {
-        (try? handle?.use { loom_page_motion($0) }.bytes()).flatMap(LoomRustScroll.read)?.scrolls ?? []
-    }
     public let document: Document
     #if DEBUG || LOOM_DIAGNOSTICS
     public private(set) var diagnostics = LoomDiagnostics.current
     #endif
     public private(set) var hasPagers = false, declinesFocus = false, hasLoadMore = false, hasGeometryBindings = false
-    public private(set) var hasBlocksPaging = false, hasSwallowsScroll = false, hasDragThresholds = false, hasBusy = false
+    public private(set) var hasSwallowsScroll = false, hasDragThresholds = false, hasBusy = false
     package private(set) var hasTransitions = false, hasOpacity = false
     public private(set) var busyGeneration = 0
     public private(set) var changeCount = 0
-    public private(set) var hasBeenBusy = false
     package private(set) var hierarchyGeneration = 0
-    package private(set) var scrollTargetGeneration = 0, realizedTooltipCount = 0
+    package private(set) var scrollTargetGeneration = 0
     package private(set) var pointerCensus: PointerCensus = []
     package var traceInput: ((String, String, [Value]) -> Void)?
     private var openingSlots: [Value]
@@ -981,7 +980,6 @@ public final class LoomRustSession {
               }) else { return false }
         guard let pointers = hosting ? reader.byte() : 0, pointers <= 31 else { return false }
         let structural = update == 1, layout = update != 2
-        var tooltips = 0
         var changed: [Element] = []
         let old = instances
         let prior = ids.map { old[previous[$0.0] ?? $0.0] }
@@ -1029,8 +1027,6 @@ public final class LoomRustSession {
             }
             if structural && element.kind == .media { media.append(element) }
             if hosting {
-                if !element.storedStyle.tooltip.isEmpty { tooltips += 1 }
-                if element.storedStyle.busy { self.hasBeenBusy = true }
                 if flags & 2 != 0 {
                     if !projectingRows, prior[index] != nil, self.pending.changed.isEmpty { element.dirty.subtract([.created, .inserted]) }
                     if structural { element.invalidateLayout() }
@@ -1073,7 +1069,6 @@ public final class LoomRustSession {
         }
         if hosting {
             pointerCensus = PointerCensus(rawValue: pointers)
-            realizedTooltipCount = tooltips
             if hasBusy { busyGeneration &+= 1 }
             if structural {
                 hierarchyGeneration &+= 1
@@ -1196,7 +1191,6 @@ public final class LoomRustSession {
     private var awaitingReply = false
     package weak var text: TextMeasurer?
     var measuring: [Element]?
-    var measuringLeaf = false
     private var projection: (environment: LoomFindEnvironment, text: TextMeasurer?)?
     package var onRendered: (() -> Void)?
     package func searchRows(_ request: [Value], environment: LoomFindEnvironment, text: TextMeasurer?) -> LoomRustReader? {
@@ -1234,12 +1228,12 @@ public final class LoomRustSession {
         default: return nil
         }
     }
-    package var dirty = true, changesFromRender = false
+    package var dirty = true, changesFromRender = false, pendingScroll = false
     private var chunks: [UInt8] = [], chunkShapes: [LoomShape] = [], rowsAhead: LoomRowsAhead?
     package static let initialSurface: Value = .list([.int(0), .int(0), .int(0), .int(1), .int(1), .int(0), .null, .int(0)])
 
     func prepareLayout(_ layout: LoomHostLayout) -> Bool {
-        guard thread == ObjectIdentifier(Thread.current), !measuringLeaf, handle != nil, permitsPageSession else { return false }
+        guard thread == ObjectIdentifier(Thread.current), handle != nil, permitsPageSession else { return false }
         if owner == nil, layout.hostedSession !== self, text !== layout.measurer { text = layout.measurer; layoutRevision &+= 1 }
         giveFonts()
         if root.subtreeInvalidated {
@@ -1306,9 +1300,8 @@ public final class LoomRustSession {
         func has(_ bit: Int) -> Bool { facts & UInt32(bit) != 0 }
         (hasWatches, hasPagers, declinesFocus) = (has(LOOM_FACT_WATCHES_CHANGES), has(LOOM_FACT_PAGES), has(LOOM_FACT_DECLINES_FOCUS))
         (hasLoadMore, hasGeometryBindings) = (has(LOOM_FACT_LOADS_MORE), has(LOOM_FACT_BINDS_GEOMETRY))
-        (hasBlocksPaging, hasSwallowsScroll) = (has(LOOM_FACT_BLOCKS_PAGING), has(LOOM_FACT_SWALLOWS_SCROLL))
+        hasSwallowsScroll = has(LOOM_FACT_SWALLOWS_SCROLL)
         (hasDragThresholds, hasBusy) = (has(LOOM_FACT_HAS_DRAG_THRESHOLDS), has(LOOM_FACT_BUSY))
-        hasBeenBusy = hasBeenBusy || has(LOOM_FACT_ALWAYS_BUSY)
         (hasTransitions, hasOpacity) = (has(LOOM_FACT_HAS_TRANSITIONS), has(LOOM_FACT_HAS_OPACITY))
         guard opening != .borrowed else { return }
         (hoverHandlers, scrubHandlers, pressHandlers) = (has(LOOM_FACT_HEARS_HOVER), has(LOOM_FACT_HEARS_SCRUB), has(LOOM_FACT_HEARS_PRESS))
@@ -1435,20 +1428,6 @@ public final class LoomRustSession {
             value.append(text == nil ? 0 : 1)
             for shift in stride(from: 0, to: 64, by: 8) { value.append(UInt8(truncatingIfNeeded: page &>> shift)) }
             answer = value
-        case 23:
-            guard let session, let runtime, let measurer = session.text, !(measurer is LoomRustMeasurer),
-                  let index = reader.count(), let node = reader.count(), let row = reader.count(), let operation = reader.byte(),
-                  let frame = reader.rect(), let width = reader.double(), reader.isAtEnd else { return }
-            guard let element = runtime.measuredElement(index, node, frame, row: row) else { return }
-            session.measuringLeaf = true
-            defer { session.measuringLeaf = false }
-            if operation == 1 {
-                answer = LoomRustPacket.size(measurer.imageSize(element))
-            } else {
-                var out = LoomRustPacket.size(measurer.measureText(element, maxWidth: width))
-                if operation == 0 { out[5] = 3; out.append(measurer.textBrokeLines(element).map { $0 ? 2 : 1 } ?? 0) }
-                answer = out
-            }
         case 21:
             guard let key = reader.text(), let args = reader.values(), reader.isAtEnd else { return }
             answer = environment?.formatted(key, args).map { Array($0.utf8) }
@@ -1838,7 +1817,12 @@ public final class LoomRustSession {
                 let outer = self.directInput
                 self.directInput = tag >= 128
                 defer { self.directInput = outer }
-                if kind == 2, name.hasPrefix("p2d."), let runtime = self.runtime, !self.dirty {
+                if kind == 2, name.hasPrefix("scroll.") {
+                    self.pendingScroll = true
+                    self.dirty = true
+                    if let runtime = self.runtime { runtime.delegate?.loomRuntimeNeedsFlush(runtime) }
+                    else { self.page?.onNeedsFlush?() }
+                } else if kind == 2, name.hasPrefix("p2d."), let runtime = self.runtime, !self.dirty {
                     self.dirty = true
                     runtime.delegate?.loomRuntimeNeedsFlush(runtime)
                 }

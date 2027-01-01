@@ -84,7 +84,7 @@ final class StyleAndSpansCOWTests: XCTestCase {
 
         style.pressScale = 0.95
         let interact = ObjectIdentifier(try XCTUnwrap(style.rare?.v.interact))
-        style.tooltip = "tip"
+        style.hoverColor = .token("accent")
         XCTAssertEqual(style.rare.map(ObjectIdentifier.init), rare)
         XCTAssertEqual(style.rare?.v.interact.map(ObjectIdentifier.init), interact)
 
@@ -109,11 +109,10 @@ final class StyleAndSpansCOWTests: XCTestCase {
         XCTAssertEqual(style.zIndex, 3)
         XCTAssertEqual(style.transition, "fade")
         XCTAssertEqual(style.pressScale, 0.95)
-        XCTAssertEqual(style.tooltip, "tip")
+        XCTAssertEqual(style.hoverColor, .token("accent"))
         XCTAssertEqual(style.aspect, 2)
         XCTAssertEqual(style.minHeight, 44)
         XCTAssertTrue(style.hasSurface)
-        XCTAssertTrue(style.hasNonShapeEffects)
         XCTAssertTrue(style.needsLayer)
     }
 
@@ -126,7 +125,7 @@ final class StyleAndSpansCOWTests: XCTestCase {
         original.chartType = "area"
         original.accessibilityLabel = "origLabel"
         original.zIndex = 1
-        original.tooltip = "origTip"
+        original.hoverColor = .token("accent")
         original.aspect = 1
 
         var copy = original
@@ -152,7 +151,7 @@ final class StyleAndSpansCOWTests: XCTestCase {
         copy.placeholder = "copy"
         copy.accessibilityLabel = "copyLabel"
         copy.zIndex = 9
-        copy.tooltip = "copyTip"
+        copy.hoverColor = .token("highlight")
         copy.aspect = 4
         copy.borderWidth = 3
 
@@ -163,12 +162,12 @@ final class StyleAndSpansCOWTests: XCTestCase {
         XCTAssertEqual(original.chartType, "area")
         XCTAssertEqual(original.accessibilityLabel, "origLabel")
         XCTAssertEqual(original.zIndex, 1)
-        XCTAssertEqual(original.tooltip, "origTip")
+        XCTAssertEqual(original.hoverColor, .token("accent"))
         XCTAssertEqual(original.aspect, 1)
 
         var rebuilt = Style()
         rebuilt.aspect = 4
-        rebuilt.tooltip = "copyTip"
+        rebuilt.hoverColor = .token("highlight")
         rebuilt.zIndex = 9
         rebuilt.accessibilityLabel = "copyLabel"
         rebuilt.chartType = "stacked"

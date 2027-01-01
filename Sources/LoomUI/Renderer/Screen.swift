@@ -758,7 +758,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     func installed(in libraries: LoomLibraries) -> LoomLibraries {
-        var installed = scrollActions.install(in: libraries, for: document)
+        var installed = libraries
         if OverlayEffects.uses(document) { installed = overlayEffects.install(in: installed, for: document) }
         if let scenes { installed = scenes.install(in: installed) }
         return installed
@@ -969,8 +969,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func uncoveredHit(_ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
-        var cover = LoomNativeCover(in: runtime.document, isRaised: hostRaises)
-        return hitTargets(p) { !cover.hides($0) && match($0, $1) }
+        hitTargets(p, query: "hitUncovered", match)
     }
 
     private func pressTarget(_ p: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
@@ -992,9 +991,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         return runtime.projectedElement(instance: id)
     }
 
-    private func hitTargets(_ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+    private func hitTargets(_ p: CGPoint, query: String = "hitTargets", _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
         if !drawing { finishOpening() }
-        guard var hits = runtime.request([.string("hitTargets"), .double(p.x), .double(p.y)], observing: true) else { return nil }
+        guard var hits = runtime.request([.string(query), .double(p.x), .double(p.y)], observing: true) else { return nil }
         while let id = hits.integer(8), let node = hits.count(), let x = hits.double(), let y = hits.double() {
             guard let element = runtime.projectedElement(instance: id), element.node == Int32(truncatingIfNeeded: node) else { continue }
             let local = CGPoint(x: x, y: y)
@@ -1043,20 +1042,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         Self.enabledText(e) || !e.style.id.isEmpty && e.style.id == document.meta["textInteractionOccluder"]?.asString
     }
 
-    private func link(_ e: Element, at local: CGPoint) -> String? {
-        guard e.kind == .text else { return nil }
-        return type.marks(e, at: local, slop: 1).lazy.filter { $0.shown > 0 }.compactMap(\.link).first
-    }
-
     func link(at p: CGPoint) -> (Element, String)? {
-        guard let (e, local) = hit(p, takesText), let target = link(e, at: local) else { return nil }
-        return (e, target)
+        pointed(at: p).flatMap { found in found.text.link.map { (found.element, $0.target) } }
     }
 
-    private func spoiler(at p: CGPoint) -> Element? {
-        guard let (e, local) = hit(p, takesText), e.kind == .text,
-              type.marks(e, at: local).contains(where: { $0.spoiler && $0.shown == 0 }) else { return nil }
-        return e
+    private func pointed(at p: CGPoint) -> (element: Element, text: PointedText)? {
+        guard let (e, local) = hit(p, takesText), e.kind == .text, let text = hostedPage?.text(e, at: local) else { return nil }
+        return (e, text)
     }
 
     private func uncover(_ e: Element) {
@@ -1515,12 +1507,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if reachesBody(at: p), bodyPointer(.down, p) { return requestHostFrame(226) }
         let control = pressTarget(p, Self.takesPressFirst)
         if clicks > 1, document.meta["tableRowPointerActivation"]?.isTruthy == true, pressTarget(p, Self.outranksText) == nil { return }
-        pressedSpoiler = control == nil ? spoiler(at: p) : nil
+        let under = control == nil ? pointed(at: p) : nil
+        pressedSpoiler = under?.text.isConcealed == true ? under?.element : nil
         if pressedSpoiler != nil {
             painter.selection = nil
             return startPress()
         }
-        let onLink = control == nil && (link(at: p) != nil || textActionHit(at: p) != nil)
+        let onLink = under?.text.link != nil || control == nil && textActionHit(at: p) != nil
         let selects = select(p, clicks: clicks, extending: modifiers & 1 != 0)
         if !keep { textHost?.pressed(onText: selectingText || selectionGrew, extending: modifiers & 1 != 0) }
         if selects { return startPress(onText: true) }
@@ -1624,7 +1617,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         requestHostFrame(232)
         if let e = pressedSpoiler {
             pressedSpoiler = nil
-            if spoiler(at: p) === e { uncover(e) }
+            if let under = pointed(at: p), under.element === e, under.text.isConcealed { uncover(e) }
             return
         }
         (painter.pressed, clearing) = (nil, false)
@@ -1661,8 +1654,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         painter.selection = nil
         guard maySelect?() != false, let (e, local) = pressed else { return false }
-        let link = clicks > 1 ? type.marks(e, at: local, slop: 1).first { $0.link != nil } : nil
-        painter.selection = hostedPage?.select(e, at: local, max(1, clicks), link.map(type.selectable(e).span))?.text
+        painter.selection = hostedPage?.select(e, at: local, max(1, clicks), clicks > 1 ? type.hosted(e)?.text(at: local, in: e).link?.range : nil)?.text
         guard painter.selection != nil else { return false }
         selectingText = true
         return clicks > 1
@@ -1691,13 +1683,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func reachesBody(at p: CGPoint) -> Bool {
         guard painter.bodies != nil else { return false }
-        let top = hitTargets(p) { e, local in e.style.physics != .null || Self.interactive(e) || painter.paints(e, at: local, in: runtime.root) }
-        guard let top else { return false }
-        for e in Self.chain(top.element) {
-            if Field.takes(e) || e.kind == .colorPicker || e.kind == .timePicker { return false }
-            if e.style.physics != .null { return true }
-        }
-        return false
+        return runtime.request([.string("reachesBody"), .double(p.x), .double(p.y)], observing: true)?.firstFlag == true
     }
 
     func currentValue(_ style: ElementStyle) -> Double {
@@ -1727,7 +1713,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func menu(_ p: CGPoint) -> Bool {
         if let hit = textActionHit(at: p) {
-            if let e = hit.element, painter.selection?.isEmpty == false, let local = inside(p, of: e), hostedPage?.isSelected(e, at: local) == true, textHost?.opensTextMenu(e, at: local, anywhere: textMenuKind(e) == .anywhere) == true {
+            if let e = hit.element, painter.selection?.isEmpty == false, let local = inside(p, of: e), hostedPage?.isSelected(e, at: local) == true,
+               let pointed = hostedPage?.text(e, at: local), textHost?.opensTextMenu(e, at: local, pointed, anywhere: textMenuKind(e, pointed) == .anywhere) == true {
                 hideTooltips()
                 return true
             }
@@ -1735,14 +1722,15 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return true
         }
         let occluder = document.meta["textInteractionOccluder"]?.asString ?? ""
-        var covered = false
-        let found = hit(p) { e in
+        var covered = false, pointed: PointedText?
+        wakeForHit()
+        let found = uncoveredHit(p) { e, local in
             covered = covered || !e.style.id.isEmpty && e.style.id == occluder
-            return e.opensMenu || Field.takes(e) && e.kind != .keyEntry && !e.style.disabled || !covered && offersCopy(e)
+            return e.opensMenu || Field.takes(e) && e.kind != .keyEntry && !e.style.disabled || !covered && offersCopy(e, at: local, &pointed)
         }
-        guard var (e, local) = found else { return startsRightDrag(at: p) }
+        guard var (e, local) = found, !isBusy(e) else { return startsRightDrag(at: p) }
         if e.kind == .text, !e.opensMenu {
-            if openCopyMenu(e, local, p) { return true }
+            if let pointed, openCopyMenu(e, pointed, local, p) { return true }
             guard let owner = e.menuOwner else { return startsRightDrag(at: p) }
             (e, local) = (owner, inside(p, of: owner) ?? .zero)
         }
@@ -1782,24 +1770,26 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         requestHostFrame(235)
     }
 
-    private func textMenuKind(_ e: Element) -> LoomTextMenuKind? { LoomTextMenuKind.of(e) { type.content(e).hasLinks } }
+    private func textMenuKind(_ e: Element, _ pointed: PointedText?) -> LoomTextMenuKind? { LoomTextMenuKind.of(e) { pointed?.hasLinks == true } }
 
-    private func offersCopy(_ e: Element) -> Bool { maySelect?() != false && e.style.secretText.isEmpty && textMenuKind(e) != nil }
+    private func offersCopy(_ e: Element, at local: CGPoint, _ pointed: inout PointedText?) -> Bool {
+        guard e.kind == .text, maySelect?() != false, e.style.secretText.isEmpty else { return false }
+        pointed = hostedPage?.text(e, at: local)
+        return textMenuKind(e, pointed) != nil
+    }
 
-    private func openCopyMenu(_ e: Element, _ local: CGPoint, _ p: CGPoint) -> Bool {
-        let placed = type.selectable(e), marks = type.marks(e, at: local, slop: 1), area = placed.area
-        guard local.x >= area.minX, local.x <= area.maxX, local.y >= area.minY, local.y <= area.maxY,
-              !marks.contains(where: { $0.spoiler && $0.shown == 0 }) else { return false }
-        let anywhere = textMenuKind(e) == .anywhere
-        if let opened = textHost?.opensTextMenu(e, at: local, anywhere: anywhere) {
+    private func openCopyMenu(_ e: Element, _ pointed: PointedText, _ local: CGPoint, _ p: CGPoint) -> Bool {
+        guard pointed.isInside, !pointed.touchesSpoiler else { return false }
+        let anywhere = textMenuKind(e, pointed) == .anywhere
+        if let opened = textHost?.opensTextMenu(e, at: local, pointed, anywhere: anywhere) {
             if opened { hideTooltips() }
             return opened
         }
-        let link = marks.first { $0.link != nil }
+        let link = pointed.link
         var range: Range<Int>?
         let held = painter.selection?.isEmpty == false && hostedPage?.selection(e) != nil ? ownSelectedText : nil
         if held == nil, let link {
-            range = placed.span(of: link)
+            range = link.range
         } else if held == nil, anywhere {
             let word = hostedPage?.select(e, at: local, TextSelection.look)
             range = word.flatMap { $0.isCovered && !$0.text.selected.allSatisfy(\.isWhitespace) ? $0.text.range : nil }
@@ -1809,7 +1799,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         hideTooltips()
         if e.style.selectable, let range, !range.isEmpty { painter.selection = hostedPage?.select(e, at: local, TextSelection.set, range)?.text }
         let p = placement.apply(p)
-        showEditMenu(PageMenu(copied: link?.link ?? held ?? range.flatMap { LoomShownTextSelection.copy(in: placed.text, utf8: $0) } ?? placed.text), at: p, link: link != nil)
+        showEditMenu(PageMenu(copied: link?.target ?? held ?? range.flatMap { LoomShownTextSelection.copy(in: pointed.text, utf8: $0) } ?? pointed.text), at: p, link: link != nil)
         requestHostFrame(236)
         return true
     }
@@ -2103,7 +2093,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         _ = layout(in: size)
     }
 
-    func fieldIsVisible(_ e: Element?) -> Bool { e.map { LoomFocusTraversal.isVisible($0, in: runtime, forTab: false) } ?? false }
+    func fieldIsVisible(_ e: Element?) -> Bool { e.map { LoomFocusTraversal.isVisible($0, in: runtime) } ?? false }
 
     func forEachVisibleField(_ body: (Element) -> Void) {
         guard var fields = runtime.request([.string("fieldOrder")], observing: true) else { return }

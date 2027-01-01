@@ -2805,6 +2805,17 @@ impl ControlPage {
         self.slid_part(instance, part, None)
     }
 
+    pub(crate) fn drawn_inset_frame(&self, instance: u32, insets: crate::layout::box_model::Insets) -> Option<Frame> {
+        let f = self.nodes.get(instance as usize)?.frame;
+        let frame = Frame {
+            x: f.x + insets.leading,
+            y: f.y + insets.top,
+            width: (f.width - insets.horizontal()).max(0.),
+            height: (f.height - insets.vertical()).max(0.),
+        };
+        self.drawn_part(instance, frame)
+    }
+
     fn slid_part(&self, instance: u32, part: Frame, slide: Option<crate::page::Scroll>) -> Option<Frame> {
         self.placed(instance, part, slide, None, |node, frame| self.posed(node, frame))
     }
@@ -5498,6 +5509,24 @@ mod tests {
             .to_vec();
         assert_eq!(changes, [Change::Consumed]);
         assert!(!page.row_flights[0].controls().0.run.motion.wants_open());
+    }
+
+    #[test]
+    fn elastic_policy_reads_bools_and_edge_names() {
+        let constants = crate::binary::Constants::default();
+        let mut arena = crate::values::Arena::default();
+        let [off, leading, bottom] = ["off", "leading", "bottom"].map(|s| arena.push_text(s).unwrap());
+        let values = Values { constants: &constants, arena: &arena };
+        for (value, expected) in [
+            (Value::Bool(false), (false, false)),
+            (Value::Bool(true), (true, true)),
+            (off, (false, false)),
+            (leading, (true, false)),
+            (bottom, (false, true)),
+            (Value::Null, (true, true)),
+        ] {
+            assert_eq!(elastic_policy(values, value).unwrap(), expected);
+        }
     }
 }
 
