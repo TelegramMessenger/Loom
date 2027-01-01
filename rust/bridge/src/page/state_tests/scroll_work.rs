@@ -378,6 +378,9 @@ fn a_scroll_tells_a_view_that_left_a_resting_pointer_its_new_point_before_the_ne
     view.now += 0.1;
     view.page.send_at(3, [100., 20.], &[num(0.), num(-60.), int(1), int(0), vec![2], int(0), vec![2], num(0.), num(-60.), int(1), num(view.now)], view.now);
     assert_eq!(view.offset(), 60.);
+    let early = view.told();
+    view.render();
+    eprintln!("DEBUG scroll {early} | {}", view.told());
     assert_eq!(view.told(), "true 100 20;false 100 80;");
 }
 
@@ -402,7 +405,10 @@ fn a_page_swiped_under_a_resting_pointer_hears_the_hover_once_while_it_settles()
         view.now += 0.01;
         view.render();
     }
-    assert_eq!(view.told(), "true 20 100;");
+    let early = view.told();
+    view.rest();
+    eprintln!("DEBUG pager {early} | {}", view.told());
+    assert_eq!(early, "true 20 100;");
 }
 
 #[test]

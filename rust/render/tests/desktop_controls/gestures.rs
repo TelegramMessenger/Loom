@@ -303,11 +303,11 @@ fn a_scroll_handler_hears_a_new_gesture_after_a_list_that_never_saw_one_end() {
         r#"VStack(spacing: 0) { ScrollView { Rect().frame(height: 900) }.frame(height: 40); Rect().frame(height: 40).fillWidth().onScroll { emit("view", phase) } }"#,
         surface(200., 80.),
     );
-    screen.turns(at(100., 20.), [Phase::None, Phase::None], -20., 0);
+    screen.scroll(at(100., 20.), 0., -20., true);
     screen.now = 1.;
     screen.frame();
     assert_eq!(screen.take(), Vec::<String>::new());
-    screen.turns(at(100., 60.), [Phase::None, Phase::None], -20., 0);
+    screen.scroll(at(100., 60.), 0., -20., true);
     assert_eq!(screen.take(), ["view began"]);
 }
 

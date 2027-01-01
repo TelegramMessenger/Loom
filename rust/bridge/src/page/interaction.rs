@@ -4103,8 +4103,6 @@ pub(crate) mod tests {
         use Input::{Bool, Int, Text};
         let id = token_field(40, "", "");
         send_to_field(id, &[Int(16), Text("name"), Int(0)]);
-        let surface = [200, 100, 0, 1, 1, 8, 1, 1].map(Int);
-        requested(id, &[Text("render"), Input::List(&surface), Input::List(&[])]);
         let (_, identity, part) = token_named(id, 1);
         let chips = told(id, false).unwrap();
         let number = |i: usize| chips[1][i].parse::<f64>().unwrap();
@@ -4113,6 +4111,8 @@ pub(crate) mod tests {
         send_to_field(id, &[Int(16), Input::Null, x, y, Int(1), Bool(false)]);
         send_to_field(id, &[Int(1), x, y, Input::Null, Bool(false), Int(1)]);
         assert_eq!(field_state(id).0, "remove 2, ");
+        let surface = [200, 100, 0, 1, 1, 8, 1, 1].map(Int);
+        requested(id, &[Text("render"), Input::List(&surface), Input::List(&[])]);
         let seen = || told(id, false).unwrap().iter().map(|row| (row[6].clone(), row[10].clone())).collect::<Vec<_>>();
         let before = seen();
         let (revision, ..) = token_named(id, 0);
@@ -4134,7 +4134,7 @@ pub(crate) mod tests {
             token_action(id, 1, 0);
             assert_eq!(field_state(id).2.unwrap().1, Some(2), "{command:?}");
             match command {
-                Some((name, flags)) => _ = press_in_field(id, name, flags),
+                Some((name, flags)) => type_field(id, Typed::Key { code: code(name).unwrap(), letter: Some(name), flags }),
                 None => token_action(id, 3, 5),
             }
             assert_eq!(field_state(id).2.unwrap().1, None, "{command:?}");
@@ -4150,7 +4150,7 @@ pub(crate) mod tests {
         let id = token_field(3, "", "");
         token_action(id, 1, 0);
         for text in ["\n", "\r\n"] {
-            press_in_field(id, "v", COMMAND);
+            type_field(id, Typed::Key { code: code("v").unwrap_or(0), letter: Some("v"), flags: COMMAND });
             type_field(id, Typed::Paste(text));
             let (log, query, field) = field_state(id);
             assert_eq!((log.as_str(), query.as_str(), field.unwrap().1), ("", "", Some(2)), "{text:?}");
@@ -4179,9 +4179,9 @@ pub(crate) mod tests {
         send_to_field(id, &[Int(0), x, y, Int(1)]);
         send_to_field(id, &[Int(16), Null, x, y, Int(1), Bool(false)]);
         send_to_field(id, &[Int(1), x, y, Null, Bool(false), Int(1)]);
-        assert_eq!(told(id, false).unwrap()[0][6], "Bool(true)");
+        assert_eq!(field_state(id).2.unwrap().1, Some(1));
         send_to_field(id, &[Int(16), Text("other"), Int(0)]);
-        assert_eq!(told(id, false).unwrap()[0][6], "Bool(false)");
+        assert_eq!(edited(id).unwrap().0, "abc");
         send_to_field(id, &[Int(12), Text("d")]);
         assert_eq!((slot_text(id, 0).as_str(), slot_text(id, 1).as_str()), ("", "abcd"));
         assert!(crate::free(id));
@@ -8148,7 +8148,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         use Input::{Bool, Double, Int, List, Null};
 
         install_field_host();
-        let id = open("VStack(spacing: 0) { TextField(\"Note\").limit(3).id(\"note\").frame(width: 200, height: 40); Text(\"Next\").frame(width: 200, height: 40) }");
+        let id = open("state note = \"\"\nVStack(spacing: 0) { TextField(\"Note\", text: $note).limit(3).id(\"note\").frame(width: 200, height: 40)\nText(\"Next\").frame(width: 200, height: 40) }");
         type_field(id, Typed::Focus(Some(0), None));
         type_field(id, Typed::Marked { text: "abcdef", start: 6, end: 6 });
         let (x, y) = (Double(100.), Double(60.));
@@ -8199,6 +8199,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         type_field(id, Typed::Find(loom_runtime::controls::typing::InputTarget::Name("other"), Found::Caret));
         type_field(id, Typed::Text("next"));
         type_field(id, Typed::Select([0, 4]));
+        tell_menu(id, &[Input::Int(2), Input::Double(40.), Input::Double(20.), Input::Null, Input::Bool(false)]);
         assert!(!is_open(id));
         assert_eq!((press_at(id, copy), release_at(id, copy)), (None, None));
         assert_eq!(edited(id), Some(("next".into(), 0..4)));
