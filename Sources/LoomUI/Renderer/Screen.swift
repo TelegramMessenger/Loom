@@ -462,7 +462,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         RenderWindows.current.redraw(51)
     }
     func pagePointer(_ event: [Value], _ p: CGPoint, _ modifiers: UInt32) -> UInt8? {
-        let time = rustHoldsRow ? clock.now : tabEventTime
+        let time = rustHoldsTab && !rustHoldsRow ? tabEventTime : clock.now
         guard let answer = runtime.pointer(event, window: p, flags: UInt(modifiers), time: time, threshold: dragThreshold) else { return nil }
         redraw(209)
         painter.dragged = answer.dragged.flatMap { runtime.projectedElement(instance: $0) }
