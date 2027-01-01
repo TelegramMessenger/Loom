@@ -151,9 +151,10 @@ fn a_missed_interval_rings_once_and_keeps_its_beat() {
     let mut host = Host::open(&bytes, MIDNIGHT);
     host.handle("start");
     host.poll(0.4);
-    assert_eq!(host.value(), Value::Int(0));
-    host.poll(2.1);
     assert_eq!(host.value(), Value::Int(1));
+    host.poll(2.1);
+    assert_eq!(host.value(), Value::Int(2));
+    assert!((host.rest().unwrap() - 0.3).abs() < 1e-9, "{:?}", host.rest());
 }
 
 #[test]
