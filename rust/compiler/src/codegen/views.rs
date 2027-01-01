@@ -5,9 +5,11 @@ use std::rc::Rc;
 use crate::{BinaryOp, ColorRef, Instr, Node, NodeKind, Prop, PropKey, PropValue, Value};
 
 use super::exprs::location_of;
+use super::lint::near_argument;
 use super::{
     Codegen, CompileError, ComponentSlots, MAX_LOCALS, PRELUDE_BASE, Result, Scope, SlotBinding, error, refuse,
 };
+use super::lint::nearest_name;
 use crate::features::Kind;
 use crate::syntax::{
     Arg, ArgValue, Component, Expr as Ast, Location, LoomType, Modifier, PureBinding, Stmt, TypeShape, View,
@@ -19,6 +21,13 @@ const SCALAR_ELEMENT_TYPES: [&str; 6] = ["string", "int", "double", "number", "b
 const OPAQUE_SCREENS: [&str; 2] = ["Screen", "FillScreen"];
 const MAX_SPANS: usize = 256;
 const MAX_LOCALS_BEFORE_LIST: i32 = 64;
+pub(super) const VIEWS: [&str; 46] = [
+    "VStack", "HStack", "ZStack", "Text", "Image", "Spacer", "Divider", "Button", "Toggle", "CheckBox", "RadioButton",
+    "TextField", "Slider", "ProgressBar", "ScrollView", "Pager", "List", "LazyVStack", "LazyHStack", "LazyVGrid",
+    "HList", "Grid", "Rectangle", "Rect", "Circle", "Group", "Wrap", "Spinner", "StepSlider", "Media", "Scene3D",
+    "Particles", "Segments", "ComboBox", "ViewThatFits", "Svg", "RadialProgress", "PieChart", "SearchField",
+    "TokenField", "FireTimer", "TimePicker", "Waveform", "ColorPicker", "CodeField", "Chart",
+];
 const SCENE_VIEWS: [&str; 10] =
     ["Sprites3D", "Emitter3D", "Mesh", "Light", "Voxels", "Terrain", "Model", "GlyphGrass", "NavGrid", "Particles3D"];
 
@@ -446,6 +455,15 @@ impl Codegen<'_> {
             }
             View::Conditional(cond, then, otherwise) => {
                 let fallback = otherwise.as_deref().unwrap_or_default();
+                let chain = std::iter::successors(Some(fallback), |next| match next {
+                    [View::Conditional(_, _, rest)] => Some(rest.as_deref().unwrap_or_default()),
+                    _ => None,
+                });
+                let later = chain.filter_map(|next| match next {
+                    [View::Conditional(cond, ..)] => Some(cond),
+                    _ => None,
+                });
+                self.lint_repeated_condition(cond, later, scope);
                 if self.unrolling > 0
                     && let Some(c) = self.constant(cond, scope)?
                 {
@@ -788,7 +806,8 @@ impl Codegen<'_> {
         }
         let Some(mut kind) = NodeKind::named(name) else {
             let hint = self.file.misspelled.iter().find(|(at, word, _)| (at.line, at.column) == (loc.line, loc.column) && word == name);
-            let message = hint.map_or_else(|| format!("unknown view {name}"), |(.., message)| message.clone());
+            let unknown = || format!("unknown view {name}{}", self.similar_view(name, scope));
+            let message = hint.map_or_else(unknown, |(.., message)| message.clone());
             return Err(error(message, Some(loc)));
         };
         let mut args = Cow::Borrowed(args);
@@ -968,8 +987,13 @@ impl Codegen<'_> {
                 true,
             );
         }
+        let mut sets = Vec::new();
         for a in plain.iter() {
-            self.positional(kind, a, &mut props, &mut child_indices, scope, a.loc.unwrap_or(loc), button_exclusive)?;
+            let (before, loc) = (props.len(), a.loc.unwrap_or(loc));
+            self.positional(kind, a, &mut props, &mut child_indices, scope, loc, button_exclusive)?;
+            for prop in &props[before..] {
+                self.lint_repeated(name, &mut sets, prop.key, a.label.as_deref(), scope, loc);
+            }
         }
         if let Some(t) = trailing {
             let action = self.action(t, scope, button_exclusive)?;
@@ -1010,6 +1034,7 @@ impl Codegen<'_> {
         check_secret_field(kind, &props, loc)?;
         check_secret_text(kind, &props, loc)?;
         check_scroll_insets(kind, &props, loc)?;
+        self.lint_repeated_handler(&props, loc, scope);
         let mut index = self.add(Node::new(kind, dedupe(props), child_indices));
         self.note_timeline(&modifiers[..split], index, scope);
         self.repeated.sites.push(index);
@@ -1180,7 +1205,8 @@ impl Codegen<'_> {
             };
             let site = arg.loc.or(Some(loc));
             let Some(index) = comp.params.iter().position(|p| p.0 == *label) else {
-                return Err(error(format!("unknown parameter {label} for {}", comp.name), site));
+                let near = nearest_name(label, comp.params.iter().map(|p| p.0.as_str()));
+                return Err(error(format!("unknown parameter {label} for {}{near}", comp.name), site));
             };
             self.charge(index);
             if named[index].replace(arg).is_some() {
@@ -1221,7 +1247,10 @@ impl Codegen<'_> {
                     }
                 };
                 if let Some(ty) = comp.param_types.get(pname) {
-                    self.require_type(d, ty, &defaults, Some(loc), 0)?;
+                    self.require_type(d, ty, &defaults, Some(loc), 0).map_err(|mut e| {
+                        e.message = format!("the default of {pname} in component {}: {}", comp.name, e.message);
+                        e
+                    })?;
                 }
                 if !defaults.0.params.borrow().is_empty() {
                     self.spend(comp.params.len(), Some(loc))?;
@@ -1491,7 +1520,8 @@ impl Codegen<'_> {
                 (K::Waveform, "played") => put(self, PropKey::Tint)?,
                 _ => {
                     let Some(key) = PropKey::named(label) else {
-                        return Err(error(format!("unknown argument {label}"), Some(loc)));
+                        let near = near_argument(label, element_labels(kind), true);
+                        return Err(error(format!("unknown argument {label}{near}"), Some(loc)));
                     };
                     let value = self.prop_value(e, scope)?;
                     self.lint_theme(key, &value, e, scope, loc);
@@ -1568,7 +1598,8 @@ impl Codegen<'_> {
             return Err(error(format!("expected a $binding: {rule}"), location_of(e).or(Some(loc))));
         };
         let Some(&slot) = self.slots.get(name).filter(|_| !scope.is_some_and(|s| s.declares_own(name))) else {
-            return Err(error(format!("unknown state {name}: {rule}"), Some(*l)));
+            let near = scope.map_or_else(String::new, |scope| self.similar_state(name, scope));
+            return Err(error(format!("unknown state {name}{near}: {rule}"), Some(*l)));
         };
         Ok(PropValue::Binding(slot))
     }
@@ -2048,3 +2079,27 @@ fn check_scroll_insets(kind: NodeKind, props: &[Prop], loc: Location) -> Result<
 }
 
 pub(super) use super::modifiers::{argument_action_key, color_modifier, titled_button_style, unknown_action_argument};
+
+fn element_labels(kind: NodeKind) -> &'static [&'static str] {
+    use NodeKind as K;
+    match kind {
+        K::TextField => &["text"],
+        K::SearchField => &["text", "chrome"],
+        K::TokenField => &["text", "chrome", "tokens", "failed"],
+        K::Slider => &["value"],
+        K::Toggle | K::RadioButton => &["isOn"],
+        K::CheckBox => &["isOn", "mixed"],
+        K::CodeField => &["code", "chrome", "count"],
+        K::Vstack | K::Hstack | K::Zstack => &["alignment"],
+        K::Hscroll => &["reveal", "offset", "wheel"],
+        K::Scroll => &["offset"],
+        K::Media => &["state"],
+        K::FireTimer => &["deadline", "timeout", "colors", "disc", "paused", "sparksWhilePaused"],
+        K::ColorPicker => &["color"],
+        K::TimePicker => &["time"],
+        K::PieChart => &["items"],
+        K::KeyEntry => &["text", "selection"],
+        K::Waveform => &["from", "to", "outside", "played"],
+        _ => &[],
+    }
+}

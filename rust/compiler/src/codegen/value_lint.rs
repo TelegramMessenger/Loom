@@ -1,6 +1,7 @@
 use super::{Codegen, PRELUDE_BASE, Scope, branches::visit_children, error, lint::edit_distance};
+use super::exprs::{condition_text, location_of};
 use crate::syntax::{Expr, Location, LoomType};
-use crate::{BinaryOp, PropKey, TimerKind, Value, parse_double};
+use crate::{BinaryOp, PropKey, TimerKind, UnaryOp, Value, parse_double};
 
 #[derive(Clone, Copy)]
 enum Usage {
@@ -16,8 +17,10 @@ enum Usage {
     Design,
     Transition,
     Justify,
+    ContentMode,
 }
 
+const CONTENT_MODES: &[&str] = &["fit", "fill", "stretch", "center"];
 const TIMINGS: &[&str] = &["linear", "easeIn", "easeOut", "easeInOut", "default"];
 const CURVES: &[&str] =
     &["linear", "easeIn", "easeOut", "easeInOut", "default", "spring", "smooth", "bouncy", "snappy", "interactive"];
@@ -71,6 +74,20 @@ pub(crate) const BLEND_MODES: &[&str] = &[
 ];
 pub(crate) const TRUNCATIONS: &[&str] = &["tail", "middle", "head", "balance", "clip"];
 pub(crate) const FONT_DESIGNS: &[&str] = &["default", "rounded", "serif", "monospaced", "app"];
+
+const CURVE_OPTIONS: &[&str] = &[
+    "value",
+    "duration",
+    "curve",
+    "delay",
+    "spring",
+    "response",
+    "bounce",
+    "mass",
+    "stiffness",
+    "damping",
+    "springDuration",
+];
 
 const TRANSITIONS: &[&str] = &[
     "fade",
@@ -257,6 +274,20 @@ impl Usage {
             )),
             Self::Cursor | Self::Blend | Self::Truncation | Self::Design => self.unknown(text),
             Self::Transition => Self::unknown_transition(text),
+            Self::ContentMode
+                if matches!(text, "fit" | "aspect" | "fill" | "aspectFill" | "stretch" | "resize" | "center" | "original")
+                    || ["slice", "nine", "viewport"].iter().any(|prefix| text.starts_with(prefix)) =>
+            {
+                None
+            }
+            Self::ContentMode => {
+                let hint = match text {
+                    "cover" => " (did you mean fill?)".into(),
+                    "contain" => " (did you mean fit?)".into(),
+                    _ => advice(text, CONTENT_MODES),
+                };
+                Some(format!("doesn't know the mode \"{text}\" and fits the content, as \"fit\" does{hint}"))
+            }
         }
     }
 }
@@ -273,6 +304,21 @@ fn leaves(expr: &Expr, visitor: &mut impl FnMut(&Expr)) {
 }
 
 impl Codegen<'_> {
+    pub(super) fn lint_repeated_condition<'a>(&mut self, first: &Expr, rest: impl Iterator<Item = &'a Expr>, scope: &Scope) {
+        let Some(wanted) = condition_text(first) else {
+            return;
+        };
+        for later in rest {
+            if condition_text(later).as_ref() == Some(&wanted) {
+                if let Some(at) = location_of(later) {
+                    let message = "an if above already has this condition, so this branch never runs; change the condition or remove the branch".to_owned();
+                    self.push_input(message, at, scope, false, Some("bad-constant"));
+                }
+                return;
+            }
+        }
+    }
+
     pub(super) fn push_input(&mut self, message: String, loc: Location, scope: &Scope, strict: bool, lint: Option<&'static str>) {
         if !self.lints {
             return;
@@ -287,6 +333,25 @@ impl Codegen<'_> {
             warning.strict = strict;
             self.warnings.push(if let Some(lint) = lint { warning.linted(lint) } else { warning });
         }
+    }
+
+    pub(super) fn lint_repeated<'a>(
+        &mut self,
+        call: impl std::fmt::Display,
+        sets: &mut Vec<(PropKey, Option<&'a str>)>,
+        key: PropKey,
+        label: Option<&'a str>,
+        scope: &Scope,
+        loc: Location,
+    ) {
+        let earlier = sets.iter().find(|(set, _)| *set == key).map(|&(_, earlier)| earlier);
+        if self.lints
+            && let Some(written) = earlier.and_then(|earlier| label.or(earlier))
+        {
+            let message = format!("{call} sets {written} twice, so only one of the two arguments takes effect");
+            self.report_input(message, loc, scope, true);
+        }
+        sets.push((key, label));
     }
 
     pub(super) fn report_input(&mut self, message: String, loc: Location, scope: &Scope, strict: bool) {
@@ -330,6 +395,9 @@ impl Codegen<'_> {
             }
             _ => return,
         };
+        if matches!(usage, Usage::Curve) {
+            leaves(expr, &mut |leaf| self.lint_curve_options(leaf, scope, loc));
+        }
         self.lint_constant(usage, expr, format_args!(".{name}"), scope, loc);
     }
 
@@ -355,16 +423,53 @@ impl Codegen<'_> {
             PropKey::FontDesign => Some(Usage::Design),
             PropKey::Transition => Some(Usage::Transition),
             PropKey::Justify => Some(Usage::Justify),
+            PropKey::ContentMode => Some(Usage::ContentMode),
             _ => None,
         };
         if let Some(usage) = usage {
             self.lint_constant(usage, expr, subject, scope, loc);
+        }
+        if matches!(key, PropKey::Animation | PropKey::ColorAnimation) {
+            leaves(expr, &mut |leaf| self.lint_curve_options(leaf, scope, loc));
         }
         leaves(expr, &mut |leaf| {
             if let Some(problem) = value_problem(key, leaf, subject) {
                 self.report_input(problem, loc, scope, true);
             }
         });
+    }
+
+    pub(super) fn lint_empty_range(&mut self, args: &[Expr], scope: &Scope, loc: Location) {
+        let whole = |expr: &Expr| match expr {
+            Expr::Literal(Value::Int(n)) => Some(*n),
+            Expr::Unary(UnaryOp::Neg, operand) => match &**operand {
+                Expr::Literal(Value::Int(n)) => n.checked_neg(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let written = match args {
+            [end] => whole(end).filter(|&end| end < 0).map(|end| format!("range({end})")),
+            [start, end] => whole(start).zip(whole(end)).filter(|(start, end)| start > end).map(|(start, end)| format!("range({start}, {end})")),
+            _ => None,
+        };
+        if let Some(written) = written {
+            let message = format!("{written} is always empty, because a range counts up and stops before its end");
+            self.push_input(message, loc, scope, false, Some("bad-constant"));
+        }
+    }
+
+    fn lint_curve_options(&mut self, curve: &Expr, scope: &Scope, loc: Location) {
+        let Expr::Record(fields) = curve else { return };
+        let Some((_, Expr::Literal(crate::Value::String(case)))) = fields.iter().find(|(key, _)| key == "case") else {
+            return;
+        };
+        if !CURVES.contains(&&**case) {
+            return;
+        }
+        for (label, _) in fields.iter().filter(|(key, _)| key != "case" && !key.starts_with('_')) {
+            self.check_option(label, &format!(".{case}"), CURVE_OPTIONS, "animation", loc, scope);
+        }
     }
 
     pub(super) fn is_loose(&self, expr: &Expr, scope: &Scope) -> bool {
@@ -394,6 +499,20 @@ impl Codegen<'_> {
             TimerKind::Debounce => "debounce",
             TimerKind::Throttle => "throttle",
         };
+        let number = |expr: &Expr| match expr {
+            Expr::Literal(Value::Int(n)) => Some(*n as f64),
+            Expr::Literal(Value::Double(n)) => Some(*n),
+            _ => None,
+        };
+        let seconds = match delay {
+            Expr::Unary(UnaryOp::Neg, operand) => number(operand).map(|n| -n),
+            _ => number(delay),
+        };
+        let limit = if self.trust == crate::Trust::App { 3600.0 } else { 300.0 };
+        if let Some(n) = seconds.filter(|n| !(0.0..=limit).contains(n)) {
+            let problem = format!("{name} takes 0 to {limit} seconds, so with {n} its block never runs");
+            self.report_input(problem, loc, scope, true);
+        }
         leaves(delay, &mut |leaf| {
             let shown = match leaf {
                 Expr::EnumCase(case) => format!(".{case}"),

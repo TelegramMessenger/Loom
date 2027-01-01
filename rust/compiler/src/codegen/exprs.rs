@@ -31,6 +31,54 @@ fn add_counts(a: usize, b: usize) -> usize {
     a.saturating_add(b)
 }
 
+fn two_values(op: BinaryOp, a: &Ast, b: &Ast) -> Option<(String, String, String)> {
+    let compare = match op {
+        BinaryOp::And => BinaryOp::Eq,
+        BinaryOp::Or => BinaryOp::Ne,
+        _ => return None,
+    };
+    let (Ast::Binary(left, x, first), Ast::Binary(right, y, second)) = (a, b) else {
+        return None;
+    };
+    let name = path_text(x)?;
+    if *left != compare || *right != compare || path_text(y)? != name {
+        return None;
+    }
+    let (first, second) = match (&**first, &**second) {
+        (Ast::Literal(Value::String(f)), Ast::Literal(Value::String(s))) if f != s => (format!("\"{f}\""), format!("\"{s}\"")),
+        (Ast::Literal(Value::Int(f)), Ast::Literal(Value::Int(s))) if f != s => (f.to_string(), s.to_string()),
+        (Ast::EnumCase(f), Ast::EnumCase(s)) if **f != **s => (format!(".{}", &**f), format!(".{}", &**s)),
+        _ => return None,
+    };
+    Some((name, first, second))
+}
+
+pub(super) fn condition_text(e: &Ast) -> Option<String> {
+    match e {
+        Ast::Ident(..) | Ast::Field(..) => path_text(e),
+        Ast::Unary(crate::UnaryOp::Not, inner) => Some(format!("!{}", condition_text(inner)?)),
+        Ast::Binary(op, a, b) => {
+            let value = match &**b {
+                Ast::Literal(Value::String(s)) => format!("{s:?}"),
+                Ast::Literal(Value::Int(n)) => n.to_string(),
+                Ast::Literal(Value::Bool(v)) => v.to_string(),
+                Ast::EnumCase(name) => format!(".{}", &**name),
+                _ => return None,
+            };
+            Some(format!("{} {op:?} {value}", path_text(a)?))
+        }
+        _ => None,
+    }
+}
+
+fn path_text(e: &Ast) -> Option<String> {
+    match e {
+        Ast::Ident(name, _) => Some(name.clone()),
+        Ast::Field(base, field, _) => Some(format!("{}.{field}", path_text(base)?)),
+        _ => None,
+    }
+}
+
 pub(crate) fn location_of(e: &Ast) -> Option<Location> {
     match e {
         Ast::Ident(_, l) | Ast::Binding(_, l) | Ast::Call(_, _, l) | Ast::Lambda(_, _, l) => Some(*l),
@@ -330,15 +378,15 @@ impl Codegen<'_> {
                     self.uses_focus = true;
                     code.push(Instr::Slot(self.file.state.len() as i32));
                 } else if !self.emit_module_constant(name, scope, code)? {
-                    return Err(error(format!("unknown name {name}"), Some(*l)));
+                    return Err(error(format!("unknown name {name}{}", self.similar_value(name, scope)), Some(*l)));
                 }
             }
             Ast::Binding(name, l) => {
                 if scope.module() != 0 && !scope.declares_own(name) {
-                    return Err(error(format!("unknown state {name}"), Some(*l)));
+                    return Err(error(format!("unknown state {name}{}", self.similar_state(name, scope)), Some(*l)));
                 }
                 let PropValue::Binding(slot) = self.binding_slot(e, *l, Some(scope), None)? else {
-                    return Err(error(format!("unknown state {name}"), Some(*l)));
+                    return Err(error(format!("unknown state {name}{}", self.similar_state(name, scope)), Some(*l)));
                 };
                 code.push(Instr::Slot(slot));
             }
@@ -394,6 +442,16 @@ impl Codegen<'_> {
                 code.push(Instr::Unary(*op));
             }
             Ast::Binary(op, a, b) => {
+                if let Some((name, first, second)) = two_values(*op, a, b)
+                    && let Some(at) = location_of(a)
+                {
+                    let message = if *op == BinaryOp::And {
+                        format!("{name} cannot be both {first} and {second}, so this is always false; write || for either of them")
+                    } else {
+                        format!("{name} always differs from {first} or from {second}, so this is always true; write && to exclude both")
+                    };
+                    self.push_input(message, at, scope, false, Some("bad-constant"));
+                }
                 if *op == BinaryOp::Or
                     && let Ast::Binary(compare @ (BinaryOp::Eq | BinaryOp::Ne | BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge), ..) = &**a
                     && let Ast::Literal(value @ (Value::String(_) | Value::Int(_))) = &**b
@@ -737,7 +795,9 @@ impl Codegen<'_> {
         let Some(f) = Builtin::named(name) else {
             let refused = features::find(Kind::Function, name).and_then(|f| features::refusal(f, Status::Partly));
             let message = refused.unwrap_or_else(|| format!("unknown function {name}"));
-            return Err(error(format!("{message}{}", conversion_hint(name)), Some(l)));
+            let hint = conversion_hint(name);
+            let near = if hint.is_empty() { self.similar_function(name, scope.module()) } else { String::new() };
+            return Err(error(format!("{message}{near}{hint}"), Some(l)));
         };
         if let Some((key, arguments)) = args.split_first()
             && matches!(f, Builtin::L10n | Builtin::L10nPlural)
@@ -752,6 +812,9 @@ impl Codegen<'_> {
         if matches!(f, Builtin::Min | Builtin::Max) && matches!(args, [] | [Ast::Literal(_)]) {
             let message = format!("{name} has nothing to compare and is empty; write {name}(a, b) or {name}(list)");
             self.push_input(message, l, scope, false, Some("bad-constant"));
+        }
+        if f == Builtin::Range {
+            self.lint_empty_range(args, scope, l);
         }
         if self.lints
             && matches!(f, Builtin::RegexMatches | Builtin::RegexExtract | Builtin::RegexFindAll)

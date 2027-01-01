@@ -1078,7 +1078,7 @@ impl PageLayout {
             if self.targets.is_empty() {
                 break;
             }
-            if !session.run_appearance_handlers(self)? && !self.publish(session)? {
+            if !session.run_appearance_handlers(self)? && !self.publish(session, viewport)? {
                 break;
             }
             self.show_rows(session, host, viewport)?;
@@ -1131,6 +1131,7 @@ impl PageLayout {
                 return Ok(());
             }
         }
+        let (moved, moved_places) = session.take_moved_rows()?;
         let mut held = std::mem::take(&mut self.scratch.held);
         let mut pool = std::mem::take(&mut self.scratch.pin_pool);
         self.fill_pins(viewport, PINNED_ROWS, &self.hidden_pins, &mut held, &mut pool);
@@ -1140,7 +1141,6 @@ impl PageLayout {
         let mut places = std::mem::take(&mut self.scratch.survivor_places);
         let mut starts = std::mem::take(&mut self.scratch.survivor_starts);
         let mut pins = std::mem::take(&mut self.scratch.pins);
-        let (moved, moved_places) = session.take_moved_rows();
         let moved = Moved::new(&moved);
         let empty_moved = Moved::new(&[]);
         let result = (|| -> Result<()> {

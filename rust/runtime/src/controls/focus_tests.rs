@@ -228,6 +228,81 @@ fn revealing_nested_focus_preserves_fractional_scroll_geometry() {
 }
 
 #[test]
+fn a_held_key_presses_a_button_or_a_switch_once() {
+    for (kind, key, held) in [
+        (Kind::Button, "space", 0),
+        (Kind::Toggle, "space", 0),
+        (Kind::Toggle, "return", 0),
+        (Kind::Toggle, "enter", 0),
+        (Kind::Button, "return", 1),
+        (Kind::Button, "enter", 1),
+    ] {
+        let mut fixture = Fixture::default();
+        fixture.targets[1].control.kind = kind;
+        let mut scene = fixture.scene();
+        let mut controls = Controls::default();
+        controls.set_focus(Some(1));
+        let mut press = |events: &[Input<'static>]| {
+            let events: Vec<_> = events.iter().map(|&event| TimedInput { time: 0., event }).collect();
+            let changes = controls.batch(&mut scene, &events);
+            changes.iter().filter(|change| matches!(change, Change::Activate { instance: 1, .. })).count()
+        };
+        assert_eq!(press(&[Input::Key(key)]), 1, "{kind:?} {key}");
+        for _ in 0..3 {
+            assert_eq!(press(&[Input::RepeatsKey, Input::Key(key)]), held, "{kind:?} {key} held");
+        }
+        assert_eq!(press(&[Input::Key(key)]), 1, "{kind:?} {key} again");
+    }
+}
+
+#[test]
+fn a_key_moves_the_outer_list_when_the_one_under_the_pointer_is_at_its_edge() {
+    use super::scroll::ScrollPosition;
+
+    for (key, outer, inner, swallows, moved) in [
+        ("pagedown", 90., 200., false, 0),
+        ("space", 90., 200., false, 0),
+        ("down", 90., 200., false, 0),
+        ("end", 90., 200., false, 0),
+        ("pageup", 90., 0., false, 0),
+        ("up", 90., 0., false, 0),
+        ("home", 90., 0., false, 0),
+        ("pagedown", 90., 199., false, 2),
+        ("pageup", 90., 200., false, 2),
+        ("home", 90., 1., false, 2),
+        ("pagedown", 200., 200., false, 2),
+        ("pagedown", 90., 200., true, 2),
+    ] {
+        let mut fixture = Fixture::default();
+        fixture.nodes[0].children = TableRange { start: 0, count: 1 };
+        fixture.nodes[1].children = TableRange { start: 1, count: 1 };
+        fixture.nodes[2].parent = Some(1);
+        fixture.nodes[2].frame.x = 0.;
+        let mut scene = fixture.scene();
+        scene.targets[1].swallows_scroll = swallows;
+        for (index, value) in [(0, outer), (2, inner)] {
+            scene.targets[index].scroll = Some(ScrollPosition {
+                value,
+                furthest: 200.,
+                viewport: 100.,
+                page_length: 76.,
+                horizontal: false,
+                sticks_to_bottom: false,
+            });
+        }
+        let hover = Input::Hover { point: Point { x: 31., y: 1. }, leave_local: None, content_changed: false };
+        let events = [hover, Input::Key(key)].map(|event| TimedInput { time: 0., event });
+        let mut controls = Controls::default();
+        let changes = controls.batch(&mut scene, &events);
+        let scrolled = changes.iter().find_map(|change| match change {
+            Change::ScrollByKey { instance, .. } => Some(*instance),
+            _ => None,
+        });
+        assert_eq!(scrolled, Some(moved), "{key} from {outer} and {inner}");
+    }
+}
+
+#[test]
 fn old_view_before_new_on_move() {
     let mut f = Fixture::default();
     assert_eq!(

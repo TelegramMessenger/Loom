@@ -330,7 +330,14 @@ impl MenuKeyboard {
             if !typed.is_empty() {
                 let old_len = self.query.len();
                 self.query.push_str(typed);
-                match rules.find(entries, &self.query, self.submenus) {
+                let repeats = self.submenus && self.query.split(typed).all(str::is_empty);
+                let query = if repeats { typed } else { &self.query };
+                let start = selected.filter(|&row| repeats && row < entries.len()).map_or(0, |row| row + 1);
+                let found = match rules.find(&entries[start..], query, self.submenus) {
+                    Ok(None) if start > 0 => rules.find(entries, query, self.submenus),
+                    found => found.map(|row| row.map(|row| start + row)),
+                };
+                match found {
                     Ok(i) => return Ok(MenuAction::Search(i)),
                     Err(error) => {
                         self.query.truncate(old_len);
@@ -347,6 +354,7 @@ impl MenuKeyboard {
                 key.name == "down",
                 self.submenus,
             )),
+            "home" | "end" if self.submenus => MenuAction::Select(step(entries, None, key.name == "home", true)),
             _ => MenuAction::Pass,
         })
     }
@@ -499,6 +507,21 @@ mod visibility_tests {
     }
 
     #[test]
+    fn home_and_end_choose_the_first_and_the_last_row_that_can_be_chosen() {
+        let rows = [(true, false, true), (false, false, false), (true, false, false), (true, true, false), (true, false, false), (true, false, false), (false, false, false)];
+        let entries = rows.map(|(enabled, separator, inert)| entry(enabled, separator, inert));
+        for selected in [None, Some(2), Some(4), Some(5)] {
+            for (name, row) in [("home", 2), ("end", 5)] {
+                for (submenus, action) in [(true, MenuAction::Select(Some(row))), (false, MenuAction::Pass)] {
+                    let key = MenuKey { name, ..Default::default() };
+                    let pressed = MenuKeyboard::new(submenus).press(&AsciiMenuText, key, &entries, selected, Some(4), None, false);
+                    assert_eq!(pressed.unwrap(), action, "{name} from {selected:?}, submenus={submenus}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn opening_a_submenu_starts_a_fresh_search_before_the_parent_prefix_expires() {
         let parent = [item("Info", false), item("Mute", true)];
         let child = [item("For 1 Hour", false), item("Sound", true)];
@@ -513,6 +536,37 @@ mod visibility_tests {
             assert_eq!(sound, Some(1), "{name}, rtl={rtl}");
             let enter = MenuKey { name: "return", return_flags: Some(0), ..Default::default() };
             assert_eq!(kb.press(&AsciiMenuText, enter, &child, sound, None, Some(row), rtl).unwrap(), MenuAction::Activate(1));
+        }
+    }
+
+    #[test]
+    fn a_repeated_letter_goes_round_the_rows_that_start_with_it() {
+        let rows = [
+            item("Delete", false),
+            item("Edit", false),
+            MenuEntry { enabled: false, ..item("Download", false) },
+            item("Draft", false),
+            item("Удалить", false),
+            item("Ответить", false),
+            item("Убрать", false),
+        ];
+        for pause in [0.1, 1.] {
+            for (letter, found) in [("d", [0, 3, 0]), ("у", [4, 6, 4]), ("e", [1, 1, 1])] {
+                let (mut kb, mut selected) = (MenuKeyboard::new(true), None);
+                for (press, row) in found.into_iter().enumerate() {
+                    let action = kb.type_text(&UnicodeMenuText, letter, press as f64 * pause, &rows, selected);
+                    assert_eq!(action, Ok(MenuAction::Search(Some(row))), "{letter} {press} {pause}");
+                    selected = Some(row);
+                }
+            }
+        }
+        let mut kb = MenuKeyboard::new(true);
+        for (letter, selected, row) in [("d", None, 0), ("r", Some(0), 3), ("a", Some(3), 3)] {
+            assert_eq!(kb.type_text(&UnicodeMenuText, letter, 1., &rows, selected), Ok(MenuAction::Search(Some(row))));
+        }
+        let mut kb = MenuKeyboard::new(false);
+        for clock in [0., 1.] {
+            assert_eq!(kb.type_text(&UnicodeMenuText, "d", clock, &rows, Some(0)), Ok(MenuAction::Search(Some(0))));
         }
     }
 

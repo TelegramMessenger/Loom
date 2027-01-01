@@ -1,7 +1,7 @@
 mod physics;
 use crate::{Prop, PropKey, PropValue, Value};
 
-use super::lint::edit_distance;
+use super::lint::{edit_distance, near_argument};
 use super::{Codegen, Result, Scope, error, refuse};
 use crate::features::{self, Kind};
 use crate::syntax::{Arg, ArgValue, Expr as Ast, Location, LoomType, Modifier, Stmt};
@@ -292,6 +292,19 @@ fn names_value(name: &str, label: &str) -> bool {
     }
 }
 
+fn modifier_labels(name: &str) -> Option<&'static [&'static str]> {
+    Some(match name {
+        "onLongPress" => &["delay"],
+        "counter" => &["count", "kerned", "reversed"],
+        "padding" | "margin" => &["horizontal", "vertical", "top", "bottom", "leading", "left", "trailing", "right", "all"],
+        "lineHeight" => &["points", "multiple"],
+        "border" => &["width", "color", "dash", "background"],
+        "accessibility" => &["label", "role", "value", "help", "selected", "unclippedFrame"],
+        "offset" | "scale" => &[],
+        _ => return None,
+    })
+}
+
 fn similar_modifiers(name: &str) -> String {
     let lower = name.to_lowercase();
     let count = crate::text::count(&lower);
@@ -314,7 +327,7 @@ fn similar_modifiers(name: &str) -> String {
                     | "maskContent"
             )
         })
-        .chain(["frame", "fillWidth", "fillHeight", "fill", "lineBreak", "size", "color"])
+        .chain(["frame", "fillWidth", "fillHeight", "fill", "lineBreak", "size", "color", "weight"])
         .filter(|s| {
             let other = s.to_lowercase();
             other.starts_with(&lower)
@@ -627,6 +640,46 @@ impl Codegen<'_> {
                 props.push(Prop::new(PropKey::ScrollPath, self.prop_value(&Ast::Record(fields), scope)?));
                 return Ok(());
             }
+            "tooltip" if m.args.iter().any(|a| a.label.as_deref() != Some("text") && a.label.is_some()) => {
+                let usage = "tooltip takes a text, or place: $slot and at: with side:, gap:, edge: and point:";
+                let mut fields = Vec::new();
+                for a in &m.args {
+                    let loc = a.loc.or(Some(m.loc));
+                    let (Some(label @ ("place" | "at" | "side" | "gap" | "edge" | "point")), ArgValue::Expr(value)) =
+                        (a.label.as_deref(), &a.value)
+                    else {
+                        return Err(error(usage, loc));
+                    };
+                    let value = match (label, value) {
+                        ("place", e) => {
+                            let PropValue::Constant(slot) = self.slot_target(e, usage, m.loc, scope)? else {
+                                return Err(error(usage, loc));
+                            };
+                            if let (Some(notes), Value::Int(slot)) = (&mut self.notes, &slot) {
+                                notes.placed.push(*slot as i32);
+                            }
+                            Ast::Literal(slot)
+                        }
+                        ("side", Ast::EnumCase(side))
+                            if !matches!(side.as_str(), "above" | "below" | "leading" | "trailing") =>
+                        {
+                            return Err(error("tooltip side: is one of .above, .below, .leading, .trailing", loc));
+                        }
+                        ("side", Ast::EnumCase(side)) => Ast::Literal(Value::string(side)),
+                        _ => value.clone(),
+                    };
+                    let name = if label == "place" { "slot" } else { label };
+                    if fields.iter().any(|(known, _)| known == name) {
+                        return Err(error(format!("tooltip repeats {label}"), loc));
+                    }
+                    fields.push((name.to_owned(), value));
+                }
+                if !["slot", "at"].iter().all(|required| fields.iter().any(|(label, _)| label == required)) {
+                    return Err(error(usage, Some(m.loc)));
+                }
+                props.push(Prop::new(PropKey::GeometryBinding, self.prop_value(&Ast::Record(fields), scope)?));
+                return Ok(());
+            }
             "symbol" => {
                 let mut fields = Vec::new();
                 for a in &m.args {
@@ -776,6 +829,19 @@ impl Codegen<'_> {
                 else {
                     return Err(error(usage, Some(m.loc)));
                 };
+                if let Ast::Literal(value) = watched {
+                    let shown = match value {
+                        Value::String(text) => Some(format!("the fixed text \"{text}\"")),
+                        Value::Int(number) => Some(number.to_string()),
+                        Value::Double(number) => Some(number.to_string()),
+                        Value::Bool(flag) => Some(flag.to_string()),
+                        _ => None,
+                    };
+                    if let Some(shown) = shown {
+                        let message = format!("onChange watches {shown}, which never changes, so its block never runs; name a state or a value without quotes");
+                        self.push_input(message, m.loc, scope, false, Some("bad-constant"));
+                    }
+                }
                 props.push(Prop::new(PropKey::ChangeOf, PropValue::Expr(self.expr_ref(watched, scope)?)));
                 let action_scope = self.action_scope(PropKey::OnChangeOf, scope);
                 if self.enriches_locals() {
@@ -1086,6 +1152,7 @@ impl Codegen<'_> {
             exclusive = b;
             m.to_mut().args.remove(idx);
         }
+        let mut sets = Vec::new();
         for (i, a) in m.args.iter().enumerate() {
             let loc = a.loc.unwrap_or(m.loc);
             let e = match &a.value {
@@ -1184,11 +1251,16 @@ impl Codegen<'_> {
                     let message = format!("unknown modifier .{}{}", m.name, similar_modifiers(&m.name));
                     return Err(error(message, Some(m.loc)));
                 }
+                let own = modifier_labels(&m.name);
+                let near = a.label.as_deref().map_or_else(String::new, |label| {
+                    near_argument(label, own.unwrap_or_default(), own.is_none())
+                });
                 return Err(error(
-                    format!("unknown modifier argument .{}({}:)", m.name, a.label.as_deref().unwrap_or("_")),
+                    format!("unknown modifier argument .{}({}:){near}", m.name, a.label.as_deref().unwrap_or("_")),
                     Some(loc),
                 ));
             };
+            self.lint_repeated(format_args!(".{}", m.name), &mut sets, k, a.label.as_deref(), scope, loc);
             if k == PropKey::Binding {
                 let value = self.binding_slot(e, loc, Some(scope), None)?;
                 props.push(Prop::new(PropKey::Binding, value));

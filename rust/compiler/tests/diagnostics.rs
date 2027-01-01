@@ -1134,7 +1134,7 @@ fn a_misspelled_modifier_with_a_value_is_named_with_its_near_name() {
         ("Rect().paddin(8)", "1:8: unknown modifier .paddin (did you mean .padding, .paddingBottom, .paddingH?)"),
         (r##"Text("a").foregroundColor("#f00")"##, "1:11: unknown modifier .foregroundColor (did you mean .color?)"),
         ("Rect().noSuchThing(8)", "1:8: unknown modifier .noSuchThing"),
-        ("Rect().frame(8, hieght: 8)", "1:17: unknown modifier argument .frame(hieght:)"),
+        ("Rect().frame(8, hieght: 8)", "1:17: unknown modifier argument .frame(hieght:) (did you mean height:?)"),
         ("Rect().offset(8)", "1:15: unknown modifier argument .offset(_:)"),
         ("Rect().border(1, zzq: 2)", "1:18: unknown modifier argument .border(zzq:)"),
         ("Rect().flexible(1)", "1:17: unknown modifier argument .flexible(_:)"),
@@ -1168,4 +1168,20 @@ fn a_condition_with_one_equals_sign_says_to_write_two() {
         assert_eq!(error.message, "write == to compare; = assigns a value", "{source}");
         assert_eq!((error.line, error.column), at, "{source}");
     }
+}
+
+#[test]
+fn a_length_unit_after_a_number_is_named() {
+    for (source, unit, value, at) in [
+        ("Rect().padding(8pt)", "pt", "8", (1, 17)),
+        ("Rect().frame(width: 40dp, height: 8)", "dp", "40", (1, 23)),
+        ("Rect().padding(1.5em)", "em", "1.5", (1, 19)),
+        ("VStack(spacing: 2rem) {\n    Text(\"a\")\n}", "rem", "2", (1, 18)),
+    ] {
+        let error = compiled(source).err().expect(source);
+        assert_eq!(error.message, format!("a number takes no unit: write {value} instead of {value}{unit}"), "{source}");
+        assert_eq!((error.line, error.column), at, "{source}");
+        assert!(compiled(&source.replacen(unit, "", 1)).is_ok(), "{source}");
+    }
+    assert_eq!(compiled("Rect().padding(8 pt)").err().unwrap().message, "expected ',' or ')'");
 }

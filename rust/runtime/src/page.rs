@@ -753,6 +753,7 @@ impl<'doc> Page<'doc> {
         if self.session.revision() != before {
             self.host_changed = true;
             self.layout.note(&self.session);
+            self.layout.hear_loading(&self.session);
             if let Some(asked) = self.session.pending_animation()
                 && self.host_animation.is_none_or(|kept| asked.curve.duration > kept.curve.duration)
             {
@@ -4887,9 +4888,7 @@ impl<'doc> Page<'doc> {
         self.sync_controls()?;
         let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = interaction.view.scene().ok_or(Error::PageFault)?;
-        Ok(crate::controls::keyboard::FocusOrder::step(
-            scene.focus_order, scene.focus_left_out, current, forward,
-        ))
+        Ok(interaction.controls.tab_stop(&scene, current, forward))
     }
 
     pub fn editor_stop(&mut self, current: Option<u32>, forward: bool) -> Result<(Option<u32>, bool)> {
@@ -6064,6 +6063,7 @@ impl<'doc> Page<'doc> {
             || self.layout.is_moving()
             || self.navigation.is_moving()
             || self.layout.awaits_rows()
+            || self.layout.asks_for_more()
             || self.layout.answers.is_due
             || self.layout.signs.is_due()
             || self.layout.row_drag.as_ref().is_some_and(|drag| drag.moves(self.surface.now))

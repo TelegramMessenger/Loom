@@ -35,6 +35,27 @@ fn the_first_direct_scene_starts_its_clock_and_delivers_ticks() {
 }
 
 #[test]
+fn a_picture_that_appears_in_a_frame_is_measured_in_it() {
+    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    let page = PointerPage::at_size(r#"
+        state ticks = 0
+        on tick(dt) { ticks = ticks + 1 }
+        VStack {
+            Scene3D(ticks: true, shadows: false) { Mesh(.box) }.frame(width: 100, height: 60)
+            if ticks > 1 { Image("dot").id("dot") }
+        }
+    "#, 0, [100, 100], 1., 1 << 25);
+    motion_tests::hosted(page.0);
+    let display = open_with_controls(true).id;
+    for time in [0., 1.01, 1.03, 1.05, 1.07] {
+        let result = crate::border::loom_ca_present(display, page.0, 1., 0, Some(accept), time);
+        assert!(result != crate::FAILED && result & 4 == 4, "time {time} status {result}");
+    }
+    assert!(crate::with_page_snapshot(page.0, |s| s.session.values().integer(s.session.state()[0]).unwrap() > 1).unwrap());
+    assert!(crate::free(display));
+}
+
+#[test]
 fn a_growing_pie_chart_stays_drawn_while_its_percentages_change() {
     use crate::mac_display::{Style, open_with_controls, slide_tests::kind};
     thread_local! { static SECTORS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
@@ -141,6 +162,25 @@ fn the_direct_mac_host_defers_new_images_until_the_display_settles() {
     assert_eq!((first, second), (9, 8));
     assert_eq!(show(), 1);
     assert_eq!(show(), 0);
+    assert!(crate::free(page));
+    assert!(crate::free(display));
+}
+
+#[test]
+fn a_display_tick_measures_what_it_brings_in() {
+    use crate::mac_display::{open_with_controls, slide_tests::accept};
+    let document = motion_tests::test_document(r#"import time
+        state ms = 0 from time.frame(0, 0, true, true)
+        ZStack { if ms > 200 { Image("icon.late").id("late") } }"#);
+    let page = host::tests::hosted_document(&document, 1);
+    let display = open_with_controls(true).id;
+    let show = |now| crate::border::loom_ca_present(display, page, 2., 0, Some(accept), now);
+    let surface = list(&[300, 300, 0, 1, 2, 1 << 25, 0, 1].map(int));
+    ask(page, &[text("render"), surface, list(&[])]).unwrap();
+    for now in [0., 0.1, 0.5, 0.6] {
+        assert_ne!(show(now), crate::FAILED, "{now}");
+    }
+    assert_eq!(motion_tests::rect(page, "late").width, 40.);
     assert!(crate::free(page));
     assert!(crate::free(display));
 }
