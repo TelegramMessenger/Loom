@@ -165,7 +165,8 @@ impl Page {
     pub(super) fn give(&self, at: [f64; 2], modifiers: i64, editor: Option<Editor>, rows: &[Input<'_>]) -> Option<Vec<u8>> {
         let [x, y] = point(at);
         let told = [Input::Int(control::OVERHEARD), Input::Bool(false)];
-        let rows = if self.0.is_inner || !self.0.inner.borrow().is_empty() { [rows, &[Input::List(&told)]].concat() } else { rows.to_vec() };
+        let is_told = rows.iter().any(|row| matches!(row, Input::List([Input::Int(control::PRESS | control::CONTEXT_MENU | control::WHEEL), ..])));
+        let rows = if is_told && (self.0.is_inner || !self.0.inner.borrow().is_empty()) { [rows, &[Input::List(&told)]].concat() } else { rows.to_vec() };
         let rows = &rows[..];
         let editor = editor.map(|editor| [self.0.id as i64, editor.field, editor.lease].map(Input::Int));
         let place = [x, y, Input::Int(modifiers), Input::Bool(true), editor.as_ref().map_or(Input::Null, |editor| Input::List(editor))];
