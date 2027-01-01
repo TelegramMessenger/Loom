@@ -1225,7 +1225,7 @@ package final class LoomMacPageView: NSView, LoomRuntimeDelegate, LoomFlightPage
     }
     private func checkSpelling(clearing: Bool = false) {
         guard session.document.has(.textField) else { return }
-        let focused = window?.firstResponder === self
+        let focused = window?.firstResponder === self && editing != nil
         guard focused || spelled else { return }
         let isOn = LoomPageChecking.app?.read().isSpelling == true
         guard isOn || clearing else { return }
