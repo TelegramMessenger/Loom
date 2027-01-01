@@ -756,7 +756,10 @@ impl Page {
         let editor = self.0.hands.editor.get();
         self.0.hands.keyed.set(matches!(name, "space" | "enter" | "menu").then(|| self.focused_middle()).flatten());
         if name == "menu" {
-            return if modifiers & HELD == 0 { self.open_menu_at_caret() } else { () };
+            if modifiers & HELD == 0 {
+                self.open_menu_at_caret();
+            }
+            return;
         }
         if editor.is_none() && name == "c" && modifiers & (CONTROL | COMMAND) != 0 && let Some(text) = loom_bridge::selected_text(self.0.id) {
             return self.copy(&text);
