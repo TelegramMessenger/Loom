@@ -108,7 +108,7 @@ final class LoomShaderTextures {
     }
 
     private func prepare() {
-        guard let state, state.inputs === self, let renderer = state.shaderHost, renderer.trust == .app,
+        guard let state, state.inputs === self, let renderer = state.textureContext,
               let device = LoomShaders.shared.device else { return }
         let host = renderer.hostView, scale = renderer.scale, generation = renderer.themeGeneration, theme = renderer.theme
         var moving = false, filled = false

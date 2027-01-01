@@ -610,6 +610,10 @@ final class LoomShaderState {
     private(set) var stillKey: Int?
     weak var owner: LoomLayer?
     weak var shaderHost: LoomPageLayers?
+    var textureContext: LoomPageLayers? {
+        guard let shaderHost, shaderHost.trust == .app else { return nil }
+        return shaderHost
+    }
     var name = ""
     var library: Int?
     var budget: Double = 0.008
