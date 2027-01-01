@@ -2042,6 +2042,7 @@ mod page_tests {
     mod key_entry;
     mod search_field;
     mod search_focus;
+    mod seated;
     mod time_picker;
 
     #[test]
@@ -4092,10 +4093,6 @@ control_calls! {
         crate::text_editor::edit(id, |editor| editor.wheel.turn(offset,limit,delta,phase,momentum,bouncing));
 }
 
-control_calls! {
-    fn loom_menu_pose(opened:f64,closed:f64,time:f64,still:bool,radius:f64,width:f64,height:f64) -> menu::Bubble = menu::Bubble::default(), menu::pose(opened,closed,time,still,radius,width,height);
-}
-
 numbers!(scroll::PathFrame);
 #[unsafe(no_mangle)]
 extern "C" fn loom_path_run(stops:*const f64,length:usize,base:f64,times:*const f64,offsets:*const f64,count:usize,origin:f64,out:*mut scroll::PathFrame,capacity:usize)->scroll::PathRun {
@@ -4113,10 +4110,6 @@ extern "C" fn loom_path_run(stops:*const f64,length:usize,base:f64,times:*const 
 
 control_calls! {
     fn loom_paging_handle(id:u64,copy:bool,phase:u64,momentum:u64,dx:f64,dy:f64,time:f64,inverted:bool,answer:u8,frame:scroll::PagingFrame) -> scroll::PagingStep = Default::default(), scroll::paging_handle(id,copy,phase,momentum,dx,dy,time,inverted,answer,frame);
-}
-
-control_calls! {
-    fn loom_swipe_target(page:u64,x:f64,y:f64,row:bool,slide:crate::page::Slide) -> u64 = u64::MAX, crate::page::swipe_target(page,x,y,row,slide).unwrap_or(u64::MAX);
 }
 
 numbers!(find_text::Line);
