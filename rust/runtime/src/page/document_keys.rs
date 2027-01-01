@@ -49,7 +49,6 @@ impl Page<'_> {
         self.routes_shortcut_keys = enabled;
     }
 
-    /// For a host that applies the `ui.focus` of a handler only after its input: a key or a paste that the handler passed on stays out of a field that asked to move.
     pub fn set_heeds_focus_calls(&mut self, heeds: bool) {
         self.heeds_focus_calls = heeds;
     }
