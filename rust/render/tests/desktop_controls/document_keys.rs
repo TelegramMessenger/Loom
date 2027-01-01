@@ -2,16 +2,20 @@ use crate::{
     desktop_input::{Host, Screen},
     pointer::surface,
 };
-use loom_runtime::controls::{
-    keyboard::{CONTROL, SHIFT},
-    typing::Typed,
+use loom_compiler::{Options, libraries::{Libraries, Library}};
+use loom_runtime::{
+    controls::{
+        keyboard::{CONTROL, SHIFT},
+        typing::Typed,
+    },
+    model::Trust,
+    page::Page,
 };
 
 const TAB: u16 = 48;
 const RETURN: u16 = 36;
 
 const FIELDS: &str = r#"
-import ui
 state draft = ""
 state phrase = ""
 on fieldKey(name, id, send, modifiers) {
@@ -28,12 +32,20 @@ on paste(id, text) {
 }
 VStack {
     TextField("Draft", text: $draft).id("draft")
-    SecureField("Password", text: $phrase).id("password")
+    TextField("Password", text: $phrase).secure(true).id("password")
 }
 "#;
 
 fn show() -> Screen {
-    Screen::open(FIELDS, surface(300., 200.))
+    let mut libraries = Libraries::standard();
+    libraries.declare(Library::from_json(r#"{"name":"ui","functions":[{"name":"ui.pass","kind":"action","access":"user"}]}"#).unwrap());
+    let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
+    let bytes = loom_compiler::compile(FIELDS, &options).unwrap().document.encoded().unwrap();
+    let surface = surface(300., 200.);
+    let page = Page::open_owned(&bytes, Trust::App, &[], &[], surface, &mut Host).unwrap();
+    let mut screen = Screen { page, surface, now: 0., events: Vec::new(), calls: Vec::new(), hears_wheel: false, rolls: false, moves: false, glide_from: None, touched: None };
+    screen.frame();
+    screen
 }
 
 impl Screen {
