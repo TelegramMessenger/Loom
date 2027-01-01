@@ -919,7 +919,9 @@ fn a_command_of_the_edit_menu_runs_once_and_the_menu_keeps_no_input_after_it() {
 mod copy_menu;
 mod file_drag;
 mod finger;
+mod held_keys;
 mod live_scroll;
+mod pinch;
 mod press;
 mod return_key;
 mod secret_dots;
