@@ -12,8 +12,6 @@ public struct ElementStyle {
     public var borderColor: ColorRef? { element.storedStyle.borderColor }
     public var borderWidth: CGFloat { element.storedStyle.borderWidth }
     public var shadow: CGFloat { element.storedStyle.shadow }
-    public var minValue: Double { element.storedStyle.minValue }
-    public var maxValue: Double { element.storedStyle.maxValue }
     public var placeholder: String { element.storedStyle.placeholder }
     public var columns: Int { element.storedStyle.columns }
     public var onChange: Int32? { element.storedStyle.onChange }
@@ -84,7 +82,6 @@ public struct ElementStyle {
     public var selectWhole: Bool { element.storedStyle.selectWhole }
     public var pressColor: ColorRef? { element.storedStyle.pressColor }
     public var tapOnPress: Bool { element.storedStyle.tapOnPress }
-    public var moveDisabled: Bool { element.storedStyle.moveDisabled }
     public var pressScale: CGFloat { element.storedStyle.pressScale }
     public var hoverColor: ColorRef? { element.storedStyle.hoverColor }
     public var ripple: ColorRef? { element.storedStyle.ripple }
@@ -106,7 +103,6 @@ public struct ElementStyle {
     public var onScroll: Int32? { element.storedStyle.onScroll }
     public var onLook: Int32? { element.storedStyle.onLook }
     public var onFocus: Int32? { element.storedStyle.onFocus }
-    public var dropKinds: UInt8 { element.storedStyle.dropKinds }
     public var minHeight: CGFloat? { element.storedStyle.minHeight }
     public var steps: Value { element.storedStyle.steps }
     public var markers: Value { element.storedStyle.markers }
@@ -150,7 +146,7 @@ public struct ElementStyle {
     public var fillRule: String { element.storedStyle.fillRule }
     public var aboveNatives: Bool { element.storedStyle.aboveNatives }
     public var scrollIndicators: Bool { element.storedStyle.scrollIndicators }
-    public var rowPin: Value { element.storedStyle.rowPin }
+    package var hasRowPin: Bool { element.storedStyle.hasRowPin }
     public var scrollPath: Value { element.storedStyle.scrollPath }
     public var yieldsToControls: Bool { element.storedStyle.yieldsToControls }
     public var declinesFocus: Bool { element.storedStyle.declinesFocus }
@@ -181,12 +177,7 @@ public struct ElementStyle {
         (r["bottomLeading"], r["bottomTrailing"]) = (r["bottomTrailing"], r["bottomLeading"])
         return .record(r)
     }
-    public var borderSides: Value {
-        let sides = element.storedStyle.borderSides
-        guard element.storedDirection & Element.directionRTL != 0, !flipsForRightToLeft, case var .record(r) = sides else { return sides }
-        (r["leading"], r["trailing"]) = (r["trailing"], r["leading"])
-        return .record(r)
-    }
+    package var hasBorderSides: Bool { element.storedStyle.hasBorderSides }
     public var pager: Bool { element.storedStyle.pager }
     package var inelastic: Bool { element.storedStyle.inelastic }
     public var lineWidth: CGFloat? { element.storedStyle.lineWidth }

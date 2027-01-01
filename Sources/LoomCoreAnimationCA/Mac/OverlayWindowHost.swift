@@ -25,7 +25,6 @@ package enum LoomScreens {
 
 open class LoomOverlayPanel {
     public typealias Level = NSWindow.Level
-    public static let standardLevel = Level.normal
 
     public let window: NSWindow
     private let presentation: OverlayPresentation<NSView, NSWindow>
@@ -151,13 +150,6 @@ package extension LoomHost {
     var hostLayer: CALayer? { appKitView?.layer }
     var hostScale: CGFloat? { appKitView?.window?.loomRasterScale }
     var isPlaced: Bool { appKitView?.superview != nil }
-
-    func place(at origin: CGPoint) {
-        guard frame.origin != origin else { return }
-        guard let view = appKitView else { return frame.origin = origin }
-        view.setFrameOrigin(origin)
-    }
-
     var hostIsFlipped: Bool { appKitView?.isFlipped ?? false }
 
     func displayedImage() -> CGImage? {
@@ -236,14 +228,15 @@ package extension NSWindow {
 }
 
 package enum LoomLayerWindow {
-    package static func of(_ layer: CALayer?) -> NSWindow? { layer?.owningHost?.owningWindow as? NSWindow }
+    private static func of(_ layer: CALayer?) -> NSWindow? { layer?.owningHost?.owningWindow as? NSWindow }
 
     package static func displaySpace(of layer: CALayer?) -> CGColorSpace? {
         of(layer)?.displayColorSpace ?? NSScreen.main?.colorSpace?.cgColorSpace
     }
 
     package static func isShown(_ layer: CALayer?) -> Bool {
-        guard let window = of(layer) else { return false }
+        guard let view = layer?.owningHost as? NSView, let window = view.window else { return false }
+        if view.isHiddenOrHasHiddenAncestor || (view as? LoomFramePlayback)?.playbackActive == false { return false }
         return window.isVisible && window.occlusionState.contains(.visible)
     }
 }

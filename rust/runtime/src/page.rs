@@ -14,7 +14,7 @@ use crate::{
         page::ControlPage,
         segments_wheel::{Route as SegmentRoute, SegmentStep, SegmentsWheel, WheelEvent},
         scroll::ScrollPosition,
-        stretch::{Policy, Stretch, Strip, StripTurn, StripWheel, Tick, edges, held, overscroll},
+        stretch::{Policy, Stretch, Strip, StripTurn, StripWheel, Tick, edges, held, overscroll, wheel_distance},
     },
     display::{Display, Exits, FoundMark, Grid, Sign},
     document::decode,
@@ -287,6 +287,15 @@ fn typing_lines(session: &Session<'_>, kind: u8, props: &[crate::session::Evalua
     (field.takes_lines(), secure, limit)
 }
 
+fn follow_reveal(layout: &mut PageLayout, slides: &mut crate::layout::slides::Slides, steps: Vec<(u32, f64)>) {
+    for (scroll, distance) in steps {
+        let Some(e) = layout.element(scroll as usize) else { continue };
+        layout.cancel_scroll(e);
+        slides.stop(layout.identity(e));
+        layout.follow_scroll(e, distance);
+    }
+}
+
 impl Drop for Page<'_> {
     fn drop(&mut self) {
         if self.session.has_lazy_rows() {
@@ -342,6 +351,7 @@ pub struct Page<'doc> {
     document_events: document_events::DocumentEvents,
     routes_keys: bool,
     routes_shortcut_keys: bool,
+    heeds_focus_calls: bool,
     scenes: scene_input::ScenePointer,
     native: Option<Box<NativeScroll>>,
 }
@@ -777,6 +787,7 @@ impl<'doc> Page<'doc> {
             document_events: Default::default(),
             routes_keys: true,
             routes_shortcut_keys: true,
+            heeds_focus_calls: false,
             scenes: Default::default(),
             effects: Default::default(),
             native: None,
@@ -2583,12 +2594,7 @@ impl<'doc> Page<'doc> {
             state.view.sync_drawn(&self.session, &mut self.layout, self.display.drawing())?;
         }
         let instance = self.session.instances().iter().position(|node| node.identity == identity).ok_or(Error::InvalidReference)?;
-        for (scroll, distance) in state.view.reveal_steps(instance as u32, frame) {
-            let Some(e) = self.layout.element(scroll as usize) else { continue };
-            self.layout.cancel_scroll(e);
-            self.slides.stop(self.layout.identity(e));
-            self.layout.follow_scroll(e, distance);
-        }
+        follow_reveal(&mut self.layout, &mut self.slides, state.view.reveal_steps(instance as u32, frame));
         self.layout.redraw();
         self.pager_turns.clear();
         self.present_with_field(self.surface, host, false, None, Some(captured))?;
@@ -3618,20 +3624,23 @@ impl<'doc> Page<'doc> {
             let strip = Self::strip(&self.session, layout, layout.live(id)?)?;
             (!(replayed && strip.horizontal_only)).then_some(strip)
         };
-        let hit = hit.and_then(|at| layout.element(at as usize)).map(|e| layout.identity(e)).filter(|&id| read(id).is_some());
+        let hit = hit.and_then(|at| layout.element(at as usize)).map(|e| layout.identity(e));
         let mut earlier = Vec::new();
         let target = wheel.route(event, precise, &mut earlier, || hit, read);
         let hold = target.is_some() && !wheel.buffered().is_empty();
         let turn = StripTurn {
-            target: target.and_then(|id| layout.instance(layout.live(id)?)),
+            target: target.and_then(|(id, strip)| {
+                let at = layout.instance(layout.live(id)?)?;
+                Some((at, wheel_distance(event.delta, precise, Some(strip))))
+            }),
             hold,
             clear: wheel.buffered().is_empty() || hold && wheel.buffered().len() == 1,
             release: !earlier.is_empty(),
             reset: StripWheel::starts(event.phase) || !earlier.is_empty(),
         };
         self.strip_wheel = wheel;
-        if target.is_some() {
-            self.turned_strip = target;
+        if let Some((id, _)) = target {
+            self.turned_strip = Some(id);
         }
         Ok(turn)
     }
@@ -4385,6 +4394,16 @@ impl<'doc> Page<'doc> {
         self.tips()?.current(|id| view.tooltip_for_identity(id).map(|(text, _)| text))
     }
 
+    pub fn is_tooltip_aimed(&self) -> bool {
+        self.tips().is_some_and(|tips| tips.is_aimed())
+    }
+
+    pub fn leave_tooltip(&mut self) {
+        if let Some(tips) = self.interaction.as_mut().and_then(|state| state.controls.tips.as_mut()) {
+            tips.exit();
+        }
+    }
+
     pub fn tooltip_due(&self) -> Option<f64> {
         self.tips()?.next_due()
     }
@@ -4740,6 +4759,19 @@ impl<'doc> Page<'doc> {
             .and_then(|state| state.view.look_target_at(point)))
     }
 
+    pub fn look_target_status(&mut self, id: crate::identity::InstanceId) -> Result<u8> {
+        self.sync_controls()?;
+        Ok(match self
+            .interaction
+            .as_ref()
+            .and_then(|state| state.view.look_target_state(id))
+        {
+            None => 0,
+            Some((_, disabled, busy, hidden, _)) if disabled || busy || hidden => 1,
+            Some(_) => 2,
+        })
+    }
+
     pub fn perform_look(
         &mut self,
         id: crate::identity::InstanceId,
@@ -4751,14 +4783,14 @@ impl<'doc> Page<'doc> {
         }
         let result = catch_unwind(AssertUnwindSafe(|| -> Result<bool> {
             self.sync_controls()?;
-            let Some((instance, disabled, busy, _action)) = self
+            let Some((instance, disabled, busy, hidden, _action)) = self
                 .interaction
                 .as_ref()
                 .and_then(|state| state.view.look_target_state(id))
             else {
                 return Ok(false);
             };
-            if look.locked && (disabled || busy) {
+            if look.locked && (disabled || busy || hidden) {
                 return Ok(false);
             }
             let captured = self
@@ -5006,6 +5038,14 @@ impl<'doc> Page<'doc> {
             .interaction
             .as_ref()
             .is_some_and(|state| state.view.takes_drops()))
+    }
+
+    pub fn takes_drop_at(&mut self, point: Point, kinds: DropKinds) -> Result<bool> {
+        self.sync_controls()?;
+        Ok(self
+            .interaction
+            .as_mut()
+            .is_some_and(|state| state.view.drop_target(point, |target| accepts(target, kinds)).is_some()))
     }
 
     pub fn takes_dropped(&self, instance: u32, kinds: DropKinds) -> bool {
@@ -6275,6 +6315,13 @@ impl<'doc> Page<'doc> {
                     {
                         scene.touch_titles(target.identity, touch, time);
                         redraws = true;
+                        if let crate::controls::segments::Touch::Reveal(index) = touch
+                            && let Some(element) = self.layout.element(instance as usize)
+                            && let Some(slots) = self.layout.drawn_segment_slots(self.display.drawing(), element)
+                            && let Some(&slot) = slots.get(index)
+                        {
+                            follow_reveal(&mut self.layout, &mut self.slides, interaction.view.reveal_steps(instance, Some(slot)));
+                        }
                     }
                     if let Change::RowSwipe(gesture) = change {
                         self.layout.hosts_row_wheel |= surface.host_window_input;

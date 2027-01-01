@@ -311,7 +311,7 @@ struct Rare: StylePart {
     var onAppear: Int32? = nil
     var onDisappear: Int32? = nil
     var flightTargetId: String? = nil
-    var rowPin: Value = .null
+    var hasRowPin: Bool = false
     var scrollPath: Value = .null
     var embedState: Value = .null
     var symbol: Value = .null
@@ -412,8 +412,6 @@ struct RareText: StylePart {
 }
 
 struct RareControl: StylePart {
-    var minValue: Double = 0
-    var maxValue: Double = 1
     var columns: Int = 2
     var onChange: Int32? = nil
     var onDrag: Int32? = nil
@@ -471,7 +469,6 @@ struct RareInteract: StylePart {
     var onLink: Int32? = nil
     var pressColor: ColorRef? = nil
     var tapOnPress: Bool = false
-    var moveDisabled: Bool = false
     var pressScale: CGFloat = 1
     var hoverColor: ColorRef? = nil
     var ripple: ColorRef? = nil
@@ -487,7 +484,6 @@ struct RareInteract: StylePart {
     var onDrop: Int32? = nil
     var onDropHover: Int32? = nil
     var onFocus: Int32? = nil
-    var dropKinds: UInt8 = DropKinds.all
     var onDoubleTap: Int32? = nil
     var onTextAction: Int32? = nil
     var onMagnify: Int32? = nil
@@ -502,7 +498,7 @@ struct RareLayout: StylePart {
     var aspect: CGFloat? = nil
     var minHeight: CGFloat? = nil
     var corners: Value = .null
-    var borderSides: Value = .null
+    var hasBorderSides: Bool = false
     var alignSelf: Value = .null
     var contentInsets: Value = .null
     var scrollerInsets: Value = .null
@@ -631,7 +627,7 @@ struct RareLayout: StylePart {
     public static let rightToLeftDirection: UInt8 = 2
     private var hasBoxShape: Bool {
         guard let b = rare else { return false }
-        if let l = b.v.layout, l.v.corners != .null || l.v.borderSides != .null { return true }
+        if let l = b.v.layout, l.v.corners != .null || l.v.hasBorderSides { return true }
         guard b.v.borderWidth > 0, let f = b.v.fx else { return false }
         return f.v.flags & 256 != 0 && f.v.pathData.isEmpty
     }
@@ -650,7 +646,7 @@ struct RareLayout: StylePart {
     public var needsLayer: Bool {
         if background != nil || opacity < 1 || clip { return true }
         guard let b = rare else { return false }
-        if b.v.flightTargetId != nil || b.v.rowPin != .null || b.v.scrollPath != .null { return true }
+        if b.v.flightTargetId != nil || b.v.hasRowPin || b.v.scrollPath != .null { return true }
         if b.v.borderWidth > 0 || b.v.shadow > 0 || b.v.scale != 1 || b.v.scaleX != 1 || b.v.scaleY != 1 || b.v.rotation != 0 || b.v.offsetX != 0 || b.v.offsetY != 0 || b.v.animation > 0 { return true }
         if let i = b.v.interact, i.v.pressColor != nil || i.v.hoverColor != nil || i.v.ripple != nil || i.v.pressScale != 1 { return true }
         if let m = b.v.motion, m.v.layerFlags != 0 || (!m.v.transition.isEmpty && m.v.transition != "none") || m.v.keyframes != nil || m.v.zIndex != 0 { return true }
@@ -786,8 +782,6 @@ struct RareLayout: StylePart {
             naturalTextAlignment = name == "natural"
         case .image: image = v.text
         case .value: value = Style.number(v) ?? 0
-        case .minValue: self.minValue = Style.number(v) ?? 0
-        case .maxValue: self.maxValue = Style.number(v) ?? 1
         case .placeholder: self.placeholder = v.text
         case .columns: self.columns = Style.count(key, v)
         case .hidden: hidden = v.isTruthy
@@ -833,7 +827,6 @@ struct RareLayout: StylePart {
         case .disabled: disabled = v.isTruthy
         case .pressColor: self.pressColor = ColorRef(v)
         case .tapOnPress: self.tapOnPress = v.isTruthy
-        case .moveDisabled: self.moveDisabled = v.isTruthy
         case .pressScale: self.pressScale = Style.finite(v) ?? 1
         case .hoverColor: self.hoverColor = ColorRef(v)
         case .ripple: self.ripple = ColorRef(v)
@@ -932,7 +925,7 @@ struct RareLayout: StylePart {
         case .menuPoint: self.menuPoint = v.isTruthy
         case .tapPoint: self.tapPoint = v.isTruthy
         case .corners: self.corners = v
-        case .borderSides: self.borderSides = v
+        case .borderSides: self.hasBorderSides = v != .null
         case .contentInsets: self.contentInsets = v
         case .scrollerInsets: self.scrollerInsets = v
         case .alignSelf: self.alignSelf = v
@@ -995,15 +988,14 @@ struct RareLayout: StylePart {
         case .prefix: self.prefix = v.text
         case .suffix: self.suffix = v.text
         case .contentType: self.contentType = v.text
-        case .dropKinds: self.dropKinds = DropKinds.parse(v)
         case .chartType: self.chartType = v.text
         case .chartOptions: self.chartOptions = v
         case .onAppear, .onDisappear, .onFlight, .rowSpacing: break
-        case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .counterCount, .compact, .origin, .step, .loading, .rasterize, .svg, .knob, .swallowsScroll, .scrollBinding, .geometryBinding, .hoverPoint, .glassSize, .tooltip, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing, .blocksPaging, .focusable, .cursor: break
+        case .minWidth, .minCellWidth, .cellHeight, .blobs, .glassWave, .priority, .justify, .position, .twist, .clockwise, .cancelIcon, .inset, .cutout, .animated, .force, .ceilShares, .alignsOverflow, .pixelCenter, .counterKerned, .counterReversed, .counterCount, .compact, .origin, .step, .loading, .rasterize, .svg, .knob, .swallowsScroll, .scrollBinding, .geometryBinding, .hoverPoint, .glassSize, .tooltip, .dropKinds, .loadMore, .series, .axisX, .chartRange, .chartVisible, .flightSource, .progress, .iconOffset, .badge, .margin, .marginH, .marginV, .marginTop, .marginBottom, .marginLeading, .marginTrailing, .blocksPaging, .focusable, .cursor, .moveDisabled, .minValue, .maxValue: break
         case .flightTarget:
             let id: String? = switch v { case let .string(name): name; case let .record(fields): fields["id"]?.asString; default: nil }
             self.flightTargetId = id?.isEmpty == false ? id : nil
-        case .rowPin: self.rowPin = v
+        case .rowPin: self.hasRowPin = v != .null
         case .scrollPath: self.scrollPath = v
         case .embedState: self.embedState = v
         case .symbol: self.symbol = v
@@ -1019,20 +1011,4 @@ public enum DropKinds {
     public static let text: UInt8 = 4
     public static let all: UInt8 = 7
     public static let app: UInt8 = 8
-    public static let names: [(String, UInt8)] = [("files", files), ("image", image), ("text", text), ("app", app)]
-
-    public static func parse(_ v: Value) -> UInt8 {
-        let bit: (Substring) -> UInt8 = { $0 == "files" || $0 == "file" ? files : $0 == "image" || $0 == "images" ? image : $0 == "text" || $0 == "string" ? text : $0 == "app" ? app : 0 }
-        var mask: UInt8 = 0
-        switch v {
-        case let .string(s): for p in s.unicodeScalars.split(whereSeparator: { $0 == "," || $0 == " " }) { mask |= bit(Substring(p)) }
-        case let .list(items): for item in items { if case let .string(s) = item { mask |= bit(s[...]) } }
-        default: break
-        }
-        return mask == 0 ? all : mask
-    }
-
-    public static func list(_ mask: UInt8) -> Value {
-        .list(names.filter { mask & $0.1 != 0 }.map { .string($0.0) })
-    }
 }

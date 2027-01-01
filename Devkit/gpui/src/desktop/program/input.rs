@@ -1,9 +1,10 @@
 use super::{super::{field, window}, Input, Note, Page, running};
 use field::{Edit, LoomHostRect, REPEATED_TEXT};
-use loom_bridge::{Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, with_page};
+use loom_bridge::{InstanceId, Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, keyboard, with_page};
 use std::{cell::{Cell, RefCell}, rc::Rc};
 
 const NONE: u32 = u32::MAX;
+const PASTE: u32 = 4;
 
 thread_local! {
     static SESSIONS: Cell<u32> = const { Cell::new(0) };
@@ -109,7 +110,7 @@ pub(super) struct Hands {
     session: Cell<u32>,
     types: Cell<bool>,
     pub(super) stand: Cell<Option<Stand>>,
-    cursor: Cell<u32>,
+    cursor: Cell<Option<u32>>,
     shown: RefCell<String>,
     drawn: RefCell<(String, [u32; 4])>,
 }
@@ -119,7 +120,7 @@ impl Hands {
         Self { types: Cell::new(types), ..Self::default() }
     }
 
-    pub(super) fn cursor(&self) -> u32 {
+    pub(super) fn cursor(&self) -> Option<u32> {
         self.cursor.get()
     }
 
@@ -147,6 +148,10 @@ pub(super) fn documented(name: &str) -> &str {
         "pagedown" => "pageDown",
         name => name,
     }
+}
+
+fn held_names(modifiers: u32) -> Vec<Input<'static>> {
+    NAMES.iter().filter(|(mask, _)| modifiers & mask != 0).map(|&(_, name)| Input::Text(name)).collect()
 }
 
 pub(super) fn point([x, y]: [f64; 2]) -> [Input<'static>; 2] {
@@ -306,6 +311,9 @@ impl Page {
             let session = SESSIONS.get().wrapping_add(1).max(1);
             SESSIONS.set(session);
             hands.session.set(session);
+            if let Some(window) = running() {
+                window.release_held();
+            }
         }
         let show = |text: &str, is_secret, [anchor, caret, from, to]: [u32; 4], frame: [f64; 4]| {
             let frame = hands.stand.get().map_or(frame, |stand| stand.out(frame));
@@ -364,7 +372,7 @@ impl Page {
                 return self.show_field(true);
             }
             let cursor = look.get(1..).and_then(|look| Reader(look).count()).filter(|&cursor| cursor != NONE);
-            hands.cursor.set(cursor.unwrap_or(0));
+            hands.cursor.set(cursor);
         }
         self.show_field(true);
     }
@@ -418,6 +426,9 @@ impl Page {
         };
         if self.0.inner.borrow().is_empty() {
             return give(self, at);
+        }
+        if matches!(roll, Roll::Notch | Roll::Finger) {
+            self.with(|page| page.dismiss_tooltips());
         }
         let now = self.0.view.get().now;
         let [x, y] = at;
@@ -515,6 +526,10 @@ impl Page {
             (4, _) => Pointer::Cancel,
             _ => return self.own_pointer(kind, at, button, clicks, modifiers),
         };
+        self.held_pointer(pointer, at, clicks, modifiers);
+    }
+
+    fn held_pointer(&self, pointer: Pointer, at: [f64; 2], clicks: u32, modifiers: u32) -> bool {
         let [x, y] = at;
         let steps = self.0.holder.borrow_mut().pointer(pointer, Point { x, y }, |slot, at| self.held_at(slot, at));
         let keys_to = self.0.holder.borrow().keys_to();
@@ -528,13 +543,31 @@ impl Page {
                 self.hand_keys();
             }
         }
-        self.give_steps(steps, clicks, modifiers);
+        let is_used = self.give_steps(steps, clicks, modifiers);
+        if matches!(pointer, Pointer::Press | Pointer::RightPress) {
+            self.with(|page| page.dismiss_tooltips());
+        }
         if keys_to.is_some() && !self.0.is_inner && let Some(typist) = self.hand_keys().0 {
             typist.publish();
         }
+        if pointer != Pointer::RightPress || is_used || self.0.holder.borrow().under().is_none() {
+            return is_used;
+        }
+        self.0.holder.borrow_mut().pass_right();
+        self.press_menu(at, modifiers)
     }
 
-    pub(super) fn give_steps(&self, steps: Vec<Step>, clicks: u32, modifiers: u32) {
+    fn right_press(&self, at: [f64; 2], clicks: u32, modifiers: u32) -> bool {
+        self.0.hands.keyed.set(None);
+        if self.has_popup() || self.shows_menu() {
+            self.pointer(1, at, 1, clicks, modifiers);
+            return true;
+        }
+        if self.is_alone() { self.press_menu(at, modifiers) } else { self.held_pointer(Pointer::RightPress, at, clicks, modifiers) }
+    }
+
+    pub(super) fn give_steps(&self, steps: Vec<Step>, clicks: u32, modifiers: u32) -> bool {
+        let mut is_used = false;
         for step in steps {
             let Some(page) = self.held(step.page) else { continue };
             page.move_clock(self.0.view.get().now);
@@ -544,7 +577,12 @@ impl Page {
                 Pointer::Move { held } => (0, held.into()),
                 Pointer::Press => (1, 0),
                 Pointer::Release => (2, 0),
-                Pointer::RightPress => (1, 1),
+                Pointer::RightPress => {
+                    if let Some(at) = at {
+                        is_used |= if is_own { page.press_menu(at, modifiers) } else { page.right_press(at, clicks, modifiers) };
+                    }
+                    continue;
+                }
                 Pointer::RightDrag => (0, 2),
                 Pointer::RightRelease => (2, 1),
                 Pointer::Cancel => (4, 0),
@@ -563,6 +601,14 @@ impl Page {
             } else {
                 page.pointer(kind, at, button, clicks, modifiers);
             }
+        }
+        self.quiet_tooltip();
+        is_used
+    }
+
+    pub(super) fn quiet_tooltip(&self) {
+        if self.pointed().skip(1).any(|page| page.with(|page| page.is_tooltip_aimed()) == Some(true)) {
+            self.with(|page| page.leave_tooltip());
         }
     }
 
@@ -616,7 +662,7 @@ impl Page {
                     None => self.focus(Input::Null, at, clicks, is_shifted),
                 }
             }
-            (1, 1) => self.press_menu(at, modifiers),
+            (1, 1) => _ = self.press_menu(at, modifiers),
             (2, 0) if hands.is_pressed.replace(false) => {
                 self.touch(at, modifiers, &[Input::Int(control::RELEASE), x, y, Input::Null, Input::Bool(false), Input::Int(clicks.into())]);
                 self.publish();
@@ -666,17 +712,48 @@ impl Page {
     }
 
     fn route(&self, name: &str, modifiers: u32) -> bool {
-        let held = NAMES.iter().filter(|(mask, _)| modifiers & mask != 0).map(|(_, name)| Input::Text(name));
-        let held = held.collect::<Vec<_>>();
-        self.hand_over(&[Input::Text(name), Input::List(&held), Input::Bool(modifiers & HELD != 0)])
+        self.hand_over(&[Input::Text(name), Input::List(&held_names(modifiers)), Input::Bool(modifiers & HELD != 0)])
+    }
+
+    fn asks_field_key(&self, name: &str, modifiers: u32) -> bool {
+        let Some(id) = self.with(|page| page.field_key_target().map(str::to_owned)).flatten() else { return false };
+        self.offer_to("fieldKey", &[Input::Text(name), Input::Text(&id), Input::Bool(false), Input::List(&held_names(modifiers))])
+    }
+
+    fn takes_shortcut(&self, name: &str, modifiers: u32) -> bool {
+        if modifiers & PLATFORM != 0 {
+            return self.route(name, modifiers);
+        }
+        let shift = if modifiers & SHIFT != 0 { keyboard::SHIFT } else { 0 };
+        let repeat = if modifiers & HELD != 0 { keyboard::REPEAT } else { 0 };
+        let keys = Input::Int((keyboard::CONTROL | shift | repeat).into());
+        self.touch([0.; 2], 0, &[Input::Int(typing::KEY), Input::Int(u16::MAX.into()), Input::Text(name), keys])
+    }
+
+    fn keeps_shortcuts(&self) -> bool {
+        self.with(|page| page.keeps_shortcuts()) == Some(true)
+    }
+
+    fn focused(&self) -> Option<InstanceId> {
+        self.with(|page| page.focused_identity()).flatten()
+    }
+
+    pub(super) fn release_held(&self) {
+        for page in self.tree() {
+            page.release_key(Input::Null);
+        }
     }
 
     fn hand_over(&self, args: &[Input<'_>]) -> bool {
-        if self.read(|page| page.session.has_handler("key")) != Some(true) {
+        self.offer_to("key", args)
+    }
+
+    fn offer_to(&self, handler: &str, args: &[Input<'_>]) -> bool {
+        if self.read(|page| page.session.has_handler(handler)) != Some(true) {
             return false;
         }
         let earlier = self.0.calls.borrow().len();
-        let is_done = self.send(&[Input::Int(commands::HANDLE), Input::Text("key"), Input::List(args)]);
+        let is_done = self.send(&[Input::Int(commands::HANDLE), Input::Text(handler), Input::List(args)]);
         let is_passed = {
             let mut calls = self.0.calls.borrow_mut();
             let passed = (earlier..calls.len()).find(|&at| calls[at].name == "ui.pass");
@@ -717,12 +794,18 @@ impl Page {
         let editor = self.0.hands.editor.get();
         self.0.hands.keyed.set(matches!(name, "space" | "enter" | "menu").then(|| self.focused_middle()).flatten());
         if name == "menu" {
-            return self.open_menu_at_caret();
+            if modifiers & HELD == 0 {
+                self.open_menu_at_caret();
+            }
+            return;
         }
         if editor.is_none() && name == "c" && modifiers & (CONTROL | COMMAND) != 0 && let Some(text) = loom_bridge::selected_text(self.0.id) {
             return self.copy(&text);
         }
-        if is_shortcut(name, modifiers) && !(editor.is_some() && matches!(name, "a" | "c" | "x" | "z")) && (self.route(name, modifiers) || outer.is_some_and(|outer| outer.route(name, modifiers))) {
+        if is_shortcut(name, modifiers) && !(editor.is_some() && matches!(name, "a" | "c" | "x" | "z"))
+            && !outer.unwrap_or(self).tree().iter().any(Self::keeps_shortcuts)
+            && (self.takes_shortcut(name, modifiers) || outer.is_some_and(|outer| outer.takes_shortcut(name, modifiers)))
+        {
             return;
         }
         if editor.is_some_and(|editor| name != "tab" || editor.typing == Typing::Code)
@@ -730,8 +813,14 @@ impl Page {
         {
             return;
         }
+        let outer = outer.filter(|_| editor.is_none());
         if name == "tab" {
-            if self.has_pass() && self.offer(name, modifiers) {
+            let held = self.focused();
+            if editor.is_some() && self.asks_field_key(name, modifiers)
+                || self.has_pass() && self.offer(name, modifiers)
+                || outer.is_some_and(|outer| outer.has_pass() && outer.offer(name, modifiers))
+                || self.focused() != held
+            {
                 return;
             }
             let way = [Input::Int(control::TRAVERSE), Input::Bool(modifiers & SHIFT == 0)];
@@ -741,7 +830,7 @@ impl Page {
         }
         let press = [Input::Int(control::KEY), Input::Text(name), Input::Bool(modifiers & HELD != 0)];
         let is_taken = self.ask(&[Input::Text("focusRoute"), Input::Null, Input::Text(name)]).is_some_and(|answer| answer.first() == Some(&1));
-        if !is_taken && (documented(name) != name || LISTED.contains(&name)) && self.offer(name, modifiers) {
+        if !is_taken && (documented(name) != name || LISTED.contains(&name)) && (self.offer(name, modifiers) || outer.is_some_and(|outer| outer.offer(name, modifiers))) {
             return;
         }
         if name == "enter" && !is_taken && self.take_return() {
@@ -776,6 +865,9 @@ impl Page {
         if is_moved {
             return typist.publish();
         }
+        if edit.kind == PASTE && typist.0.hands.editor.get().is_none() {
+            return self.key("v", CONTROL | COMMAND | if edit.is_plain { SHIFT } else { 0 });
+        }
         if Rc::ptr_eq(&typist.0, &self.0) {
             self.own_typed(edit);
         } else {
@@ -804,7 +896,7 @@ impl Page {
             }
             2 => _ = self.edit(&[Input::Int(typing::UNMARK)]),
             3 => _ = self.edit(&[&[Input::Int(typing::SELECT)], range].concat()),
-            4 => _ = self.edit(&[Input::Int(typing::PASTE), text]),
+            PASTE => _ = self.edit(&[Input::Int(typing::PASTE), text]),
             _ => (),
         }
     }
