@@ -228,7 +228,6 @@ fn revealing_nested_focus_preserves_fractional_scroll_geometry() {
 }
 
 #[test]
-<<<<<<< HEAD
 fn a_held_key_presses_a_button_or_a_switch_once() {
     for (kind, key, held) in [
         (Kind::Button, "space", 0),
@@ -253,7 +252,10 @@ fn a_held_key_presses_a_button_or_a_switch_once() {
             assert_eq!(press(&[Input::RepeatsKey, Input::Key(key)]), held, "{kind:?} {key} held");
         }
         assert_eq!(press(&[Input::Key(key)]), 1, "{kind:?} {key} again");
-=======
+    }
+}
+
+#[test]
 fn a_key_moves_the_outer_list_when_the_one_under_the_pointer_is_at_its_edge() {
     use super::scroll::ScrollPosition;
 
@@ -297,7 +299,6 @@ fn a_key_moves_the_outer_list_when_the_one_under_the_pointer_is_at_its_edge() {
             _ => None,
         });
         assert_eq!(scrolled, Some(moved), "{key} from {outer} and {inner}");
->>>>>>> origin/rust
     }
 }
 
