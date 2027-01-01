@@ -260,11 +260,10 @@ pub fn receiver_call(units: &Units, closing: usize) -> Option<String> {
         return None;
     }
     let before = skip(opening(after, '{', '}').unwrap_or(0), &[' ', '\t', '\n']);
-    if before > 0 && units.is(before - 1, ')') {
-        return receiver_call(units, before - 1);
-    }
+    let ends_in_call = before > 0 && units.is(before - 1, ')');
+    let header_end = if ends_in_call { opening(before, '(', ')')? } else { before };
     let mut depth = 0;
-    let mut start = before;
+    let mut start = header_end;
     while start > 0 {
         let at = start - 1;
         if let Some(span) = ignored.iter().find(|span| span.contains(&at)) {
@@ -282,9 +281,12 @@ pub fn receiver_call(units: &Units, closing: usize) -> Option<String> {
         }
         start = at
     }
-    let header = units.text(start..before);
+    let header = units.text(start..header_end);
     if ["for ", "ForEach "].iter().any(|s| trim(&header).starts_with(s)) {
         return Some("for".into());
+    }
+    if ends_in_call {
+        return receiver_call(units, before - 1);
     }
     word(before)
 }
