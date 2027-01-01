@@ -22,9 +22,12 @@ public final class LoomPresentationHost: NSView {
     public override var wantsUpdateLayer: Bool { true }
     public override func updateLayer() {}
     public override func hitTest(_ point: NSPoint) -> NSView? {
-        if page != nil {
-            guard let hit = super.hitTest(point) else { return nil }
-            return hit === self && !blocksMisses ? nil : hit
+        if let page {
+            let local = convert(point, from: superview)
+            guard !isHidden, bounds.contains(local) else { return nil }
+            if let hit = page.presentedHit(self, at: local) { return hit }
+            let hit = super.hitTest(point)
+            return hit === self ? (blocksMisses ? self : nil) : hit
         }
         return presentedHit(at: convert(point, from: superview)) { $0.resolveNativeHit(super.hitTest(point), point: point, root: self, rootHit: nil)?.appKitView }
     }
@@ -252,7 +255,7 @@ extension LoomModalMorph {
     static func systemBeep() { NSSound.beep() }
 
     static func start(_ request: LoomDocumentModal.MorphRequest) -> LoomDocumentModalMorphing? {
-        LoomModalTransition.run(host: request.host, realView: nil, liveContent: request.liveContent, restoreLiveContent: { $0.appKitView.map(request.restore) },
+        LoomModalTransition.run(host: request.host, liveContent: request.liveContent, restoreLiveContent: { $0.appKitView.map(request.restore) },
                                 controlImage: request.image, backgroundColor: request.background, borderWidth: request.borderWidth, borderColor: request.borderColor,
                                 cornerRadius: request.cornerRadius, controlCornerRadius: request.controlCornerRadius, controlCorners: request.controlCorners,
                                 control: request.control, modal: request.modal, opening: request.opening, liveControl: request.liveControl.map { (layer: $0.layer, host: $0.host) },

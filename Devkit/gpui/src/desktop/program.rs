@@ -256,6 +256,7 @@ impl Page {
         let view = opening.view;
         let page = Self::new(loom_bridge::open_page(opening)?, view, own, false);
         page.with(|page| page.set_keeps_tooltip(true));
+        page.with(|page| page.set_heeds_focus_calls(true));
         page.tick();
         page.command(&[Input::Text("projectChanges"), Input::List(&[])]);
         page.command(&[Input::Text("resume")]);
@@ -302,6 +303,7 @@ impl Page {
         let replaced = self.0.inner.borrow().iter().find(|held| held.slot == slot).map(|held| held.page.clone());
         if let Some(replaced) = replaced {
             replaced.tree().iter().for_each(Self::silence);
+            replaced.release_held();
         }
         let mut inner = self.0.inner.borrow_mut();
         inner.retain(|held| held.slot != slot);
@@ -340,9 +342,18 @@ impl Page {
         pages
     }
 
-    fn deepest_under(&self) -> Option<Self> {
-        let under = self.0.holder.borrow().under().and_then(|handle| self.held(handle))?;
-        Some(under.deepest_under().unwrap_or(under))
+    fn pointed(&self) -> impl Iterator<Item = Self> {
+        std::iter::successors(Some(self.clone()), |page| page.0.holder.borrow().under().and_then(|handle| page.held(handle)))
+    }
+
+    fn cursor_kind(&self) -> u32 {
+        if let Some(menu) = self.menu_under() {
+            return menu.0.hands.cursor().unwrap_or(0);
+        }
+        if self.has_popup() {
+            return 0;
+        }
+        self.pointed().filter_map(|page| page.0.hands.cursor()).last().unwrap_or(0)
     }
 
     fn is_alone(&self) -> bool {
@@ -401,7 +412,10 @@ impl Page {
             held.closes_with_slot && !loom_bridge::holds_slot(self.0.id, &held.slot)
         };
         let left: Vec<_> = self.0.inner.borrow_mut().extract_if(.., has_left).collect();
-        left.iter().flat_map(|held| held.page.tree()).for_each(|page| page.silence());
+        for held in &left {
+            held.page.tree().iter().for_each(Self::silence);
+            held.page.release_held();
+        }
     }
 
     fn command(&self, command: &[Input<'_>]) -> bool {
@@ -672,15 +686,12 @@ impl Page {
         self.render();
         let inner = self.render_inner();
         let typist = self.hand_keys().0;
-        self.follow();
-        let under = self.deepest_under();
-        if let Some(page) = &under {
+        let pointed = self.pointed().collect::<Vec<_>>();
+        pointed.iter().for_each(Self::follow);
+        if let Some(page) = typist.filter(|page| !pointed.iter().any(|followed| Rc::ptr_eq(&page.0, &followed.0))) {
             page.follow();
         }
-        let is_followed = |page: &Self| Rc::ptr_eq(&page.0, &self.0) || under.as_ref().is_some_and(|under| Rc::ptr_eq(&page.0, &under.0));
-        if let Some(page) = typist.filter(|page| !is_followed(page)) {
-            page.follow();
-        }
+        pointed.iter().rev().for_each(Self::quiet_tooltip);
         self.check_spelling();
         if let Ok(mut program) = self.0.program.try_borrow_mut() {
             program.drawn(self);
@@ -696,8 +707,8 @@ impl Page {
         let now = self.0.view.get().now;
         window::loom_host_page_begin_at(now, false, false, 0, true, false);
         let menu = self.menu_under();
-        let hands = &menu.as_ref().or(under.as_ref()).unwrap_or(self).0.hands;
-        stage::loom_cursor(if self.has_popup() && menu.is_none() { 0 } else { hands.cursor() }, hands.is_pressed.get());
+        let hands = &menu.as_ref().or(pointed.last()).unwrap_or(self).0.hands;
+        stage::loom_cursor(self.cursor_kind(), hands.is_pressed.get());
         for (name, page) in &inner {
             if let Some(name) = field::sanitized_c_box(name) {
                 window::loom_host_page_child(name.as_ref(), page.0.id, 0, false);
