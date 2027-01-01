@@ -133,17 +133,4 @@ final class DocumentMenu {
         return CGPoint(x: LoomView.interfaceRightToLeft ? covered.maxX + 2 : covered.minX - 2, y: covered.midY - middle)
     }
 }
-
-extension LoomView {
-    static func hosting(_ screen: Screen) -> LoomView {
-        screen.keepsTheme = true
-        let usual = makeSurface
-        makeSurface = { _ in screen }
-        defer { makeSurface = usual }
-        let view = LoomView(document: screen.document, context: LoomUIContext(theme: .light, localize: { [weak screen] in screen?.localized($0) ?? $0 }),
-                            trust: screen.runtime.trust, startsSources: false, rendersInitially: false, layoutDirection: screen.rightToLeft ? .rightToLeft : .leftToRight)
-        view.backgroundToken = "clear"
-        return view
-    }
-}
 #endif

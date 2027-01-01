@@ -14,7 +14,13 @@ extension Desktop {
 
     static func open(_ screen: Screen) throws -> Screen {
         DesktopStage.install()
-        let host = LoomViewWindow(size: screen.initialSize), stage = try DesktopStage(host, title: screen.title), view = LoomView.hosting(screen)
+        let host = LoomViewWindow(size: screen.initialSize), stage = try DesktopStage(host, title: screen.title), usual = LoomView.makeSurface
+        screen.keepsTheme = true
+        LoomView.makeSurface = { _ in screen }
+        defer { LoomView.makeSurface = usual }
+        let view = LoomView(document: screen.document, context: LoomUIContext(theme: .light, localize: { [weak screen] in screen?.localized($0) ?? $0 }),
+                            trust: screen.runtime.trust, startsSources: false, rendersInitially: false, layoutDirection: screen.rightToLeft ? .rightToLeft : .leftToRight)
+        view.backgroundToken = "clear"
         LoomView.setInterfaceRightToLeft(screen.rightToLeft)
         view.frame = host.root.bounds
         host.root.addSubview(view)
