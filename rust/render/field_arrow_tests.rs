@@ -1084,6 +1084,20 @@ fn the_room_after_a_wrapped_line_takes_its_last_space() {
 }
 
 #[test]
+fn a_title_too_long_for_its_field_is_shortened_on_a_row_of_its_own() {
+    let _guard = exclusive();
+    let long = "A long title ".repeat(20);
+    let source = format!("state query = \"\"\nVStack(spacing: 0, alignment: .leading) {{ TokenField(\"Find\", text: $query, tokens: [\"A\", \"A longer title\", \"{long}\"]); Spacer() }}");
+    let seat = Seat::from_source(&source, [300., 200.], "", false);
+    let frames: Vec<_> = seat.page.snapshot().unwrap().layout.token_state(seat.identity.unwrap()).unwrap().chips.iter().map(|chip| chip.frame).collect();
+    let widths: Vec<_> = frames.iter().map(|frame| frame.width).collect();
+    assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
+    assert_eq!(frames.iter().map(|frame| frame.height).collect::<Vec<_>>(), [22.; 3]);
+    assert_eq!(frames[2].y, 30.);
+    assert!(widths[2] > 200. && frames[2].x + frames[2].width <= 295., "{frames:?}");
+}
+
+#[test]
 fn the_text_of_a_token_field_moves_back_when_a_removed_token_makes_room() {
     let _guard = exclusive();
     let source = r#"state query = ""

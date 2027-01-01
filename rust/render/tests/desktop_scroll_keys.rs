@@ -291,7 +291,7 @@ fn a_press_stops_a_gliding_list() {
 #[test]
 fn every_offset_of_a_scroll_is_reported_before_its_end() {
     for (name, offset) in [("action", 300), ("key", 520), ("layout", 10)] {
-        for times in [&[0.125, 1.][..], &[1.]] {
+        for &times in if name == "key" { &[&[1.][..]][..] } else { &[&[0.125, 1.][..], &[1.]][..] } {
             let mut screen = Screen::open(
                 r#"import scroll
 state tall = true

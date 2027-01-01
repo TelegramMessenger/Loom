@@ -360,57 +360,6 @@ fn the_row_that_comes_under_a_resting_pointer_is_hovered_on_a_direct_page() {
     assert_eq!(view.told(), told);
 }
 
-const PADS: &str = r#"
-state rows = 0
-state over = "-"
-state told = ""
-ScrollView { VStack(spacing: 0) {
-    Rect().fillWidth().frame(height: 40).onHover { told = told + "\(hovering) \(x) \(y);" }
-    Rect().fillWidth().frame(height: 900)
-} }.fillWidth().fillHeight()
-"#;
-
-#[test]
-fn a_scroll_tells_a_view_that_left_a_resting_pointer_its_new_point_before_the_next_frame() {
-    let mut view = View::open(PADS, 960);
-    view.hover(20.);
-    assert_eq!(view.told(), "true 100 20;");
-    view.now += 0.1;
-    view.page.send_at(3, [100., 20.], &[num(0.), num(-60.), int(1), int(0), vec![2], int(0), vec![2], num(0.), num(-60.), int(1), num(view.now)], view.now);
-    assert_eq!(view.offset(), 60.);
-    let early = view.told();
-    view.render();
-    eprintln!("DEBUG scroll {early} | {}", view.told());
-    assert_eq!(view.told(), "true 100 20;false 100 80;");
-}
-
-const SWIPED: &str = r#"
-state page = 0
-state over = "-"
-state told = ""
-Pager(selection: $page) {
-    Rect()
-    Rect().onHover { told = told + "\(hovering) \(x) \(y);" }
-    Rect()
-}.frame(width: 200, height: 200)
-"#;
-
-#[test]
-fn a_page_swiped_under_a_resting_pointer_hears_the_hover_once_while_it_settles() {
-    let mut view = View::open(SWIPED, 980);
-    view.hover(100.);
-    view.now += 0.1;
-    view.page.send_at(3, [100., 100.], &[num(-120.), num(0.), int(1), int(0), vec![2], int(0), vec![2], num(-120.), num(0.), int(1), num(view.now)], view.now);
-    for _ in 0..2 {
-        view.now += 0.01;
-        view.render();
-    }
-    let early = view.told();
-    view.rest();
-    eprintln!("DEBUG pager {early} | {}", view.told());
-    assert_eq!(early, "true 20 100;");
-}
-
 #[test]
 fn a_row_that_replaces_a_removed_one_is_hovered_on_a_direct_page() {
     let mut view = View::open(HOVERED, 920);

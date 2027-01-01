@@ -376,18 +376,6 @@ fn token_chips(screen: &desktop_input::Screen) -> Vec<loom_runtime::model::Frame
 }
 
 #[test]
-fn a_title_too_long_for_its_field_is_shortened_on_a_row_of_its_own() {
-    let long = "A long title ".repeat(20);
-    let screen = token_page(&format!(r#"TokenField("Find", text: $text, tokens: ["A", "A longer title", "{long}"])"#), [300., 200.]);
-    let frames = token_chips(&screen);
-    let widths: Vec<_> = frames.iter().map(|frame| frame.width).collect();
-    assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
-    assert_eq!(frames.iter().map(|frame| frame.height).collect::<Vec<_>>(), [22.; 3]);
-    assert_eq!(frames[2].y, 30.);
-    assert!(widths[2] > 200. && frames[2].x + frames[2].width <= 295., "{frames:?}");
-}
-
-#[test]
 fn padding_wider_than_a_token_field_keeps_its_rows() {
     let screen = token_page(r#"TokenField("Find", text: $text, tokens: ["P1", "P2", "P3"]).padding(20).frame(width: 20)"#, [300., 200.]);
     assert_eq!(token_chips(&screen).iter().map(|frame| frame.y).collect::<Vec<_>>(), [24., 50., 76.]);

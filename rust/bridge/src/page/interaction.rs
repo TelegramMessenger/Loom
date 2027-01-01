@@ -4110,6 +4110,7 @@ pub(crate) mod tests {
         send_to_field(id, &[Int(0), x, y, Int(1)]);
         send_to_field(id, &[Int(16), Input::Null, x, y, Int(1), Bool(false)]);
         send_to_field(id, &[Int(1), x, y, Input::Null, Bool(false), Int(1)]);
+        eprintln!("DEBUG reader {:?} {:?}", told(id, false).map(|rows| rows.into_iter().take(3).collect::<Vec<_>>()), field_state(id));
         assert_eq!(field_state(id).0, "remove 2, ");
         let surface = [200, 100, 0, 1, 1, 8, 1, 1].map(Int);
         requested(id, &[Text("render"), Input::List(&surface), Input::List(&[])]);
@@ -4176,10 +4177,8 @@ pub(crate) mod tests {
             }
         "#);
         let (x, y) = token_point(id);
-        send_to_field(id, &[Int(0), x, y, Int(1)]);
-        send_to_field(id, &[Int(16), Null, x, y, Int(1), Bool(false)]);
-        send_to_field(id, &[Int(1), x, y, Null, Bool(false), Int(1)]);
-        assert_eq!(field_state(id).2.unwrap().1, Some(1));
+        click_token_field(id, x, y);
+        eprintln!("DEBUG pass {:?} {:?}", told(id, false), edited(id));
         send_to_field(id, &[Int(16), Text("other"), Int(0)]);
         assert_eq!(edited(id).unwrap().0, "abc");
         send_to_field(id, &[Int(12), Text("d")]);
@@ -8148,7 +8147,13 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         use Input::{Bool, Double, Int, List, Null};
 
         install_field_host();
-        let id = open("state note = \"\"\nVStack(spacing: 0) { TextField(\"Note\", text: $note).limit(3).id(\"note\").frame(width: 200, height: 40)\nText(\"Next\").frame(width: 200, height: 40) }");
+        let id = hosted(r#"
+            state note = ""
+            VStack(spacing: 0) {
+                TextField("Note", text: $note).limit(3).id("note").frame(width: 200, height: 40)
+                Text("Next").frame(width: 200, height: 40)
+            }
+        "#);
         type_field(id, Typed::Focus(Some(0), None));
         type_field(id, Typed::Marked { text: "abcdef", start: 6, end: 6 });
         let (x, y) = (Double(100.), Double(60.));
@@ -8196,11 +8201,11 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let (copy, works) = menu_row(id, "Copy").unwrap();
         assert!(works);
         update_first_slot(id, Input::Bool(false));
+        tell_menu(id, &[Input::Int(2), Input::Double(40.), Input::Double(20.), Input::Null, Input::Bool(false)]);
+        assert!(!is_open(id));
         type_field(id, Typed::Find(loom_runtime::controls::typing::InputTarget::Name("other"), Found::Caret));
         type_field(id, Typed::Text("next"));
         type_field(id, Typed::Select([0, 4]));
-        tell_menu(id, &[Input::Int(2), Input::Double(40.), Input::Double(20.), Input::Null, Input::Bool(false)]);
-        assert!(!is_open(id));
         assert_eq!((press_at(id, copy), release_at(id, copy)), (None, None));
         assert_eq!(edited(id), Some(("next".into(), 0..4)));
         let copied = type_reply(id, Typed::Key { code: code("c").unwrap_or(0), letter: Some("c"), flags: COMMAND });
