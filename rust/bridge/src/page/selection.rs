@@ -578,6 +578,16 @@ pub(super) fn check(selection: &mut Option<Selection>, snap: &Snapshot<'_, '_>, 
 }
 
 impl LivePage {
+    fn guards(&mut self, identity: InstanceId) -> bool {
+        self.surface.forbids_selection || self.surface.guards_private && self.page.keeps_private(identity.0)
+    }
+
+    pub(super) fn drop_guarded(&mut self) {
+        if let Some(identity) = self.selection.as_ref().map(|selection| selection.identity) && self.guards(identity) {
+            self.selection = None;
+        }
+    }
+
     pub(super) fn selection_menu(&mut self) -> Option<Vec<u8>> {
         use loom_runtime::controls::edit_menu::EditCommand;
         let selectors = ["undo:", "redo:", "cut:", "copy:", "paste:", "delete:", "selectAll:"];
@@ -633,6 +643,7 @@ impl LivePage {
         let above = |at: &u32| instances.get(*at as usize)?.parent;
         let spot = snap.layout.text_spot(snap.session, hit.instance, hit.point).ok()??;
         let identity = instances.get(hit.instance as usize)?.identity;
+        if self.surface.guards_private && loom_runtime::controls::field_capture::protected_ancestor(snap.session, hit.instance as usize) { return None }
         let way = way(&snap, hit.instance).map(|(_, way)| way);
         if way == Some(Way::Never) && !look || property(&snap, hit.instance, PropKey::SecretText).is_some() { return None }
         let is_selectable = way.is_some();
@@ -1111,7 +1122,7 @@ impl LivePage {
                     if let Some(s) = &mut self.selection && !s.is_empty() && self.page.keeps_selection(index, s.identity) {
                         s.press = None;
                     } else {
-                        self.selection = self.press_text(index, point, clicks, modifiers & SHIFT != 0).filter(|_| !self.surface.forbids_selection);
+                        self.selection = self.press_text(index, point, clicks, modifiers & SHIFT != 0).filter(|selection| !self.guards(selection.identity));
                     }
                     index += 1;
                 }

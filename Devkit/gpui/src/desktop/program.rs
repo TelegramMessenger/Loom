@@ -158,6 +158,7 @@ struct Running {
     is_told: Cell<bool>,
     is_changed: Cell<bool>,
     is_secret: Cell<bool>,
+    forbids: Cell<bool>,
     system: Cell<System>,
     motion_sources: RefCell<BTreeMap<u32, u64>>,
     orders: Cell<u64>,
@@ -272,6 +273,7 @@ impl Page {
             is_told: Cell::new(false),
             is_changed: Cell::new(false),
             is_secret: Cell::new(false),
+            forbids: Cell::new(false),
             system: Cell::new(System { is_dark: view.is_dark, ..System::default() }),
             motion_sources: RefCell::default(),
             orders: Cell::new(0),
@@ -372,7 +374,8 @@ impl Page {
         let slots = loom_bridge::inner_slots(self.0.id);
         for slot in &slots {
             let Some(page) = self.held_in(&slot.name).and_then(|held| self.held(held.page)) else { continue };
-            page.0.view.set(View { size: slot.size, now: page.0.view.get().now, ..view });
+            let forbids_selection = view.forbids_selection || page.0.forbids.get();
+            page.0.view.set(View { size: slot.size, now: page.0.view.get().now, forbids_selection, ..view });
             page.run_timers(view.now);
             page.move_clock(view.now);
             page.render();
@@ -537,7 +540,13 @@ impl Page {
     }
 
     pub fn forbid_selection(&self, is_forbidden: bool) {
-        self.0.view.set(View { forbids_selection: is_forbidden, ..self.0.view.get() });
+        self.0.forbids.set(is_forbidden);
+        let view = self.0.view.get();
+        self.0.view.set(View { forbids_selection: is_forbidden || self.0.is_inner && view.forbids_selection, ..view });
+        if is_forbidden {
+            self.0.hands.copied.take();
+            loom_bridge::with_page(self.0.id, |page| page.close_edit_menu());
+        }
         self.render();
         self.changed();
     }

@@ -106,7 +106,7 @@ pub(super) struct Hands {
     pub(super) selected: Cell<[u32; 2]>,
     pub(super) caret: Cell<[f64; 4]>,
     pub(super) dropped: RefCell<super::drops::Dropped>,
-    pub(super) copied: RefCell<Option<String>>,
+    pub(super) copied: RefCell<Option<(u64, String)>>,
     before_press: RefCell<Option<String>>,
     session: Cell<u32>,
     types: Cell<bool>,

@@ -80,7 +80,8 @@ impl View {
         const DRAWS_EFFECTS: i64 = 1 << 22;
         const BEHIND: i64 = 1 << 26;
         const FORBIDS_SELECTION: i64 = 1 << 29;
-        const SHOWN: i64 = LOOKS_AHEAD | RENDERS_FRAMES | DRAWS_EFFECTS;
+        const GUARDS_PRIVATE: i64 = 1 << 30;
+        const SHOWN: i64 = LOOKS_AHEAD | RENDERS_FRAMES | DRAWS_EFFECTS | GUARDS_PRIVATE;
         let told = [
             (self.is_dark, 1),
             (self.is_right_to_left, RIGHT_TO_LEFT),

@@ -60,11 +60,11 @@ impl Page {
         self.touch(at, modifiers, &[Input::Int(control::CONTEXT_MENU), x, y]);
     }
 
-    fn copy_menu(&self, at: [f64; 2]) -> Option<(bool, String)> {
+    fn copy_menu(&self, at: [f64; 2]) -> Option<(bool, (u64, String))> {
         let [x, y] = point(at);
         let answer = self.ask(&[Input::Text("textMenuAt"), x, y])?;
         let mut answer = Reader(&answer);
-        answer.count()?;
+        let instance = answer.count()?;
         let (is_link, target) = (answer.flag()?, answer.text()?);
         for _ in 0..2 {
             for _ in 0..answer.count()? {
@@ -73,7 +73,8 @@ impl Page {
         }
         answer.flag()?;
         let copied = answer.text()?;
-        Some((is_link, if is_link { target } else { copied }))
+        let identity = with_page(self.0.id, |page| Some(page.snapshot().ok()?.session.instances().get(instance as usize)?.identity.0))??;
+        Some((is_link, (identity, if is_link { target } else { copied })))
     }
 
     pub(super) fn open_menu_at_caret(&self) {
@@ -107,7 +108,7 @@ impl Page {
         }
     }
 
-    fn show_menu(&self, at: [f64; 2], offer: EditOffer, copied: Option<String>) {
+    fn show_menu(&self, at: [f64; 2], offer: EditOffer, copied: Option<(u64, String)>) {
         self.0.hands.copied.replace(copied);
         if !self.0.is_inner && window::open_edit_menu(self.0.id, spot(at), offer) {
             self.changed();
@@ -157,8 +158,11 @@ impl Page {
     fn choose(&self, choice: Option<EditChoice>) {
         const EDITS: u32 = CONTROL | COMMAND;
         let Some(EditChoice { command, .. }) = choice else { return };
-        if matches!(command, EditCommand::Copy | EditCommand::CopyLink) && let Some(text) = self.0.hands.copied.take() {
-            return self.copy(&text);
+        if matches!(command, EditCommand::Copy | EditCommand::CopyLink) && let Some((identity, text)) = self.0.hands.copied.take() {
+            if with_page(self.0.id, |page| page.keeps_private(identity)) == Some(false) {
+                self.copy(&text);
+            }
+            return;
         }
         match command {
             EditCommand::Undo => self.key("z", EDITS),

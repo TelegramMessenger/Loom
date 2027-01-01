@@ -13,7 +13,7 @@ impl Page {
     fn selected_in_field(&self) -> Option<String> {
         let hands = &self.0.hands;
         let editor = hands.editor().filter(|editor| editor.typing == Typing::Text)?;
-        let is_private = with_page(self.0.id, |page| page.types_private() || page.focused_identity().is_none_or(|field| field.0 as i64 != editor.field));
+        let is_private = with_page(self.0.id, |page| page.types_private() || page.focused_identity().is_none_or(|field| field.0 as i64 != editor.field || page.keeps_private(field.0)));
         if is_private != Some(false) {
             return None;
         }

@@ -106,6 +106,8 @@ fn secret_text_is_never_offered_or_copied() {
         r#"TextField("Password").secretField("password").frame(width: 300, height: 40)"#,
         r#"KeyEntry(text: shown, selection: [0, 5]).frame(width: 300, height: 40).onChange { emit("edit", newValue) }"#,
         r#"Text(shown).secretText("phrase").frame(width: 300, height: 40).onLink { }"#,
+        r#"Text(shown).selectable().frame(width: 300, height: 40).preventsCapture()"#,
+        r#"VStack { TextField("Name", text: $shown).frame(width: 300, height: 40) }.preventsCapture()"#,
     ] {
         play(&fielded(body), [300., 120.], &[
             &|page| left(page, LEFT, 1),
@@ -117,7 +119,8 @@ fn secret_text_is_never_offered_or_copied() {
             &|page| left(page, RIGHT, 1),
             &|page| keys(page, &["shift-home", "ctrl-a", "ctrl-c"]),
             &|_| {
-                let leaked: Vec<_> = asked().into_iter().filter(|asked| asked.starts_with("offer") || !body.starts_with("KeyEntry")).collect();
+                let copies_its_own = body.starts_with("KeyEntry") || body.starts_with("VStack");
+                let leaked: Vec<_> = asked().into_iter().filter(|asked| asked.starts_with("offer") || !copies_its_own).collect();
                 assert_eq!(leaked, NOTHING, "{body}");
             },
         ]);
@@ -236,6 +239,81 @@ fn a_copy_menu_leaves_out_what_a_spoiler_still_covers() {
     play(r#"Text("||hidden word||").markdown(.rich).frame(width: 200, height: 40).onLink { }"#, [200., 40.], &[
         &|page| right(page, [5., 20.]),
         &|page| assert_eq!(rows(page), NOTHING),
+    ]);
+}
+
+#[test]
+fn a_text_under_prevents_capture_gives_no_selection_or_menu() {
+    let source = r#"Text("Hello").selectable().frame(width: 300, height: 40).id("text").preventsCapture().onLink { }"#;
+    play(source, [300., 40.], &[
+        &|page| left(page, [150., 20.], 2),
+        &|page| {
+            assert_eq!(selected(page), None);
+            right(page, [150., 20.]);
+        },
+        &|page| {
+            assert_eq!(rows(page), NOTHING);
+            assert_eq!(asked(), NOTHING);
+        },
+    ]);
+}
+
+#[test]
+fn an_inner_page_keeps_its_own_prohibition_frame_after_frame() {
+    let inner = r#"Text("Hello").selectable().frame(width: 300, height: 40)"#;
+    let bytes = loom_compiler::compile(inner, &Options {
+        trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false,
+    }).unwrap().document.encoded().unwrap();
+    for is_forbidden in [false, true] {
+        let mut inside = None;
+        film(r#"Media("inner").frame(width: 300, height: 40)"#, [300., 40.], |index, page| {
+            match index {
+                0 => {
+                    let document = Within { bytes: &bytes, trust: Trust::App, state: &[], functions: &[], environment: &[], passes_through: false };
+                    let held = page.embed("inner", document, |_: Call<'_>| {}).unwrap();
+                    held.forbid_selection(is_forbidden);
+                    inside = Some(held);
+                }
+                1 | 2 => {}
+                3 => left(page, [150., 20.], 2),
+                4 => {
+                    assert_eq!(selected(inside.as_ref().unwrap()).is_none(), is_forbidden);
+                    keys(page, &["ctrl-c"]);
+                }
+                5 => assert_eq!(asked().iter().any(|asked| asked.starts_with("copy")), !is_forbidden),
+                _ => return false,
+            }
+            true
+        });
+    }
+}
+
+#[test]
+fn a_copy_menu_left_open_copies_nothing_once_its_text_may_not_be_copied() {
+    let source = r#"
+        state locked = false
+        Text("Hello").selectable().frame(width: 300, height: 40).id("text").preventsCapture(locked).onLink { }
+    "#;
+    play(source, [300., 40.], &[
+        &|page| right(page, [150., 20.]),
+        &|page| {
+            assert_eq!(rows(page), ["Copy"]);
+            asked();
+            assert!(page.set("locked", Input::Bool(true)));
+        },
+        &|page| pick(page, "Copy"),
+        &|_| assert_eq!(asked(), NOTHING),
+    ]);
+    play(source, [300., 40.], &[
+        &|page| right(page, [150., 20.]),
+        &|page| {
+            asked();
+            page.forbid_selection(true);
+        },
+        &|page| {
+            assert_eq!(rows(page), NOTHING);
+            assert_eq!(asked(), NOTHING);
+        },
     ]);
 }
 
