@@ -358,8 +358,9 @@ impl MenuKeyboard {
                 };
                 let mut found = search(if repeats { typed } else { &self.query });
                 if self.submenus && !repeats && found == Ok(None) {
-                    let letter = query.chars().next().unwrap_or_default();
-                    let extra = query.len() - query.trim_start_matches(letter).len() - letter.len_utf8();
+                    let letter = all.first().copied().unwrap_or_default();
+                    let run = all.iter().take_while(|next| same(next, letter)).count();
+                    let extra = all[..run.saturating_sub(1)].iter().map(|next| next.len()).sum::<usize>();
                     if extra > 0 {
                         found = search(&query[extra..]);
                     }
@@ -882,6 +883,41 @@ mod visibility_tests {
         assert_eq!(typed(&[], &["É", "E\u{301}"], 0.1), None);
         assert_eq!(typed(&["Anna", "Alan", "Aaron"], &["a", "a"], 0.1), Some(1));
         assert_eq!(typed(&["ırmak", "irem", "ilk"], &["i", "ı"], 0.1), Some(1));
+    }
+
+    #[test]
+    fn a_new_letter_after_cycling_extends_one_whole_accented_letter() {
+        let names = ["Éloise", "Émile", "Éric"];
+        for e in ["É", "E\u{301}"] {
+            assert_eq!(typed(&names, &[e, e, "r"], 0.1), Some(2), "{e}");
+            assert_eq!(typed(&names, &[e, e, e, "r"], 0.1), Some(2), "{e}");
+        }
+        assert_eq!(typed(&["İpek", "İlhan", "İrem"], &["İ", "İ", "r"], 0.1), Some(2));
+        assert_eq!(typed(&names, &["É", "É", "r"], 1.), Some(1));
+        assert_eq!(typed(&names, &["É", "É", "z"], 0.1), Some(1));
+        assert_eq!(typed(&[], &["É", "É", "r"], 0.1), None);
+        assert_eq!(typed(&["Abel", "Aaron", "Archive"], &["a", "a", "r"], 0.1), Some(1));
+    }
+
+    #[test]
+    fn mixed_forms_of_a_letter_still_extend_the_search() {
+        let names = ["Éloise", "Émile", "Éric"];
+        let (one, two) = ("É", "E\u{301}");
+        for keys in [
+            &[two, one, "r"][..],
+            &[one, two, "r"],
+            &[one, two, one, "r"],
+            &[two, one, two, "r"],
+            &[two, two, one, "r"],
+            &[one, one, two, "r"],
+        ] {
+            assert_eq!(typed(&names, keys, 0.1), Some(2), "{keys:?}");
+        }
+        for keys in [["İ", "I\u{307}", "r"], ["I\u{307}", "İ", "r"]] {
+            assert_eq!(typed(&["İpek", "İlhan", "İrem"], &keys, 0.1), Some(2), "{keys:?}");
+        }
+        assert_eq!(typed(&names, &[two, one, "r"], 1.), Some(1));
+        assert_eq!(typed(&[], &[two, one, "r"], 0.1), None);
     }
 
 }
