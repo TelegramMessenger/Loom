@@ -3652,6 +3652,80 @@ fn compiled(source: &str) -> Vec<u8> {
 }
 
 #[test]
+fn hsl_uses_the_css_hue_saturation_and_lightness_boundaries() {
+    for (h, s, l, a, expected) in [
+        (210., 60., 45., 1., 0x2e73_b8ff),
+        (0., 100., 50., 1., 0xff00_00ff),
+        (120., 100., 25., 1., 0x0080_00ff),
+        (-120., 100., 50., 0.5, 0x0000_ff80),
+        (f64::NAN, f64::INFINITY, 50., 1., 0x8080_80ff),
+    ] {
+        assert_eq!(loom_compiler::ColorRef::hsl(h, s, l, a), expected);
+        assert_eq!(loom_runtime::environment::hsl(h, s, l, a), expected);
+    }
+}
+
+#[test]
+fn colour_modifiers_fold_and_leave_state_values_dynamic() {
+    use loom_compiler::{Options, PropKey, PropValue, Value, libraries::Libraries};
+    use PropKey::{Background, BorderColor, BorderWidth, Foreground};
+    let libraries = Libraries::standard();
+    let options = Options {
+        trust: loom_compiler::Trust::App,
+        prelude: None,
+        libraries: &libraries,
+        resolver: None,
+        source_id: None,
+        lints: false,
+        pixels: false,
+    };
+    let prop = |source, key| {
+        loom_compiler::compile(source, &options).unwrap().document.nodes.iter()
+            .find_map(|node| node.prop(key).cloned()).unwrap()
+    };
+    for (source, key, expected) in [
+        (r#"Text("a").color(.accent, opacity: 0.12)"#, Foreground, "accent@0.12"),
+        (r##"Rect().background(light: "#fff", dark: "#1c1c1e")"##, Background, "#ffffffff|#1c1c1eff"),
+        (r#"Rect().fill(color(dark: .white, light: .black, opacity: 0.5))"#, Background, "black@0.5|white@0.5"),
+        ("Rect().fill(hsl(210, 60, 45))", Background, "#2e73b8ff"),
+        ("Rect().border(.red, 2, opacity: 0.3)", BorderColor, "red@0.3"),
+    ] {
+        assert_eq!(prop(source, key), PropValue::Constant(Value::string(expected)), "{source}");
+    }
+    assert_eq!(prop("Rect().border(.red, 2, opacity: 0.3)", BorderWidth), PropValue::Constant(Value::Int(2)));
+    assert!(matches!(prop("state on = true\nText(\"a\").color(on ? .accent : .muted, opacity: 0.4)", Foreground), PropValue::Expr(_)));
+    for source in [r##"Text("a").color(.accent, light: "#fff")"##, r#"Text("a").color(color(.accent, tint: 0.3))"#] {
+        assert!(loom_compiler::compile(source, &options).is_err(), "{source}");
+    }
+}
+
+#[test]
+fn a_conditional_foreground_keeps_its_token_and_opacity() {
+    use loom_compiler::{NodeKind, PropKey};
+    use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
+    let bytes = compiled("state on = true\nVStack { Text(\"a\").color(on ? .accent : .muted, opacity: 0.4) }");
+    let surface = Surface { viewport: Size { width: 200., height: 100. }, ..Default::default() };
+    let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Lines).unwrap();
+    let on = page.session().document().slots.iter().position(|slot| page.session().values().string(slot.name).unwrap() == "on").unwrap();
+    for (events, token) in [
+        (&[][..], "accent"),
+        (&[Event::Set(SlotId(on as u32), Input::Bool(false))][..], "muted"),
+    ] {
+        let shown = page.step(events, &[], surface, &mut Lines).unwrap();
+        let (at, text) = shown.session.instances().iter().enumerate()
+            .find(|(_, instance)| instance.kind == NodeKind::Text as u8).unwrap();
+        let prop = text.properties.slice(shown.session.properties()).unwrap().iter()
+            .find(|prop| prop.key == PropKey::Foreground as u16).unwrap();
+        assert_eq!(shown.session.values().text(prop.value).unwrap(), format!("{token}@0.4"));
+        let element = shown.layout.element(at).unwrap();
+        let ink = shown.layout.paint(element).foreground;
+        let mut expected = shown.layout.theme.token(token);
+        expected[3] *= 0.4;
+        assert_eq!(shown.layout.theme.rgba(ink), expected, "{token}");
+    }
+}
+
+#[test]
 fn a_scrolling_picture_is_requested_as_soon_as_its_edge_enters_the_clip() {
     use loom_runtime::page::{Page, Scroll, Surface};
     use loom_render::{geometry::Affine, page_images::PageImages};
@@ -15383,6 +15457,43 @@ fn only_a_field_the_app_gives_a_view_loses_the_page_text() {
             }).unwrap();
             assert_eq!(plain.frame.height, 34.);
             assert!(view.display.ops(plain_index).iter().any(|op| matches!(op, Op::Text { .. })));
+        }
+    }
+}
+
+struct Wrapped;
+impl loom_runtime::access::AccessHost for Wrapped {}
+impl TextHost for Wrapped {
+    fn text(&mut self, item: TextItem<'_>, width: f64) -> TextAnswer {
+        let lines = wrapped_lines(item.text, width).min(usize::try_from(item.line_limit).unwrap_or(1).max(1));
+        TextAnswer { size: Size { width, height: 16. * lines as f64 }, reusable: true }
+    }
+    fn image(&mut self, _: &str) -> Size {
+        Size::default()
+    }
+    fn field_prompt(&mut self, item: TextItem<'_>, width: f64, _: &Session<'_>, _: &[loom_runtime::session::EvaluatedProperty]) -> Option<TextAnswer> {
+        Some(self.text(item, width))
+    }
+}
+
+fn wrapped_lines(text: &str, width: f64) -> usize {
+    text.chars().count().div_ceil((width / 8.).max(1.) as usize).max(1)
+}
+
+#[test]
+fn a_growing_field_is_as_high_as_the_lines_it_draws() {
+    use loom_runtime::{controls::field_label::FieldLabel, layout::tree::Kind, page::{Page, Surface}};
+    for padding in ["", ".padding(leading: 30)", ".padding(h: 16)"] {
+        for width in (120..=200).step_by(2) {
+            let bytes = compiled(&format!("state note = \"hello wonderful world of things\"\nVStack {{ TextField(\"Note\", text: $note).lineLimit(4){padding}.frame(width: {width}) }}"));
+            let surface = Surface { viewport: Size { width: 300., height: 200. }, grid: loom_runtime::display::Grid { factor: 1., backing: 1. }, ..Surface::default() };
+            let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Wrapped).unwrap();
+            let view = page.snapshot().unwrap();
+            let field = view.session.instances().iter().position(|i| Kind::from_code(i.kind) == Some(Kind::TextField)).unwrap() as u32;
+            let layer = view.display.layers.iter().find(|layer| layer.instance == field).unwrap();
+            let label = FieldLabel::read(view.layout, view.session, layer).unwrap().unwrap();
+            let lines = wrapped_lines(&label.text, label.frame.width).min(4);
+            assert_eq!(layer.frame.height, (16. * lines as f64 + 12.).max(28.), "{width} {padding}");
         }
     }
 }

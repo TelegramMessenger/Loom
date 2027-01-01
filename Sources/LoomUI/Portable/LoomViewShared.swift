@@ -34,14 +34,8 @@ public extension LoomPlatformView {
 }
 
 public extension LoomView {
-    var userActions: UInt64 { runtime.userActions }
-
     func startSources() {
         runtime.activateSources()
-    }
-
-    func cancelPendingAwaits() {
-        runtime.cancelPendingAwaits()
     }
 
     func loomRuntime(_ runtime: LoomRustSession, emitted name: String, args: [Value]) {

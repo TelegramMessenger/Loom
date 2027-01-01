@@ -34,7 +34,7 @@ let package = Package(
         .library(name: "LoomCoreAnimationCA", targets: ["LoomCoreAnimationCA"]),
         .library(name: "LoomGeometry", type: .static, targets: ["LoomGeometry"]),
     ] + [
-        "LoomTools", "LoomCommandLine", "Loom2D", "LoomModelPayload", "LoomWireBytes",
+        "LoomTools", "Loom2D", "LoomModelPayload", "LoomWireBytes",
         "LoomSpelling", "LoomAssetWire", "LoomAssetClient", "LoomAssetCore", "LoomCMSVerifierServer",
         "Loom3D", "LoomGLTF", "LoomAudio"
     ].map { Product.library(name: $0, targets: [$0]) } + [
@@ -73,14 +73,12 @@ package.targets = [
         .target(name: "LoomGLTF", dependencies: ["CLoomBridge", "LoomBridge", "LoomModelPayload"]),
         .target(name: "LoomAudio", dependencies: ["CLoomBridge", "LoomCore", "LoomUI"], linkerSettings: [.linkedFramework("AVFoundation")]),
         .target(name: "LoomTools", dependencies: ["LoomApp", "CLoomBridge", "LoomBridge", "LoomCore", "LoomCompiler", "LoomUI", "LoomAssetClient", "LoomAssetWire"], swiftSettings: benchSettings),
-        .target(name: "LoomLanguageServer", dependencies: ["CLoomBridge", "LoomBridge", "LoomCore", "LoomTools"]),
-        .target(name: "LoomCommandLine", dependencies: ["LoomCompiler", "LoomCore", "LoomUI", "LoomTools", "LoomLanguageServer"]),
         .testTarget(name: "Loom2DTests", dependencies: ["CLoomBridge", "LoomBridge", "Loom2D", "LoomCore", "LoomCompiler", "LoomUI", "LoomTools"]),
-        .testTarget(name: "Loom3DTests", dependencies: ["Loom3D", "LoomCore", "LoomCompiler", "LoomUI"]),
+        .testTarget(name: "Loom3DTests", dependencies: ["LoomApp", "Loom3D", "LoomCore", "LoomCompiler", "LoomUI"]),
         .testTarget(name: "Loom3DPortableTests", dependencies: ["Loom3D", "LoomCore", "LoomCompiler", "LoomModelPayload"]),
         .testTarget(name: "LoomBridgeTests", dependencies: ["CLoomBridge", "LoomBridge", "LoomSpelling"]),
         .testTarget(name: "LoomGLTFTests", dependencies: ["LoomGLTF", "LoomModelPayload", "Loom3D"]),
-        .testTarget(name: "LoomAudioTests", dependencies: ["CLoomBridge", "LoomAudio", "LoomCore", "LoomCompiler", "LoomUI"]),
+        .testTarget(name: "LoomAudioTests", dependencies: ["CLoomBridge", "LoomApp", "LoomAudio", "LoomCore", "LoomCompiler", "LoomUI"]),
         .testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetClient", "LoomAssetWire", "LoomCMSVerifierServer", "LoomWireBytes"]),
         .testTarget(name: "LoomGameTests", dependencies: ["LoomWireBytes"]),
         .testTarget(name: "LoomTests", dependencies: ["LoomApp", "LoomBridge", "LoomCoreAnimation", "LoomCore", "LoomCompiler", "LoomGeometry", "LoomTools"]),
