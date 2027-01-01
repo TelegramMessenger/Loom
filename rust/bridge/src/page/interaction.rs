@@ -8144,7 +8144,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
 
     #[test]
     fn a_press_that_leaves_a_composing_field_tells_the_host_once() {
-        use Input::{Bool, Double, Int, List, Null};
+        use Input::{Bool, Double, Int, List, Null, Text};
 
         install_field_host();
         let id = hosted(r#"
@@ -8154,8 +8154,8 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
                 Text("Next").frame(width: 200, height: 40)
             }
         "#);
-        type_field(id, Typed::Focus(Some(0), None));
-        type_field(id, Typed::Marked { text: "abcdef", start: 6, end: 6 });
+        reported(id, 0., &[List(&[Int(16), Text("note"), Int(0)])]);
+        reported(id, 0., &[List(&[Int(14), Text("abcdef"), Int(6), Int(6)])]);
         let (x, y) = (Double(100.), Double(60.));
         let events: [&[Input<'_>]; 3] = [&[Int(0), x, y, Int(1)], &[Int(16), Null, x, y, Int(1), Bool(false)], &[Int(1), x, y, Null, Bool(false), Int(1)]];
         let mut heard = Vec::new();

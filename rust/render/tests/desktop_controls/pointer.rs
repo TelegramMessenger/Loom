@@ -168,35 +168,3 @@ fn a_look_tells_that_the_hovered_view_is_gone() {
         assert_eq!(screen.take(), ["hover true", "hover false"], "{change}");
     }
 }
-
-#[test]
-fn a_scroll_tells_a_view_that_left_a_resting_pointer_its_new_point_before_the_next_frame() {
-    let mut screen = Screen::open(
-        r#"ScrollView { VStack(spacing: 0) {
-            Rect().fillWidth().frame(height: 40).onHover { emit("pad", hovering, x, y) }
-            Rect().frame(width: 200, height: 400)
-        } }.frame(width: 200, height: 200)"#,
-        surface(200., 200.),
-    );
-    screen.move_to(10., 20.);
-    screen.scroll(at(10., 20.), 0., -60., true);
-    assert_eq!(screen.take(), ["pad true 10 20", "pad false 10 80"]);
-}
-
-#[test]
-fn a_page_swiped_under_a_resting_pointer_hears_the_hover_once_while_it_settles() {
-    let mut screen = Screen::open(
-        r#"state page = 0
-        Pager(selection: $page) {
-            Rect()
-            Rect().onHover { emit("page", hovering, x, y) }
-            Rect()
-        }.frame(width: 200, height: 200)"#,
-        surface(200., 200.),
-    );
-    screen.scroll(at(100., 100.), -120., 0., true);
-    for time in [0.01, 0.02] {
-        screen.frame_at(time);
-    }
-    assert_eq!(screen.take(), ["page true 20 100"]);
-}

@@ -1087,9 +1087,9 @@ fn the_room_after_a_wrapped_line_takes_its_last_space() {
 fn a_title_too_long_for_its_field_is_shortened_on_a_row_of_its_own() {
     let _guard = exclusive();
     let long = "A long title ".repeat(20);
-    let source = format!("state query = \"\"\nVStack(spacing: 0, alignment: .leading) {{ TokenField(\"Find\", text: $query, tokens: [\"A\", \"A longer title\", \"{long}\"]); Spacer() }}");
+    let source = format!("state query = \"\"\nVStack(spacing: 0, alignment: .leading) {{ TokenField(\"Find\", text: $query, tokens: [\"A\", \"A longer title\", \"{long}\"]).id(\"find\"); Spacer() }}");
     let seat = Seat::from_source(&source, [300., 200.], "", false);
-    let frames: Vec<_> = seat.page.snapshot().unwrap().layout.token_state(seat.identity.unwrap()).unwrap().chips.iter().map(|chip| chip.frame).collect();
+    let frames: Vec<_> = seat.page.snapshot().unwrap().layout.token_state(seat.page.named_instance("find").unwrap()).unwrap().chips.iter().map(|chip| chip.frame).collect();
     let widths: Vec<_> = frames.iter().map(|frame| frame.width).collect();
     assert!(widths[0] < widths[1] && widths[1] < widths[2], "{widths:?}");
     assert_eq!(frames.iter().map(|frame| frame.height).collect::<Vec<_>>(), [22.; 3]);
