@@ -917,11 +917,14 @@ fn a_command_of_the_edit_menu_runs_once_and_the_menu_keeps_no_input_after_it() {
 }
 
 #[cfg(feature = "desktop-tools")]
+mod document_menu;
+
+#[cfg(feature = "desktop-tools")]
 mod hovered_submenu {
     use super::*;
     use loom_tools::{json, runner::{menus::{self, Menu}, values::with_inputs}};
 
-    struct Real(Menu);
+    pub(super) struct Real(pub(super) Menu);
 
     impl MenuRows for Real {
         fn rows(&self, level: u64) -> Vec<MenuRow> {
@@ -943,7 +946,7 @@ mod hovered_submenu {
 
     type Rect = [f64; 4];
 
-    fn part(page: &Page, level: usize, row: usize) -> Option<Rect> {
+    pub(super) fn part(page: &Page, level: usize, row: usize) -> Option<Rect> {
         let (page, [left, top]) = page.levels().get(level)?.clone();
         let frame = page.element_frame(&format!("menu.{row}"))?;
         Some([left + frame.x, top + frame.y, frame.width, frame.height])
