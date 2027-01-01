@@ -1,4 +1,5 @@
 use super::{Codegen, PRELUDE_BASE, Scope, branches::visit_children, error, lint::edit_distance};
+use super::exprs::{condition_text, location_of};
 use crate::syntax::{Expr, Location, LoomType};
 use crate::{BinaryOp, PropKey, TimerKind, Value, parse_double};
 
@@ -71,6 +72,20 @@ pub(crate) const BLEND_MODES: &[&str] = &[
 ];
 pub(crate) const TRUNCATIONS: &[&str] = &["tail", "middle", "head", "balance", "clip"];
 pub(crate) const FONT_DESIGNS: &[&str] = &["default", "rounded", "serif", "monospaced", "app"];
+
+const CURVE_OPTIONS: &[&str] = &[
+    "value",
+    "duration",
+    "curve",
+    "delay",
+    "spring",
+    "response",
+    "bounce",
+    "mass",
+    "stiffness",
+    "damping",
+    "springDuration",
+];
 
 const TRANSITIONS: &[&str] = &[
     "fade",
@@ -273,6 +288,21 @@ fn leaves(expr: &Expr, visitor: &mut impl FnMut(&Expr)) {
 }
 
 impl Codegen<'_> {
+    pub(super) fn lint_repeated_condition<'a>(&mut self, first: &Expr, rest: impl Iterator<Item = &'a Expr>, scope: &Scope) {
+        let Some(wanted) = condition_text(first) else {
+            return;
+        };
+        for later in rest {
+            if condition_text(later).as_ref() == Some(&wanted) {
+                if let Some(at) = location_of(later) {
+                    let message = "an if above already has this condition, so this branch never runs; change the condition or remove the branch".to_owned();
+                    self.push_input(message, at, scope, false, Some("bad-constant"));
+                }
+                return;
+            }
+        }
+    }
+
     pub(super) fn push_input(&mut self, message: String, loc: Location, scope: &Scope, strict: bool, lint: Option<&'static str>) {
         if !self.lints {
             return;
@@ -330,6 +360,9 @@ impl Codegen<'_> {
             }
             _ => return,
         };
+        if matches!(usage, Usage::Curve) {
+            leaves(expr, &mut |leaf| self.lint_curve_options(leaf, scope, loc));
+        }
         self.lint_constant(usage, expr, format_args!(".{name}"), scope, loc);
     }
 
@@ -360,11 +393,27 @@ impl Codegen<'_> {
         if let Some(usage) = usage {
             self.lint_constant(usage, expr, subject, scope, loc);
         }
+        if matches!(key, PropKey::Animation | PropKey::ColorAnimation) {
+            leaves(expr, &mut |leaf| self.lint_curve_options(leaf, scope, loc));
+        }
         leaves(expr, &mut |leaf| {
             if let Some(problem) = value_problem(key, leaf, subject) {
                 self.report_input(problem, loc, scope, true);
             }
         });
+    }
+
+    fn lint_curve_options(&mut self, curve: &Expr, scope: &Scope, loc: Location) {
+        let Expr::Record(fields) = curve else { return };
+        let Some((_, Expr::Literal(crate::Value::String(case)))) = fields.iter().find(|(key, _)| key == "case") else {
+            return;
+        };
+        if !CURVES.contains(&&**case) {
+            return;
+        }
+        for (label, _) in fields.iter().filter(|(key, _)| key != "case" && !key.starts_with('_')) {
+            self.check_option(label, &format!(".{case}"), CURVE_OPTIONS, "animation", loc, scope);
+        }
     }
 
     pub(super) fn is_loose(&self, expr: &Expr, scope: &Scope) -> bool {

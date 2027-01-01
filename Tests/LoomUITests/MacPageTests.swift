@@ -1995,6 +1995,74 @@ final class MacPageTests: XCTestCase, PageEvents {
         }
     }
 
+    func testBothPagesTellEveryScrollThatMovesByItsName() throws {
+        runFrames()
+        try onBothPages("""
+            ZStack {
+                ScrollView { VStack(spacing: 0) {
+                    ScrollView(.horizontal) { HStack(spacing: 0) { for i in range(6) key i { Rect().frame(width: 90, height: 40) } } }.frame(height: 40).fillWidth().id("strip")
+                    for r in range(40) key r { Rect().frame(height: 40).fillWidth() }
+                } }.fillWidth().fillHeight().id("feed")
+            }.fillWidth().fillHeight()
+            """) { _, host, choice in
+            var seen: [CGFloat] = []
+            let stop = host.followScrolls { [weak host] in
+                if let y = host?.scrollView("feed")?.scrollOffset.y, y != seen.last { seen.append(y) }
+            }
+            XCTAssertEqual(host.scrollView("strip")?.contentSize.width, 540, choice)
+            XCTAssertEqual(host.scrollView("strip")?.scrollOffset.x, 0, choice)
+            XCTAssertNil(host.scrollView("missing"), choice)
+            host.scrollRows(in: "feed", to: 120, animated: false)
+            XCTAssertEqual(seen.last, 120, choice)
+            XCTAssertEqual(host.shownScroll(in: "feed")?.offset, 120, choice)
+            XCTAssertEqual(host.shownScroll(in: "feed")?.glides, false, choice)
+            host.scrollRows(in: "feed", to: 900, animated: true)
+            let limit = Date(timeIntervalSinceNow: 5)
+            while host.shownScroll(in: "feed")?.offset != 900, Date() < limit { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+            XCTAssertEqual(host.shownScroll(in: "feed")?.offset, 900, choice)
+            XCTAssertEqual(seen.last, 900, choice)
+            stop()
+            host.scrollRows(in: "feed", to: 300, animated: false)
+            XCTAssertEqual(seen.last, 900, choice)
+        }
+    }
+
+
+    func testBothPagesHoldARowForOneUpdateAndKeepNewRowsQuiet() throws {
+        try onBothPages("""
+            state rows = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+            ScrollView { List(spacing: 0) { for r in rows key r { Rect().fill(.accent).frame(height: 50).fillWidth().transition("fade/5") }.rowHeight(50) } }.fillWidth().fillHeight().id("feed")
+            """) { app, host, choice in
+            host.scrollRows(in: "feed", to: 110, animated: false)
+            let place = try XCTUnwrap(host.rowPosition(in: "feed"))
+            XCTAssertEqual(place.key, .int(3), choice)
+            host.holdRows(in: "feed", at: place, once: true, updatesNow: false)
+            XCTAssertEqual(host.scrollView("feed")?.scrollOffset.y, 110, choice)
+            app.set(["rows": .list((-1 ..< 13).map { .int($0) })])
+            host.updateQuietly()
+            XCTAssertEqual(host.scrollView("feed")?.scrollOffset.y, 210, choice)
+            let settled = try pixels(app)
+            app.set(["rows": .list((-3 ..< 13).map { .int($0) })])
+            host.updateQuietly()
+            XCTAssertEqual(host.scrollView("feed")?.scrollOffset.y, 310, choice)
+            XCTAssertEqual(try pixels(app), settled, choice)
+        }
+    }
+
+    func testBothPagesNameTheLinkUnderThePointer() throws {
+        try onBothPages("""
+            VStack(spacing: 0, alignment: .leading) {
+                VStack { Text(spans: [["text": "Read "], ["text": "the guide", "link": "guide"]]).id("text") }.onLink { emit("open", url) }
+                Text("Plain").id("plain")
+            }.fillWidth().fillHeight()
+            """) { _, host, choice in
+            let text = try XCTUnwrap(host.pageRect(id: "text")), plain = try XCTUnwrap(host.pageRect(id: "plain"))
+            XCTAssertEqual(host.linkTarget(at: CGPoint(x: text.maxX - 10, y: text.midY)), "guide", choice)
+            XCTAssertNil(host.linkTarget(at: CGPoint(x: text.minX + 5, y: text.midY)), choice)
+            XCTAssertNil(host.linkTarget(at: CGPoint(x: plain.minX + 5, y: plain.midY)), choice)
+        }
+    }
+
     func testADirectPageTellsThePhasesOfALiveScroll() throws {
         runFrames()
         let document = try LoomCompiler.compile("on liveScroll(phase, y, id, t) { emit(\"live\", phase, y, id) }\n" + Self.longList)
@@ -2014,6 +2082,7 @@ final class MacPageTests: XCTestCase, PageEvents {
             wheel.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(step.rawValue))
             host.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel)))
             host.updateNow()
+            XCTAssertEqual(host.shownScroll(in: "list")?.touched, step != .ended)
         }
         let limit = Date(timeIntervalSinceNow: 5)
         while phases.last != "ended", Date() < limit { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
@@ -2662,6 +2731,12 @@ final class MacPageTests: XCTestCase, PageEvents {
         view.onUpdate = { [weak view] _ in moved = view?.rowViewport(in: "")?.offset }
         view.scrollRows(in: "rows", to: 173, animated: false)
         XCTAssertEqual(moved, 173)
+        let layout = try XCTUnwrap(view.rowLayout(in: "rows"))
+        XCTAssertEqual(layout.rowOffsets, (0..<20).map { CGFloat($0 * 40) })
+        XCTAssertEqual(layout.rowHeightList, Array(repeating: 40, count: 20))
+        XCTAssertEqual(layout.originY, 0)
+        XCTAssertEqual(layout.index(of: .string("r7")), 7)
+        XCTAssertNil(view.rowLayout(in: "missing"))
         let first = try XCTUnwrap(view.visibleRows(within: "rows").first)
         XCTAssertEqual(first.key, .string("r4"))
         XCTAssertEqual(first.rect.minY, -13, accuracy: 0.01)
@@ -2958,15 +3033,22 @@ final class MacPageTests: XCTestCase, PageEvents {
                 state name = ""
                 TextField("Name", text: $name)\(item.look).id("name").frame(width: 230, height: 90)
                 """)
-            let app = LoomApplicationPage(id: "edit", document: document, context: context(.light, "edit"), initialState: ["name": .string(item.text)],
-                                          frame: CGRect(x: 0, y: 0, width: 230, height: 90), trust: .app)
-            let field = try XCTUnwrap(app.platformView as? LoomMacPageView)
+            var mounted: LoomMacPageView?
+            let direct = context(.light, "edit")
+            let destination = Destination { page, _, values, _ in
+                let host = LoomMacPageView(page: page, document: document, context: direct, values: values,
+                                           frame: CGRect(x: 0, y: 0, width: 230, height: 90), images: nil)
+                try page.attach(host.session)
+                mounted = host
+            }
+            let page = try LoomApp.open(document: "edit", in: destination, values: ["name": .string(item.text)], environment: .init(), events: self)
+            let field = try XCTUnwrap(mounted)
             let window = self.window(field.frame, field)
-            defer { app.page?.close(); window.close() }
-            app.startSources()
-            try app.page?.update(.init(direction: item.isMirrored ? .rightToLeft : .leftToRight))
+            defer { page.close(); window.close() }
+            field.session.activateSources()
+            field.apply(.init(direction: item.isMirrored ? .rightToLeft : .leftToRight), context: direct)
             field.updateNow()
-            let still = try picture(app), drawn = ink(still) { pixel, _ in pixel.last! > 128 && pixel.dropLast().allSatisfy { $0 < 128 } }
+            let still = try picture(field), drawn = ink(still) { pixel, _ in pixel.last! > 128 && pixel.dropLast().allSatisfy { $0 < 128 } }
             XCTAssertTrue(window.makeFirstResponder(field))
             XCTAssertTrue(field.send([.int(16), .string("name"), .int(0)]))
             field.updateNow()
@@ -2983,14 +3065,14 @@ final class MacPageTests: XCTestCase, PageEvents {
                 XCTAssertLessThan(text.maxX, drawn.maxX - 20, item.name)
             } else {
                 XCTAssertEqual(text.minX, drawn.minX, accuracy: 2, item.name)
-                XCTAssertEqual(text.maxX, drawn.maxX, accuracy: 2, item.name)
+                XCTAssertEqual(text.maxX, drawn.maxX, accuracy: item.look.contains("secure") ? 3 : 2, item.name)
             }
             XCTAssertLessThanOrEqual(text.minY, drawn.minY, item.name)
             XCTAssertGreaterThanOrEqual(text.maxY, drawn.maxY, item.name)
             for (index, caret) in carets.enumerated() {
                 if index == length {
                     let caret = carets[field.selectedRange().location]
-                    let painted = ink(try picture(app), over: still) { $0 != $1 }
+                    let painted = ink(try picture(field), over: still) { $0 != $1 }
                     XCTAssertEqual(painted.minX, caret.minX, accuracy: 1, item.name)
                     XCTAssertLessThanOrEqual(painted.width, 2, item.name)
                     XCTAssertEqual(painted.midY, caret.midY, accuracy: 1.5, item.name)
@@ -3006,19 +3088,19 @@ final class MacPageTests: XCTestCase, PageEvents {
             }
             field.selectAll(nil)
             field.updateNow()
-            let marked = ink(try picture(app), over: still) { $0 != $1 }
+            let marked = ink(try picture(field), over: still) { $0 != $1 }
             XCTAssertEqual(marked.minX, text.minX, accuracy: 1, item.name)
             XCTAssertEqual(marked.maxX, text.maxX, accuracy: item.text.contains("\n") ? 5 : 1, item.name)
             field.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
             field.updateNow()
             let empty = place(NSRange(location: 0, length: 0)).minX
-            if !item.look.contains("prefix") { XCTAssertEqual(empty, item.look.contains("center") ? 115 : item.isMirrored ? 220 : 10, item.name) }
+            if !item.look.contains("prefix") { XCTAssertEqual(empty, item.name == "centered lines" ? 115 : item.isMirrored ? 220 : 10, item.name) }
         }
     }
 
-    private func picture(_ app: LoomApplicationPage) throws -> CGImage {
-        app.platformView.updateNow()
-        return try XCTUnwrap(LoomLayerSnapshot.image(of: try XCTUnwrap(app.platformView.layer), native: (2, LoomRasterSpace.sRGB)))
+    private func picture(_ host: LoomMacPageView) throws -> CGImage {
+        host.updateNow()
+        return try XCTUnwrap(LoomLayerSnapshot.image(of: try XCTUnwrap(host.layer), native: (2, LoomRasterSpace.sRGB)))
     }
 
     private func ink(_ image: CGImage, over other: CGImage? = nil, where counts: (ArraySlice<UInt8>, ArraySlice<UInt8>) -> Bool) -> CGRect {

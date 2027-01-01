@@ -46,6 +46,19 @@ fn module_paths_must_be_static_strings() {
     }
 }
 
+fn curve_in_with_animation(mut error: CompileError, source: &str) -> CompileError {
+    let line = error.line.checked_sub(1).and_then(|at| source.lines().nth(at as usize)).unwrap_or_default();
+    let before: String = line.chars().take((error.column as usize).saturating_sub(1)).collect();
+    let unclosed = line.chars().nth(before.chars().count()).is_none_or(|next| next == '{');
+    let argument = before.rsplit_once("withAnimation(").is_some_and(|(_, rest)| !rest.contains(')'));
+    if error.message == "expected ')'" && argument && !unclosed {
+        error.message =
+            "withAnimation takes a duration in seconds, as in withAnimation(0.3); for a curve, write .animation(.spring, value:) on the view that changes"
+                .into();
+    }
+    error
+}
+
 pub(crate) fn document(source: &str, lints: bool, record_spans: bool) -> Result<(FileAst, Vec<CompileError>, usize, bool)> {
     let mut lexer = Lexer::new(source, 0, 1);
     lexer.collect_warnings = lints;
@@ -54,7 +67,7 @@ pub(crate) fn document(source: &str, lints: bool, record_spans: bool) -> Result<
     let mut warnings = lexer.warnings;
     let mut parser = Parser::new(tokens, record_spans);
     parser.collect_warnings = lints;
-    let result = parser.file(false);
+    let result = parser.file(false).map_err(|e| curve_in_with_animation(e, source));
     if let Some(at) = comment {
         let hidden = match &result {
             Ok(file) => file.roots.is_empty() && !crate::codegen::is_module(file),
@@ -70,7 +83,7 @@ pub(crate) fn document(source: &str, lints: bool, record_spans: bool) -> Result<
         }
     }
     warnings.append(&mut parser.warnings);
-    Ok((result.map_err(|e| parser.explained(e))?, warnings, parser.tokens.len(), parser.completing))
+    Ok((result.map_err(|e| parser.unit_named(parser.explained(e)))?, warnings, parser.tokens.len(), parser.completing))
 }
 
 pub fn syntax_errors(source: &str, in_prelude: bool) -> Vec<CompileError> {
@@ -110,6 +123,7 @@ pub struct Parser {
     rereads: bool,
     completing: bool,
     pub(crate) found_unclosed_brace: bool,
+    stray_modifier: Option<usize>,
     misspelled: Vec<(usize, &'static str)>,
     rare_words: BTreeMap<usize, String>,
     collect_warnings: bool,
@@ -186,6 +200,7 @@ impl Parser {
             rereads: false,
             completing: false,
             found_unclosed_brace: false,
+            stray_modifier: None,
             misspelled: Vec::new(),
             collect_warnings: false,
             warnings: Vec::new(),
@@ -337,6 +352,20 @@ impl Parser {
         }
     }
 
+    fn unit_named(&self, mut error: CompileError) -> CompileError {
+        let place = (error.line, error.column);
+        let found = self.tokens.windows(2).find(|pair| (pair[1].loc.line, pair[1].loc.column) == place);
+        if let Some([number, unit]) = found
+            && let TokenKind::Number(value, _) = number.kind
+            && let TokenKind::Ident(name) = &unit.kind
+            && matches!(name.as_str(), "pt" | "dp" | "sp" | "em" | "rem")
+            && number.end + name.len() as u64 == unit.end
+        {
+            error.message = format!("a number takes no unit: write {value} instead of {value}{name}");
+        }
+        error
+    }
+
     fn misspelling(&self, index: usize, keyword: &str) -> (Location, String, String) {
         let word = &self.rare_words[&index];
         let message = format!("unknown keyword {word} (did you mean {keyword}?)");
@@ -364,6 +393,14 @@ impl Parser {
     fn explained(&self, mut error: CompileError) -> CompileError {
         let place = (error.line, error.column);
         let equals = self.tokens.iter().position(|t| (t.loc.line, t.loc.column) == place);
+        if error.message == "expected identifier"
+            && let Some(at) = self.stray_modifier
+            && equals == Some(at)
+            && let Some(TokenKind::Ident(name)) = self.tokens.get(at + 1).map(|t| &t.kind)
+        {
+            error.message =
+                format!(".{name} has no view before it: write a modifier after the view it changes; an if takes none");
+        }
         if error.message == "expected '{'"
             && let Some(at) = equals
             && self.tokens[at].kind == TokenKind::Symbol("=")
@@ -788,6 +825,9 @@ impl Parser {
                 self.next();
                 annotations.insert(parameter, self.type_name()?);
             }
+            if self.is_symbol("=") {
+                return Err(self.error("a func parameter takes no default value; only a component's parameter does"));
+            }
             self.comma_or(")")?;
         }
         self.next();
@@ -1052,6 +1092,7 @@ impl Parser {
         while !self.is_symbol("}") {
             self.check_block_continues()?;
             let (start, depth) = (self.p, self.depth);
+            self.note_stray_modifier();
             match self.view() {
                 Ok(view) => out.push(view),
                 Err(error) => self.recover(error, start, depth)?,
@@ -1059,6 +1100,12 @@ impl Parser {
         }
         self.next();
         Ok(self.finished_list(out))
+    }
+
+    fn note_stray_modifier(&mut self) {
+        if self.is_symbol(".") && self.peek_ident(1).is_some() && !self.has_surplus_brace() {
+            self.stray_modifier = Some(self.p);
+        }
     }
 
     pub fn view(&mut self) -> Result<View> {

@@ -1,4 +1,4 @@
-use crate::{Action, ActionOp, Overlap, TimerKind, TimerTarget, UnaryOp, Value};
+use crate::{Action, ActionOp, Overlap, TimerKind, TimerTarget, BinaryOp, UnaryOp, Value};
 
 use super::{Codegen, MAX_LOCALS, Result, Scope, error};
 use crate::libraries::FunctionKind;
@@ -71,7 +71,7 @@ impl Codegen<'_> {
         }
         match self.slots.get(name) {
             Some(&s) if scope.module() == 0 => Ok(s),
-            _ => Err(error(format!("unknown state {name}"), Some(l))),
+            _ => Err(error(format!("unknown state {name}{}", self.similar_state(name, scope)), Some(l))),
         }
     }
 
@@ -317,6 +317,18 @@ impl Codegen<'_> {
                         let message = format!("{name} is true or false and this makes it a number; write {name}.toggle() or {name} = true");
                         self.push_input(message, *l, &scope, false, Some("bad-constant"));
                     }
+                    if self.state_start(name, &scope).is_some()
+                        && matches!(self.state_type(name).map(LoomType::unwrapped), Some(LoomType::List(_)))
+                        && (*op != BinaryOp::Add || matches!(e, Ast::Literal(_)))
+                    {
+                        let advice = match op {
+                            BinaryOp::Add => format!("; write {name}.append(value)"),
+                            BinaryOp::Sub => format!("; write {name}.remove(at: index)"),
+                            _ => String::new(),
+                        };
+                        let message = format!("{name} is a list and this loses it{advice}");
+                        self.push_input(message, *l, &scope, false, Some("bad-constant"));
+                    }
                     let combined = Ast::Binary(*op, Box::new(Ast::Ident(name.clone(), *l)), Box::new(e.clone()));
                     if let Some(local) = scope.lookup_mutable(name) {
                         ops.push(ActionOp::SetLocal { index: local, expr: self.expr_ref(&combined, &scope)? });
@@ -376,6 +388,15 @@ impl Codegen<'_> {
                     ops.push(ActionOp::Animate { duration, curve: None, ops: self.action_ops(inner, &scope)? });
                 }
                 Stmt::IfElse(c, t, o) => {
+                    let chain = std::iter::successors(Some(o.as_slice()), |next| match next {
+                        [Stmt::IfElse(_, _, rest)] => Some(rest.as_slice()),
+                        _ => None,
+                    });
+                    let later = chain.filter_map(|next| match next {
+                        [Stmt::IfElse(c, ..)] => Some(c),
+                        _ => None,
+                    });
+                    self.lint_repeated_condition(c, later, &scope);
                     if self.unrolling > 0
                         && let Some(value) = self.constant(c, &scope)?
                     {
