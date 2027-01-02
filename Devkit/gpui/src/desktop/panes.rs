@@ -1365,9 +1365,13 @@ mod tests {
                 ABOUT.take().into_iter().filter(|about| about.starts_with(&[5, 0])).map(|about| about[2]).collect::<Vec<_>>()
             };
             assert_eq!(kinds(Some(MouseButton::Left)), [0]);
+            loom_host_select_window(7);
             super::super::drag_out::loom_host_drag_text(c"word".into());
+            loom_host_select_window(0);
             assert_eq!(kinds(Some(MouseButton::Left)), [3]);
+            loom_host_select_window(7);
             super::super::drag_out::loom_host_drag_text(c"".into());
+            loom_host_select_window(0);
             assert_eq!(kinds(None), [0]);
             VIEWS.take();
             assert!(loom_bridge::loom_bridge_free(page));
