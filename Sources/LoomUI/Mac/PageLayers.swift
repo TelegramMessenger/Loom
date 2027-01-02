@@ -401,7 +401,7 @@ extension LoomPageLayers {
             } else if flags & 256 == 0 {
                 guard let changed = reader.byte(), let radius = reader.double(), let bleed = reader.double(),
                       let amount = reader.double(), let height = reader.double() else { return false }
-                layout = (changed != 0, radius, bleed, amount, height)
+                layout = (changed != 0, CGFloat(radius), CGFloat(bleed), CGFloat(amount), CGFloat(height))
             }
         }
         applyGlass(layer, interactive: interactive, image: image, path: path, clipRadius: clipRadius,
