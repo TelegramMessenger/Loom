@@ -269,7 +269,8 @@ impl Holder {
                     self.right = press;
                 }
                 let step = self.step(self.under, pointer, at);
-                if !step.at.is_some_and(|at| declines(step.page, at)) {
+                let is_slot_declined = pointer == Pointer::Press && self.under.is_some_and(|held| with(self.page, |page| page.declines_focus_for_identity(held.media).ok()) == Some(true));
+                if !is_slot_declined && !step.at.is_some_and(|at| declines(step.page, at)) {
                     self.keys = self.under.map_or(Keys::Own, Keys::Inner);
                     self.keys_to = Some(step.page);
                 }

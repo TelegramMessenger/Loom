@@ -1516,14 +1516,14 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
             let mut press = None;
             let mut show = None;
             let mut topmost = false;
-            if let [Input::List(row @ [Input::Int(0), .., Input::List([Input::Bool(keep), Input::List(ids), policy @ ..])])] = rows {
+            if let [Input::List(row @ [Input::Int(0), .., Input::List([Input::Bool(keep), Input::List(ids), policy @ ..])]), ..] = rows {
                 topmost = match policy { [] => false, [Input::Bool(enabled)] => *enabled, _ => return None };
                 press = Some(Input::List(row.split_last()?.1));
                 missed = missed_layers(ids)?;
                 events.push(TimedInput { time: surface.now, event: Control::HostPress { keeps_focus: *keep } });
             }
             for &row in rows {
-                let row = press.unwrap_or(row);
+                let row = press.take().unwrap_or(row);
                 if let Some([Input::Int(30), menu @ ..]) = list(row) {
                     if rows.len() != 1 { return None }
                     show = Some(EditMenuRequest::read(menu)?);

@@ -128,6 +128,7 @@ pub(super) struct Hands {
     pub(super) is_pressed: Cell<bool>,
     pub(super) is_uncovered: Cell<bool>,
     took_press: Cell<bool>,
+    keeps_keys: Cell<bool>,
     pub(super) turns: Cell<bool>,
     sweeps: Cell<bool>,
     begins: Cell<bool>,
@@ -777,6 +778,9 @@ impl Page {
                 }
             };
             let Some(at) = at else { continue };
+            if !is_own && step.pointer == Pointer::Press {
+                page.0.hands.keeps_keys.set(self.0.hands.keeps_keys.get() || self.0.holder.borrow().keys_to().is_none());
+            }
             if !is_own && kind == 1 && page.0.hands.pointer.get().is_none() {
                 page.pointer(0, at, 0, 0, modifiers);
             }
@@ -843,10 +847,13 @@ impl Page {
                 hands.pointer.set(Some(at));
                 hands.is_pressed.set(true);
                 hands.before_press.replace(self.selected_now());
-                let press = [Input::Int(control::PRESS), x, y, Input::Int(clicks.into())];
-                self.give(at, flags(modifiers), None, &[Input::List(&press), Input::List(&[Input::Int(control::DRAG_BEGIN), x, y])]);
+                let keeps_keys = hands.keeps_keys.get();
+                let kept = [Input::Bool(true), Input::List(&[]), Input::Bool(false)];
+                let press = [Input::Int(control::PRESS), x, y, Input::Int(clicks.into()), Input::List(&kept)];
+                let press = &press[..if keeps_keys { 5 } else { 4 }];
+                self.give(at, flags(modifiers), None, &[Input::List(press), Input::List(&[Input::Int(control::DRAG_BEGIN), x, y])]);
                 match self.closed_search(at) {
-                    _ if self.read(|page| page.session.declines_focus()) == Some(true) => (),
+                    _ if keeps_keys || self.read(|page| page.session.declines_focus()) == Some(true) => (),
                     Some(field) => self.type_row(&[Input::Int(typing::FOCUS), Input::Int(field as i64), Input::Int(0)]),
                     None => self.focus(Input::Null, at, clicks, is_shifted),
                 }
