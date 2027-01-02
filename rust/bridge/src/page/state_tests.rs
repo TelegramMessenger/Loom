@@ -26,7 +26,7 @@ fn the_first_direct_scene_starts_its_clock_and_delivers_ticks() {
     motion_tests::hosted(page.0);
     let display = std::cell::Cell::new(0);
     for time in [0., 1.01, 1.03, 1.05] {
-        let result = crate::border::loom_ca_present(&display, page.0, 1., false, 0, Some(accept), time);
+        let result = crate::border::loom_ca_present(&display, page.0, 1., false, 0, Some(accept), time, std::ptr::null(), 0);
         assert_eq!(result & 4, 4, "time {time} status {result}");
     }
     crate::with_page_snapshot(page.0, |s| {
@@ -49,7 +49,7 @@ fn a_picture_that_appears_in_a_frame_is_measured_in_it() {
     motion_tests::hosted(page.0);
     let display = std::cell::Cell::new(0);
     for time in [0., 1.01, 1.03, 1.05, 1.07] {
-        let result = crate::border::loom_ca_present(&display, page.0, 1., false, 0, Some(accept), time);
+        let result = crate::border::loom_ca_present(&display, page.0, 1., false, 0, Some(accept), time, std::ptr::null(), 0);
         assert!(result != crate::FAILED && result & 4 == 4, "time {time} status {result}");
     }
     assert!(crate::with_page_snapshot(page.0, |s| s.session.values().integer(s.session.state()[0]).unwrap() > 1).unwrap());
@@ -69,7 +69,7 @@ fn a_growing_pie_chart_stays_drawn_while_its_percentages_change() {
     "#, 0, [300, 200], 1., 1 << 25);
     motion_tests::hosted(page.0);
     let display = std::cell::Cell::new(0);
-    let show = |now| crate::border::loom_ca_present(&display, page.0, 2., false, 0, Some(sectors), now);
+    let show = |now| crate::border::loom_ca_present(&display, page.0, 2., false, 0, Some(sectors), now, std::ptr::null(), 0);
     assert_eq!(show(0.) & 4, 4);
     for step in 1..=12 {
         SECTORS.set(0);
@@ -92,7 +92,7 @@ fn the_direct_mac_host_plays_a_row_slide_without_asking_for_frames() {
     for flags in [0, 1 << 25] {
         let page = motion_tests::hosted(host::tests::hosted_document(&document, 1));
         let display = std::cell::Cell::new(0);
-        let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now);
+        let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now, std::ptr::null(), 0);
         let surface = list(&[300, 300, 0, 1, 2, flags, 0, 1].map(int));
         ask(page, &[text("render"), surface, list(&[])]).unwrap();
         assert_eq!(show(0.), 1);
@@ -130,7 +130,7 @@ fn a_changed_page_is_laid_out_by_its_host_before_the_display_ticks_again() {
         Text(name)"#);
     let page = host::tests::hosted_document(&document, 1);
     let display = std::cell::Cell::new(0);
-    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now);
+    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now, std::ptr::null(), 0);
     let render = |now: f64| {
         let surface = list(&[int(300), int(300), num(now), int(1), int(2), int(1 << 25), int(0), int(1)]);
         ask(page, &[text("render"), surface, list(&[])])
@@ -153,7 +153,7 @@ fn the_direct_mac_host_defers_new_images_until_the_display_settles() {
     let document = motion_tests::test_document(r#"Image("peer:1").frame(width: 40, height: 40)"#);
     let page = host::tests::hosted_document(&document, 1);
     let display = std::cell::Cell::new(0);
-    let show = || crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), 0.);
+    let show = || crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), 0., std::ptr::null(), 0);
     let surface = list(&[300, 300, 0, 1, 2, 1 << 25, 0, 1].map(int));
     ask(page, &[text("render"), surface, list(&[])]).unwrap();
     host::DISPLAY_TICK.set(true);
@@ -175,7 +175,7 @@ fn a_display_tick_measures_what_it_brings_in() {
         ZStack { if ms > 200 { Image("icon.late").id("late") } }"#);
     let page = host::tests::hosted_document(&document, 1);
     let display = std::cell::Cell::new(0);
-    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now);
+    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now, std::ptr::null(), 0);
     let surface = list(&[300, 300, 0, 1, 2, 1 << 25, 0, 1].map(int));
     ask(page, &[text("render"), surface, list(&[])]).unwrap();
     for now in [0., 0.1, 0.5, 0.6] {
@@ -197,7 +197,7 @@ fn what_a_display_tick_writes_reaches_the_host_with_the_next_render() {
         Rect().frame(width: 10, height: 10)"#);
     let page = host::tests::hosted_document(&document, 1);
     let display = std::cell::Cell::new(0);
-    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now);
+    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now, std::ptr::null(), 0);
     let told = |args: &[Vec<u8>]| ask(page, args).unwrap().windows(4).filter(|value| *value == b"late").count();
     let render = |now| {
         let surface = list(&[int(300), int(300), num(now), int(1), int(2), int(1 << 25), int(0), int(1)]);
@@ -235,7 +235,7 @@ fn a_frame_clock_of_a_ticked_page_steps_once_between_display_ticks() {
     for (flags, first) in [(1 << 25, [1, 2]), (0, [3, 6])] {
         let page = host::tests::hosted_document(&document, 1);
         let display = std::cell::Cell::new(crate::mac_display::open_with_controls(true).id);
-        let show = |now| { crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now); };
+        let show = |now| { crate::border::loom_ca_present(&display, page, 2., false, 0, Some(accept), now, std::ptr::null(), 0); };
         let render = |now| {
             let surface = list(&[int(300), int(300), num(now), int(1), int(2), int(flags), int(0), int(1)]);
             ask(page, &[text("render"), surface, list(&[])]).unwrap();
@@ -285,7 +285,7 @@ fn a_picture_brought_by_a_tick_of_a_running_clock_asks_for_one_render() {
     let page = host::tests::hosted_document(&document, 1);
     let display = std::cell::Cell::new(0);
     let sink: Sink = pictures;
-    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(sink), now);
+    let show = |now| crate::border::loom_ca_present(&display, page, 2., false, 0, Some(sink), now, std::ptr::null(), 0);
     let surface = list(&[300, 300, 0, 1, 2, 1 << 25, 0, 1].map(int));
     ask(page, &[text("render"), surface, list(&[])]).unwrap();
     assert_eq!(show(0.) & 12, 4);
@@ -2324,7 +2324,7 @@ fn the_direct_mac_host_returns_short_pages_to_the_top_and_keeps_real_travel() {
             page.send_at(3, at, &[int(0), num(dy), int(phase), int(momentum), vec![2], int(0), vec![1]], now);
         };
         let settle = |start| {
-            let show = |now| crate::border::loom_ca_present(&display, page.0, 2., false, 0, Some(accept), now);
+            let show = |now| crate::border::loom_ca_present(&display, page.0, 2., false, 0, Some(accept), now, std::ptr::null(), 0);
             let mut result = show(0.);
             for tick in 1..=120 {
                 assert_ne!(result, crate::FAILED);
@@ -2378,7 +2378,7 @@ fn the_direct_mac_host_hands_off_pinned_rows_and_commits_once_on_release() {
     let result = || ask(page.0, &[text("read"), int(0)]).unwrap();
     let display = std::cell::Cell::new(0);
     let handoff = || {
-        let shown = crate::border::loom_ca_present(&display, page.0, 2., false, 0, Some(crate::mac_display::slide_tests::accept), 0.);
+        let shown = crate::border::loom_ca_present(&display, page.0, 2., false, 0, Some(crate::mac_display::slide_tests::accept), 0., std::ptr::null(), 0);
         assert_ne!(shown, crate::FAILED);
         assert_eq!(shown & 4, 0, "a native row flight must not keep the display link running");
     };
@@ -7155,45 +7155,39 @@ fn the_page_pointer_routes_scene_presses_drags_cancels_and_context_menus() {
 }
 
 #[test]
-fn both_hosts_read_the_same_press_and_ordered_tap_and_hover_events() {
+fn the_page_query_reads_the_same_press_and_ordered_tap_and_hover_events() {
     use super::Input::{Double, Int, Text};
-    for mac in [false, true] {
-        let (page, _scenes) = pointer_scene();
-        let pointer = |phase: u32, x: f64| {
-            if mac {
-                read(super::scene_pointer(page.0, phase, x, 40.))
-            } else {
-                super::queries::query(
-                    page.0,
-                    &[
-                        Text("physicsPointer"),
-                        Int(phase.into()),
-                        Double(x),
-                        Double(40.),
-                    ],
-                )
-            }
-        };
-        assert_eq!(pointer(3, 1.), None);
-        assert_eq!(pointer(0, 50.), Some(vec![0; 8]));
-        assert_eq!(pointer(3, 50.), None);
-        let release = pointer(2, 50.).unwrap();
-        let mut reply = super::stage::Reply(&release);
-        for name in ["tap3d", "hover3d"] {
-            let count = reply.count();
-            assert_eq!(reply.0.split_off(..count).unwrap(), name.as_bytes());
-            assert_eq!(reply.count(), 4);
-            assert_eq!(reply.byte(), 5);
-            let count = reply.count();
-            assert_eq!(reply.0.split_off(..count).unwrap(), b"cube");
-            for _ in 0..3 {
-                assert_eq!(reply.byte(), 4);
-                assert!(reply.number().is_finite());
-            }
+    let (page, _scenes) = pointer_scene();
+    let pointer = |phase: u32, x: f64| {
+        super::queries::query(
+            page.0,
+            &[
+                Text("physicsPointer"),
+                Int(phase.into()),
+                Double(x),
+                Double(40.),
+            ],
+        )
+    };
+    assert_eq!(pointer(3, 1.), None);
+    assert_eq!(pointer(0, 50.), Some(vec![0; 8]));
+    assert_eq!(pointer(3, 50.), None);
+    let release = pointer(2, 50.).unwrap();
+    let mut reply = super::stage::Reply(&release);
+    for name in ["tap3d", "hover3d"] {
+        let count = reply.count();
+        assert_eq!(reply.0.split_off(..count).unwrap(), name.as_bytes());
+        assert_eq!(reply.count(), 4);
+        assert_eq!(reply.byte(), 5);
+        let count = reply.count();
+        assert_eq!(reply.0.split_off(..count).unwrap(), b"cube");
+        for _ in 0..3 {
+            assert_eq!(reply.byte(), 4);
+            assert!(reply.number().is_finite());
         }
-        assert!(reply.0.is_empty());
-        assert_eq!(pointer(3, 50.), None);
     }
+    assert!(reply.0.is_empty());
+    assert_eq!(pointer(3, 50.), None);
 }
 
 #[test]
@@ -7250,7 +7244,7 @@ Scene3D(camera: .ortho(size: 4, position: [0, 0, 10])) {
         scenes.prepare_frame(&snapshot, 1., true).unwrap();
     })
     .unwrap();
-    let pointer = |phase, x| read(super::scene_pointer(page.0, phase, x, 40.));
+    let pointer = |phase, x| super::queries::query(page.0, &[super::Input::Text("physicsPointer"), super::Input::Int(phase), super::Input::Double(x), super::Input::Double(40.)]);
     assert!(pointer(3, 50.).is_some());
     assert_eq!(pointer(0, 50.), None);
     page.send(17, [50., 40.], &[]);

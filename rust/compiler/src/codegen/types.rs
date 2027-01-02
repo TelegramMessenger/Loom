@@ -221,7 +221,9 @@ impl Codegen<'_> {
     }
 
     fn merges_records(&self, name: &str, scope: &Scope) -> bool {
-        name == "$mergeRecord" || (name == "mergeRecord" && self.pure_declaration(&self.symbol(name, scope.module())).is_none())
+        name == "$mergeRecord" || (name == "mergeRecord"
+            && scope.lookup_param(name).is_none_or(|(value, origin)| self.closure(&value, &origin).is_none())
+            && self.pure_declaration(&self.symbol(name, scope.module())).is_none())
     }
 
     fn check_record_fields(
@@ -385,7 +387,9 @@ impl Codegen<'_> {
             }
             (LoomType::List(_), Ast::Binary(BinaryOp::Coalesce, left, right)) => {
                 let left_type = self.type_of(left, scope, 0);
-                if matches!(**left, Ast::Binary(BinaryOp::Coalesce, ..)) || matches!(left_type, LoomType::Optional(_)) {
+                if matches!(**left, Ast::Binary(BinaryOp::Coalesce, ..) | Ast::Ternary(..))
+                    || matches!(left_type, LoomType::Optional(_))
+                {
                     self.require_type(left, &LoomType::Optional(expected.clone().into()), scope, loc, depth + 1)?;
                 } else if left_type != LoomType::Null {
                     self.require_type(left, expected, scope, loc, depth + 1)?;

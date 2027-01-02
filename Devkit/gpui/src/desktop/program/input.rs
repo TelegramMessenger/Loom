@@ -1,6 +1,6 @@
 use super::{super::{field, window}, Input, Note, Page, running};
 use field::{Edit, LoomHostRect, REPEATED_TEXT};
-use loom_bridge::{InstanceId, Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, keyboard, with_page};
+use loom_bridge::{Ground, InstanceId, Point, Pointer, PressTravel, Roll, Stand, Step, commands::{self, control, typing}, keyboard, with_page};
 use std::{cell::{Cell, RefCell}, rc::Rc};
 
 const NONE: u32 = u32::MAX;
@@ -68,7 +68,7 @@ impl Reader<'_> {
         Some([f64::from_le_bytes(self.take()?), f64::from_le_bytes(self.take()?)])
     }
 
-    fn frame(&mut self) -> Option<[f64; 4]> {
+    pub(super) fn frame(&mut self) -> Option<[f64; 4]> {
         let mut side = || self.take().map(f64::from_le_bytes);
         Some([side()?, side()?, side()?, side()?])
     }
@@ -121,7 +121,7 @@ pub(super) struct Hands {
     pub(super) selected: Cell<[u32; 2]>,
     pub(super) caret: Cell<[f64; 4]>,
     pub(super) dropped: RefCell<super::drops::Dropped>,
-    pub(super) copied: RefCell<Option<(Vec<u64>, String)>>,
+    pub(super) copied: RefCell<Option<(u64, Vec<u64>, String)>>,
     before_press: RefCell<Option<String>>,
     session: Cell<u32>,
     pub(super) types: Cell<bool>,
@@ -571,6 +571,18 @@ impl Page {
         }
     }
 
+    fn is_background(&self, [x, y]: [f64; 2]) -> bool {
+        if self.has_popup() || self.shows_menu() {
+            return false;
+        }
+        let ground = self.0.holder.borrow().ground(Point { x, y }, self.0.has_views.get(), |slot, at| self.held_at(slot, at));
+        match ground {
+            Ground::Free => true,
+            Ground::Taken => false,
+            Ground::Inner(page, at) => self.held(page).is_some_and(|page| page.is_background([at.x, at.y])),
+        }
+    }
+
     pub(super) fn pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) {
         let hands = &self.0.hands;
         if matches!(kind, 1 | 2) || kind == 0 && hands.pointer.get() != Some(at) {
@@ -586,6 +598,9 @@ impl Page {
         self.overhear_pointer(kind, at, button, clicks, modifiers);
         if self.is_alone() {
             return self.own_pointer(kind, at, button, clicks, modifiers);
+        }
+        if cfg!(target_os = "linux") && (kind, button) == (1, 2) {
+            return self.paste_selection_within(at);
         }
         let holds_right = self.0.holder.borrow().holds_right();
         let pointer = match (kind, button) {
@@ -1019,9 +1034,13 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
         };
         let was_looking = page.is_looking();
         let Some(at) = page.lead_pointer(told, [x.into(), y.into()], button) else { return };
+        let drags = told == 1 && button == 0 && super::super::wm::is_bare(super::super::panes::current()) && page.is_background(at);
         page.pointer(told, at, button, clicks, modifiers);
         if !was_looking {
             page.begun_look(at);
+        }
+        if drags && !page.is_looking() {
+            window::ask_background_drag();
         }
     }
     if kind == SHOWN_PRESS && let Some(page) = running() {

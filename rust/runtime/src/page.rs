@@ -1463,6 +1463,12 @@ impl<'doc> Page<'doc> {
         self.interaction.as_ref()?.controls.left_dragged()
     }
 
+    pub fn held_identity(&self) -> Option<InstanceId> {
+        let controls = &self.interaction.as_ref()?.controls;
+        let at = controls.left_dragged().or_else(|| controls.press_look())?;
+        self.session.instances().get(at as usize).map(|item| item.identity)
+    }
+
     pub fn forget_drag(&mut self) {
         if let Some(state) = self.interaction.as_mut() {
             state.controls.forget_drag();
@@ -3369,7 +3375,7 @@ impl<'doc> Page<'doc> {
         let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = interaction.view.scene().ok_or(Error::PageFault)?;
         let Some(pressed) = interaction.controls.window_press() else { return Ok(None) };
-        Ok(interaction.controls.hit(&scene, point, |id, _| id == pressed).map(|hit| hit.point))
+        Ok(interaction.controls.hit(&scene, point, |id, target| id == pressed && !target.control.disabled).map(|hit| hit.point))
     }
 
     pub fn holding_text(&self) -> bool {
@@ -4129,6 +4135,11 @@ impl<'doc> Page<'doc> {
                 accepts(hit.instance, &scene.targets[hit.instance as usize])
             })
         })
+    }
+
+    pub fn is_window_background(&mut self, point: Point) -> Result<bool> {
+        let hit = self.hit_target(point, |_, target| target.keeps_window_still())?;
+        self.after_slide(None, |_, scene, _| hit.is_none_or(|hit| scene.targets[hit.instance as usize].control.busy))
     }
 
     fn hit_where(

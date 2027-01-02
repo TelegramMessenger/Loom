@@ -19,7 +19,7 @@ mod system_layers;
 pub use scroll::ScrollBand;
 pub(super) mod soft;
 
-pub use {cycle::Steps, damage::SHOWS_DAMAGE};
+pub use {cycle::Steps, damage::SHOWS_DAMAGE, soft::{loom_snapshot_begin, loom_snapshot_end}};
 #[cfg(all(feature = "capture", feature = "desktop"))]
 pub(crate) use part::{blink_count, blink_tick, scene_count, scene_tick};
 #[cfg(all(test, feature = "capture"))]

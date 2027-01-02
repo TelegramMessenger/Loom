@@ -26,7 +26,7 @@ final class DirectPageAddonLimitsTests: LoomUITestCase {
             LoomApplicationPage(id: id, document: doc, context: context, initialState: [:], frame: frame, trust: trust)
         }
         func destination(_ id: String, _ trust: LoomTrust = .untrusted) throws -> Page {
-            let target = LoomView.destination(id: id, document: doc, context: context, frame: frame, trust: trust) { (host: LoomPlatformView) in
+            let target = LoomPlatformView.destination(id: id, document: doc, context: context, frame: frame, trust: trust) { (host: LoomPlatformView) in
                 guard let direct = host as? LoomMacPageView else { return XCTFail("Expected direct host") }
                 XCTAssertEqual(direct.session.trust, .untrusted)
                 XCTAssertFalse(direct.playbackActive)
@@ -45,18 +45,18 @@ final class DirectPageAddonLimitsTests: LoomUITestCase {
         try destination("widget").close()
         for id in ["studio.preview", "miniapp", "addon", "game", "widget.preview"] {
             context.platform.directPage = id
-            XCTAssertNotNil(application(id).view)
+            XCTAssertNil(application(id).platformView)
             XCTAssertThrowsError(try destination(id))
         }
         context.platform.directPage = "widget"
-        XCTAssertNotNil(application("widget", .user).view)
+        XCTAssertNil(application("widget", .user).platformView)
         XCTAssertThrowsError(try destination("widget", .user))
         context.maximumElements += 1
-        XCTAssertNotNil(application("widget").view)
+        XCTAssertNil(application("widget").platformView)
         XCTAssertThrowsError(try destination("widget"))
         context.maximumElements -= 1
         context.pageRules = nil
-        XCTAssertNotNil(application("widget").view)
+        XCTAssertNil(application("widget").platformView)
         XCTAssertThrowsError(try destination("widget"))
         var refused = false
         widget.onFailure = { refused = $0.reason == .refused }
@@ -73,20 +73,20 @@ final class DirectPageAddonLimitsTests: LoomUITestCase {
             LoomApplicationPage(id: id, document: document, context: context, initialState: [:], frame: frame, trust: trust)
         }
         func destination(_ id: String, _ trust: LoomTrust = .user) throws -> Page {
-            let target = LoomView.destination(id: id, document: document, context: context, frame: frame, trust: trust) { (host: LoomPlatformView) in
+            let target = LoomPlatformView.destination(id: id, document: document, context: context, frame: frame, trust: trust) { (host: LoomPlatformView) in
                 XCTAssertEqual((host as? LoomMacPageView)?.session.trust, .user)
             }
             return try Page(id, target, [:], .init(), nil)
         }
         context.platform.directPage = "miniapp"
-        XCTAssertNotNil(application("miniapp").view)
+        XCTAssertNil(application("miniapp").platformView)
         XCTAssertThrowsError(try destination("miniapp"))
         context.sandboxHost = .miniApp
-        XCTAssertNotNil(application("miniapp", .untrusted).view)
+        XCTAssertNil(application("miniapp", .untrusted).platformView)
         XCTAssertThrowsError(try destination("miniapp", .untrusted))
         for id in ["miniapp.other", "addon", "studio.preview", "game", "widget"] {
             context.platform.directPage = id
-            XCTAssertNotNil(application(id).view)
+            XCTAssertNil(application(id).platformView)
             XCTAssertThrowsError(try destination(id))
         }
         context.platform.directPage = nil
@@ -127,10 +127,10 @@ final class DirectPageAddonLimitsTests: LoomUITestCase {
         let page = preview("studio.preview", doc)
         let direct = try XCTUnwrap(page.platformView as? LoomMacPageView)
         XCTAssertEqual(direct.session.trust, .user)
-        XCTAssertNotNil(preview("studio.preview", game).view)
-        XCTAssertNotNil(preview("studio.preview.other", doc).view)
-        XCTAssertNotNil(preview("addon", doc).view)
-        XCTAssertNotNil(preview("game", doc).view)
+        XCTAssertNil(preview("studio.preview", game).platformView)
+        XCTAssertNil(preview("studio.preview.other", doc).platformView)
+        XCTAssertNil(preview("addon", doc).platformView)
+        XCTAssertNil(preview("game", doc).platformView)
         context.maximumElements = 128
         let large = try LoomCompiler.compile(#"state items = range(70)\#nHStack { for i in items key i { Text("\(i)") } }"#, trust: .user)
         for trust in [LoomTrust.user, .app] {
@@ -140,9 +140,9 @@ final class DirectPageAddonLimitsTests: LoomUITestCase {
             XCTAssertNotNil(limited.platformView.limitExceeded)
         }
         context.sandboxHost = .studioOverlay
-        XCTAssertNotNil(preview("studio.preview.overlay", doc).view)
+        XCTAssertNil(preview("studio.preview.overlay", doc).platformView)
         context.pageRules = "overlay"
-        XCTAssertNil(preview("studio.preview.overlay", doc).view)
+        XCTAssertNotNil(preview("studio.preview.overlay", doc).platformView)
         var refused = false
         page.onFailure = { refused = $0.reason == .refused }
         page.reload(context: context, document: try LoomCompiler.compile("Text(\"mixed\")", trust: .user))
@@ -168,12 +168,12 @@ final class DirectPageAddonLimitsTests: LoomUITestCase {
             XCTAssertEqual(image.width, 133)
             XCTAssertEqual(image.height, 53)
         }
-        XCTAssertNotNil(page("addon", .untrusted).view)
-        XCTAssertNotNil(page("addon.unknown").view)
-        XCTAssertNotNil(page("game").view)
-        XCTAssertNotNil(page("studio.preview").view)
+        XCTAssertNil(page("addon", .untrusted).platformView)
+        XCTAssertNil(page("addon.unknown").platformView)
+        XCTAssertNil(page("game").platformView)
+        XCTAssertNil(page("studio.preview").platformView)
         context.nativeControls.insert(.textField)
-        XCTAssertNotNil(page("addon").view)
+        XCTAssertNil(page("addon").platformView)
         context.nativeControls.removeAll()
         let game = try LoomCompiler.compile("Physics { Circle().body(.dynamic) }", trust: .user)
         var refused = false
@@ -182,12 +182,12 @@ final class DirectPageAddonLimitsTests: LoomUITestCase {
         XCTAssertTrue(refused)
         XCTAssertEqual(host.session.document, doc)
         context.pageRules = "overlay"
-        XCTAssertNotNil(page("addon").view)
+        XCTAssertNil(page("addon").platformView)
         context.sandboxHost = .addonOverlay
         let overlay = page("addon.overlay")
         XCTAssertEqual((overlay.platformView as? LoomMacPageView)?.session.trust, .user)
         context.pageRules = nil
-        XCTAssertNotNil(page("addon.overlay").view)
+        XCTAssertNil(page("addon.overlay").platformView)
         refused = false
         overlay.onFailure = { refused = $0.reason == .refused }
         overlay.reload(context: context, document: try LoomCompiler.compile("Text(\"other\")", trust: .user))
@@ -204,10 +204,10 @@ final class DirectPageAddonLimitsTests: LoomUITestCase {
             LoomApplicationPage(id: id, document: doc, context: context, initialState: [:],
                                 frame: CGRect(x: 0, y: 0, width: 200, height: 80), trust: trust)
         }
-        XCTAssertNotNil(page("game", plain).view)
-        XCTAssertNotNil(page("game", game, .untrusted).view)
-        XCTAssertNotNil(page("game.other", game).view)
-        XCTAssertNotNil(page("addon", game).view)
+        XCTAssertNil(page("game", plain).platformView)
+        XCTAssertNil(page("game", game, .untrusted).platformView)
+        XCTAssertNil(page("game.other", game).platformView)
+        XCTAssertNil(page("addon", game).platformView)
         let opened = page("game", game)
         let direct = try XCTUnwrap(opened.platformView as? LoomMacPageView)
         XCTAssertEqual(direct.session.trust, .user)
@@ -225,13 +225,13 @@ final class DirectPageAddonLimitsTests: LoomUITestCase {
         XCTAssertEqual(direct.session.document, game)
         let scene = try LoomCompiler.compile("Scene3D(shadows: false) { Mesh(.box) }", trust: .user)
         context.sandboxHost = .sceneOverlay
-        XCTAssertNotNil(page("scene.overlay", scene).view)
+        XCTAssertNil(page("scene.overlay", scene).platformView)
         context.pageRules = "overlay"
-        XCTAssertNotNil(page("scene.overlay", game).view)
-        XCTAssertNotNil(page("scene.overlay", plain).view)
+        XCTAssertNil(page("scene.overlay", game).platformView)
+        XCTAssertNil(page("scene.overlay", plain).platformView)
         XCTAssertEqual((page("scene.overlay", scene).platformView as? LoomMacPageView)?.session.trust, .user)
         context.sandboxHost = .game
-        XCTAssertNotNil(page("game", game).view)
+        XCTAssertNil(page("game", game).platformView)
     }
 
     func testAppOnlyMeasuresUpdatesWhileObserved() throws {
