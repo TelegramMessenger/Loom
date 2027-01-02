@@ -107,14 +107,11 @@ fn changes(
         ],
     )?;
     paths.extend(git(root, &["ls-files", "-zo", "--exclude-standard"])?);
-    if paths
-        .iter()
-        .any(|s| {
-            s.contains("LoomTelegram/Resources/")
-                || s.ends_with("/Localizable.strings")
-                || (host && s == "packages/Loom")
-        })
-    {
+    if paths.iter().any(|s| {
+        s.contains("LoomTelegram/Resources/")
+            || Path::new(s).ends_with("Localizable.strings")
+            || (host && s == "packages/Loom")
+    }) {
         return Ok(());
     }
     let mut changed = HashSet::new();

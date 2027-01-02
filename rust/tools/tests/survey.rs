@@ -298,6 +298,101 @@ Text("Unaffected")"#,
 }
 
 #[test]
+fn changed_survey_rechecks_the_project_when_its_localization_table_changes() {
+    use std::{path::PathBuf, process::Command};
+
+    struct Repository(PathBuf);
+    impl Drop for Repository {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let root = Repository(
+        std::env::temp_dir().join(format!("loom-survey-localization-{}", std::process::id())),
+    );
+    let project = root.0.join("apps/star");
+    let other = root.0.join("apps/other");
+    let nested = project.join("en.lproj");
+    fs::create_dir_all(&nested).unwrap();
+    fs::create_dir_all(&other).unwrap();
+    let original = r#""Greeting" = "Welcome";"#;
+    let changed = r#""Greeting" = "Hello";"#;
+    let outside = other.join("Localizable.strings");
+    let table = project.join("Localizable.strings");
+    let nested_table = nested.join("Localizable.strings");
+    fs::write(&outside, original).unwrap();
+    fs::write(project.join("welcome.loom"), r#"Text(l10n("Greeting"))"#).unwrap();
+    fs::write(project.join("status.loom"), r#"Text("Status")"#).unwrap();
+    let git = |args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(&root.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    };
+    let commit = || {
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=Local fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "fixture",
+        ]);
+    };
+    git(&["init", "-q"]);
+    commit();
+
+    let run = |selection: &str, screens: i64| {
+        let output = Command::new(env!("CARGO_BIN_EXE_loom-tools"))
+            .arg("survey")
+            .arg(&project)
+            .args([selection, "--cases", "default", "--open-only", "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let text = std::str::from_utf8(&output.stdout).unwrap();
+        let summary = json::parse(text.lines().last().unwrap()).unwrap();
+        assert_eq!(summary.integer("screens"), Some(screens), "{text}");
+        assert_eq!(summary.integer("cases"), Some(screens), "{text}");
+        assert_eq!(summary.integer("findings"), Some(0), "{text}");
+    };
+    run("--all", 2);
+    run("--changed", 0);
+
+    fs::write(&outside, changed).unwrap();
+    fs::write(project.join("OtherLocalizable.strings"), changed).unwrap();
+    fs::write(nested.join("Localizable.strings.bak"), changed).unwrap();
+    run("--changed", 0);
+
+    fs::write(&table, original).unwrap();
+    run("--changed", 2);
+    commit();
+    run("--changed", 0);
+
+    fs::write(&table, changed).unwrap();
+    run("--changed", 2);
+    fs::remove_file(&table).unwrap();
+    run("--changed", 2);
+    fs::write(&table, original).unwrap();
+    run("--changed", 0);
+
+    fs::write(&nested_table, original).unwrap();
+    run("--changed", 2);
+    commit();
+    run("--changed", 0);
+
+    fs::write(&nested_table, changed).unwrap();
+    run("--changed", 2);
+}
+
+#[test]
 fn changed_telegram_engine_pin_checks_all_host_screens() {
     use std::{
         path::PathBuf,
