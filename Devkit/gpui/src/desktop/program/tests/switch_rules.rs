@@ -276,7 +276,7 @@ fn a_shift_press_past_a_short_line_keeps_the_selection_and_more_clicks_take_word
     assert_eq!(seen, ["one", "one two three", "one", "one", "one"].map(|text| Some(text.to_owned())));
 }
 
-const RED: [f32; 4] = [1., 0., 0., 1.];
+const RED: [f64; 4] = [1., 0., 0., 1.];
 
 fn swept(source: &str, size: [f32; 2], from: [f32; 2], to: [f32; 2], clicks: usize) -> image::RgbaImage {
     let _guard = exclusive();
