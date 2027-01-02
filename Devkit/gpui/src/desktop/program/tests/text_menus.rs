@@ -719,7 +719,7 @@ fn a_middle_click_needs_a_field_that_takes_text() {
     }
 }
 
-fn themed(source: &str, size: [f32; 2], selection: Option<[f32; 4]>, step: impl FnMut(u32, &Page) -> bool) -> image::RgbaImage {
+fn themed(source: &str, size: [f32; 2], selection: Option<[f64; 4]>, step: impl FnMut(u32, &Page) -> bool) -> image::RgbaImage {
     let _guard = exclusive();
     let libraries = Libraries::standard();
     let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
