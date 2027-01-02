@@ -6987,6 +6987,9 @@ impl<'doc> Page<'doc> {
                 let root = self.layout.root();
                 self.layout.layout.tree.invalidate_subtree(root);
             }
+            if surface.right_to_left != self.surface.right_to_left {
+                self.layout.redraw();
+            }
         }
         let moment = Moment {
             now: surface.now,
