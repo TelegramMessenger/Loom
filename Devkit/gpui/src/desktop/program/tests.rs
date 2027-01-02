@@ -2397,3 +2397,4 @@ fn only_an_app_document_turns_full_screen() {
 #[cfg(test)]
 mod keys;
 mod rules;
+mod switch_rules;
