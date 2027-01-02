@@ -1800,3 +1800,66 @@ fn a_row_scrolled_from_under_a_held_pointer_does_not_lift() {
         assert_eq!(hole(&stage), lifted, "{name}");
     }
 }
+
+#[test]
+fn the_gap_of_a_lifted_row_follows_a_scroll() {
+    for (name, right_to_left, scrolls) in [
+        ("two rows on", false, &[(-80., 4)][..]),
+        ("on and back", false, &[(-80., 4), (80., 2)][..]),
+        ("to the end", false, &[(-2000., 17)][..]),
+        ("right to left", true, &[(80., 4)][..]),
+    ] {
+        let (mut stage, start) = strip(right_to_left);
+        stage.draw(0.6, &[]);
+        let at = [start + if right_to_left { -80. } else { 80. }, 20.];
+        stage.touch(6, at, &[Int(4)]);
+        stage.draw(0.7, &[]);
+        assert_eq!(hole(&stage), Some(2), "{name}");
+        let mut time = 0.7;
+        for &(by, gap) in scrolls {
+            stage.wheel(at, by, 0.);
+            let offset = stage.offset("strip");
+            for _ in 0..3 {
+                time += 0.4;
+                stage.draw(time, &[]);
+            }
+            assert_eq!((hole(&stage), stage.offset("strip")), (Some(gap), offset), "{name}");
+        }
+        let told = stage.release(at);
+        let gap = scrolls.last().unwrap().1;
+        assert!(told.iter().any(|line| line.contains("move") && line.contains(&gap.to_string())), "{name}: {told:?}");
+    }
+}
+
+#[test]
+fn a_row_lifted_in_place_keeps_its_gap_under_the_pointer_through_a_scroll() {
+    for (name, scrolls, gap) in [("no scroll", 0., 0), ("two rows on", -80., 2)] {
+        let (mut stage, start) = strip(false);
+        stage.draw(0.6, &[]);
+        stage.wheel([start, 20.], scrolls, 0.);
+        for time in [1., 1.4, 1.8] {
+            stage.draw(time, &[]);
+        }
+        assert_eq!(hole(&stage), Some(gap), "{name}");
+    }
+}
+
+#[test]
+fn the_gap_of_a_lifted_row_of_a_vertical_list_follows_a_scroll() {
+    let mut stage = Stage::open(r#"ScrollView { VStack(spacing: 0) {
+        for n in range(20) key n { Image("p\(n)").frame(width: 40, height: 40) }.onMove(hold: true) { emit("move", from, to) }
+    } }.frame(width: 40, height: 200).id("list")"#);
+    stage.size = [40., 200.];
+    stage.draw(0., &[]);
+    stage.press([20., 20.]);
+    stage.draw(0.6, &[]);
+    assert_eq!(hole(&stage), Some(0));
+    stage.touch(6, [20., 100.], &[Int(4)]);
+    stage.draw(0.7, &[]);
+    assert_eq!(hole(&stage), Some(2));
+    stage.wheel([20., 100.], 0., -80.);
+    for time in [1., 1.4, 1.8] {
+        stage.draw(time, &[]);
+    }
+    assert_eq!((hole(&stage), stage.offset("list")), (Some(4), 80.));
+}
