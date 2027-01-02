@@ -948,9 +948,6 @@ impl Page {
         let keys = MODIFIERS.iter().filter(|(mask, _)| modifiers & mask != 0).fold(0, |keys, (_, flag)| keys | i64::from(*flag));
         let editor = self.0.hands.editor.get();
         self.0.hands.keyed.set(matches!(name, "space" | "enter" | "menu").then(|| self.focused_middle()).flatten());
-        if name == "escape" {
-            super::super::drag_out::loom_host_drag_text(c"".into());
-        }
         if name == "menu" {
             if modifiers & HELD == 0 {
                 self.open_menu_at_caret();

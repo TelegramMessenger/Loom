@@ -188,7 +188,14 @@ fn escape_and_a_change_by_the_program_cancel_a_drag_of_field_text() {
     assert_eq!(seen, [("one two three".to_owned(), Some(0..4)), ("four five six".to_owned(), None)]);
 }
 
-fn offers(source: &str, cancels: bool) -> Vec<bool> {
+#[derive(Clone, Copy, Debug)]
+enum End {
+    Release,
+    Escape,
+    TurnsSecret,
+}
+
+fn offers(source: &str, end_of_drag: End) -> Vec<bool> {
     let mut seen = Vec::new();
     let mut places = [[0.; 2]; 2];
     film(source, [300., 40.], |index, page| {
@@ -207,13 +214,14 @@ fn offers(source: &str, cancels: bool) -> Vec<bool> {
             }
             4 => {
                 seen.push(drag_out::holds_text());
-                if cancels {
-                    press(page, "escape");
-                } else {
-                    let_go(page, end[0], end[1]);
+                match end_of_drag {
+                    End::Release => let_go(page, end[0], end[1]),
+                    End::Escape => press(page, "escape"),
+                    End::TurnsSecret => assert!(page.set("hidden", Input::Bool(true))),
                 }
             }
-            5 => {
+            5 => (),
+            6 => {
                 seen.push(drag_out::holds_text());
                 drag_out::released();
             }
@@ -226,10 +234,11 @@ fn offers(source: &str, cancels: bool) -> Vec<bool> {
 
 #[test]
 fn dragged_field_text_is_offered_to_other_programs_until_the_drag_ends() {
-    let secret = NOTE.replace(".frame(", ".secure(true).frame(");
-    for cancels in [false, true] {
-        assert_eq!(offers(NOTE, cancels), [false, true, false], "{cancels}");
-        assert_eq!(offers(&secret, cancels), [false; 3], "{cancels}");
+    let source = format!("state hidden = false\n{}", NOTE.replace(".frame(", ".secure(hidden).frame("));
+    let secret = source.replace("hidden = false", "hidden = true");
+    for end in [End::Release, End::Escape, End::TurnsSecret] {
+        assert_eq!(offers(&source, end), [false, true, false], "{end:?}");
+        assert_eq!(offers(&secret, end), [false; 3], "{end:?}");
     }
 }
 
@@ -268,17 +277,21 @@ fn a_shift_press_past_a_short_line_keeps_the_selection_and_more_clicks_take_word
             0 => frame = input::Reader(&page.ask(&[Input::Text("frame"), Input::Text("first")]).unwrap()).frame().unwrap().map(|side| side as f32),
             1 => pressed(page, MouseButton::Left, word, 2, false),
             2 => pressed(page, MouseButton::Left, [x + width - 2., y + height * 0.75], 1, true),
-            3 => seen.push(chosen(page)),
-            4..8 => pressed(page, MouseButton::Left, word, index as usize - 1, false),
-            8..12 => (),
+            3 => {
+                seen.push(chosen(page));
+                pressed(page, MouseButton::Left, [x + width - 2., y + height / 4.], 1, true);
+            }
+            4 | 6 | 8 => {
+                seen.push(chosen(page));
+                pressed(page, MouseButton::Left, word, index as usize / 2 + 1, false);
+            }
+            5 | 7 | 9 => (),
+            10 => seen.push(chosen(page)),
             _ => return false,
-        }
-        if (4..8).contains(&index) {
-            seen.push(chosen(page));
         }
         true
     });
-    assert_eq!(seen, ["one", "one two three", "one", "one", "one"].map(|text| Some(text.to_owned())));
+    assert_eq!(seen, ["one", "one two three", "one two three", "one", "one"].map(|text| Some(text.to_owned())));
 }
 
 const RED: [f64; 4] = [1., 0., 0., 1.];
