@@ -164,7 +164,7 @@ fn changed_survey_keeps_tracked_paths_relative_to_the_selected_project() {
 }
 
 #[test]
-fn changed_survey_follows_indented_and_tabbed_imports() {
+fn changed_survey_follows_imports_outside_comments_and_strings() {
     use std::{path::PathBuf, process::Command};
 
     struct Repository(PathBuf);
@@ -204,6 +204,19 @@ fn changed_survey_follows_indented_and_tabbed_imports() {
         (
             "pages/comment.loom",
             "  // import base from \"../modules/base.loom\"\nText(\"Unaffected\")",
+        ),
+        (
+            "pages/block-comment.loom",
+            r#"/*
+  import base from "../modules/base.loom"
+*/
+Text("Unaffected")"#,
+        ),
+        (
+            "pages/raw-string.loom",
+            r#"Text("""
+  import base from "../modules/base.loom"
+""")"#,
         ),
         ("pages/unrelated.loom", "Text(\"Unaffected\")"),
     ] {
@@ -246,7 +259,7 @@ fn changed_survey_follows_indented_and_tabbed_imports() {
     };
     let all = run("--all", "default");
     let summary = all.last().unwrap();
-    assert_eq!(summary.integer("screens"), Some(8), "{summary:?}");
+    assert_eq!(summary.integer("screens"), Some(10), "{summary:?}");
     assert_eq!(summary.integer("findings"), Some(0), "{all:?}");
 
     let selected = || {
