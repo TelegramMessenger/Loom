@@ -1,4 +1,4 @@
-use super::*;
+use super::{super::input::HELD, *};
 use gpui::{LongPressEvent, ScrollDelta, ScrollEvent, TouchDragEvent, TouchPhase};
 
 fn run(source: &str, size: [f32; 2], steps: &[&dyn Fn(&Page)]) -> Vec<String> {
@@ -231,6 +231,22 @@ fn a_finger_that_held_a_dragged_view_and_moved_holds_and_then_drags() {
         &|_| (),
     ]);
     assert_eq!(heard, ["hold", "drag 40 false", "drag 40 true"]);
+}
+
+#[test]
+fn a_repeated_end_during_a_live_scroll_jumps_at_once() {
+    let source = r#"
+        on liveScroll(phase, y, id, t) { emit("live", phase, y) }
+        ScrollView { Rect().frame(height: 720) }.id("feed").frame(width: 200, height: 200)
+    "#;
+    let heard = run(source, [200., 200.], &[
+        &|page| page.input(PlatformInput::Scroll(ScrollEvent { position: at(100., 100.), delta: ScrollDelta::Pixels(at(0., -20.)), ..Default::default() })),
+        &|page| page.key("end", HELD),
+        &|page| page.wait(0.1),
+        &|page| page.wait(1.),
+        &|_| (),
+    ]);
+    assert_eq!(heard, ["live began 0.0", "live changed 20.0", "live changed 520.0", "live ended 520.0"]);
 }
 
 #[test]

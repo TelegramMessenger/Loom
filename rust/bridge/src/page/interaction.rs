@@ -3638,6 +3638,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_press_that_leaves_a_composing_field_names_its_text_to_the_host_once() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+        install_field_host();
+        let id = hosted(r#"VStack(spacing: 0) { TextField("Note").limit(3).id("note").frame(height: 30); Text("Next").frame(width: 200, height: 60) }"#);
+        let send = |event: &[Input<'_>]| reported(id, 0., &[List(event)]);
+        send(&[Int(16), Text("note"), Int(0)]);
+        send(&[Int(14), Text("abcdef"), Int(6), Int(6)]);
+        let (x, y) = (Double(60.), Double(60.));
+        let replies = [
+            send(&[Int(0), x, y, Int(1)]),
+            send(&[Int(16), Null, x, y, Int(1), Bool(false)]),
+            send(&[Int(1), x, y, Null, Bool(false), Int(1)]),
+        ];
+        assert_eq!(replies.iter().map(|reply| says(reply, "abc")).collect::<Vec<_>>().iter().sum::<usize>(), 1, "{replies:?}");
+        assert_eq!(replies.iter().map(|reply| says(reply, "note")).sum::<usize>(), 1, "{replies:?}");
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn token_release_returns_the_named_commit_to_the_host() {
         let id = token_page(1, "", "", r#"TextField("Digits").id("other").allow("[0-9]")"#);
         let reply = release_token_after_composition(id);
