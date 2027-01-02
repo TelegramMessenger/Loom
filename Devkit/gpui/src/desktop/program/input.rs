@@ -638,7 +638,7 @@ impl Page {
                 Pointer::Press => (1, 0),
                 Pointer::Release => (2, 0),
                 Pointer::RightPress => {
-                    if !is_own && loom_bridge::selected_text(self.0.id).is_some() {
+                    if !is_own {
                         self.end_typing();
                     }
                     if let Some(at) = at {

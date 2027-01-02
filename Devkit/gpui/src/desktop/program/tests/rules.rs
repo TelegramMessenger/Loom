@@ -74,9 +74,61 @@ fn a_row_that_covers_the_press_is_picked_only_after_the_pointer_left_it() {
             hold(page, x, y);
         },
         &covered,
+        &|page| {
+            assert!(page.has_popup());
+            page.close_menu();
+        },
+        &|page| {
+            let [x, y] = pressed.get();
+            hold(page, x + 51., y);
+        },
+        &|page| {
+            let [x, y] = pressed.get();
+            mouse_at(page, x + 49., y, true);
+            let_go(page, x + 49., y);
+        },
         &|page| assert!(page.has_popup()),
     ]);
-    assert_eq!(heard, ["anchored", "closed", "anchored"]);
+    assert_eq!(heard, ["anchored", "closed", "anchored", "closed", "anchored"]);
+}
+
+#[test]
+fn a_right_press_dragged_to_a_row_and_let_go_at_once_leaves_the_menu_open() {
+    let source = r#"Rect().fillWidth().fillHeight().onMenu { emit("menu") }"#;
+    let (button, modifiers) = (MouseButton::Right, Modifiers::default());
+    let heard = run(source, [300., 300.], &[
+        &|page| page.input(PlatformInput::MouseDown(MouseDownEvent { button, position: at(20., 20.), modifiers, click_count: 1, first_mouse: false })),
+        &|page| {
+            let [x, y] = middle(page, 0);
+            page.input(PlatformInput::MouseMove(MouseMoveEvent { position: at(x, y), pressed_button: Some(button), modifiers }));
+            page.input(PlatformInput::MouseUp(MouseUpEvent { button, position: at(x, y), modifiers, click_count: 1 }));
+        },
+        &|page| assert!(page.has_popup()),
+    ]);
+    assert_eq!(heard, ["menu"]);
+}
+
+#[test]
+fn a_menu_opened_again_as_one_closes_keeps_the_page_below_from_hovering() {
+    let source = r#"
+        VStack(spacing: 0) {
+            for row in range(3) key row {
+                Rect().frame(width: 300, height: 100).onHover { emit("row", row, hovering) }.tapOnPress().onMenu { emit("menu") }
+            }
+        }
+    "#;
+    let heard = run(source, [300., 300.], &[
+        &|page| mouse_at(page, 250., 20., false),
+        &|page| right_click(page, 250., 20.),
+        &|page| mouse_at(page, 20., 250., false),
+        &|page| {
+            page.close_menu();
+            assert_eq!(page.open_menu(Rc::new(Rows(vec![4], vec![])), None, true), Ok(true));
+        },
+        &|_| (),
+        &|page| assert!(page.has_popup()),
+    ]);
+    assert_eq!(heard, ["row 0 true", "menu", "closed"]);
 }
 
 #[test]
@@ -269,4 +321,21 @@ fn a_right_press_on_a_page_inside_clears_the_selection_of_the_page_below() {
         &|page| assert_eq!(loom_bridge::selected_text(page.0.id), None),
     ]);
     assert_eq!(heard.take(), ["child menu"]);
+}
+
+#[test]
+fn a_right_press_on_selected_text_beside_a_page_inside_keeps_the_selection() {
+    let source = r#"VStack(spacing: 0) { Text("Hello").selectable().frame(width: 200, height: 40); Media("one").frame(width: 200, height: 150) }.frame(width: 200, height: 190)"#;
+    let heard = Heard::default();
+    let told = heard.clone();
+    run(source, [200., 190.], &[
+        &|page| _ = put_inside(page, "one", r#"Rect().fillWidth().fillHeight()"#, &told, "child"),
+        &|page| {
+            hold(page, 2., 20.);
+            mouse_at(page, 198., 20., true);
+            let_go(page, 198., 20.);
+        },
+        &|page| right_click(page, 100., 20.),
+        &|page| assert!(loom_bridge::selected_text(page.0.id).is_some()),
+    ]);
 }

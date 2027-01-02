@@ -1507,8 +1507,7 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                 }
                 let mut event = match list(row) {
                     Some(&[Input::Int(control::CHECK_HOLD), x, y, Input::Bool(shown), Input::Bool(true)]) => {
-                        let Some((due, _)) = guard.as_ref()?.page.row_hold() else { continue };
-                        surface.now = surface.now.max(due);
+                        surface.now = guard.as_ref()?.page.row_hold().map_or(surface.now, |(due, _)| surface.now.max(due));
                         Control::CheckHold { point: point(x, y)?, window_hit: shown, shown }
                     }
                     _ => control(row)?,
