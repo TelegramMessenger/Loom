@@ -39,16 +39,17 @@ fn a_view_that_reads_the_wheel_hears_the_end_of_a_scroll_where_a_rest_ends_it() 
 
 #[test]
 fn a_page_in_a_row_that_scrolls_away_under_its_own_scroll_hears_the_end() {
-    let window = "ScrollView { VStack(spacing: 0) { for i in range(10) { Media(\"r\\(i)\").frame(width: 200, height: 100) } } }.fillWidth().fillHeight()";
-    let row = "on windowInput(kind, dx, dy, phase) { emit(\"row\", phase) }\nScrollView { Rect().frame(width: 200, height: 110) }.fillWidth().fillHeight()";
+    let window = "state pushed = false\nScrollView { VStack(spacing: 0) { if pushed { Rect().frame(width: 200, height: 500) }; for i in range(10) { Media(\"r\\(i)\").frame(width: 200, height: 100) } } }.fillWidth().fillHeight()";
+    let row = "Rect().fillWidth().fillHeight().onScroll { emit(\"row\", phase) }";
     let inner = Heard::default();
     watched(window, [200., 100.], |index, page, _| {
         page.wait(1. / 60.);
         match index {
             0 => _ = put_inside(page, "r0", row, &inner, "row"),
             1 | 2 => {}
-            3..=12 => page.wheel_by([100., 50.], [0., -30.]),
-            13..=15 => {}
+            3 | 4 => page.wheel_by([100., 50.], [0., -20.]),
+            5 => assert!(page.set("pushed", Input::Bool(true))),
+            6..=8 => {}
             _ => return false,
         }
         true

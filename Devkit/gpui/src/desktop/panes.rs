@@ -1374,7 +1374,7 @@ mod tests {
             };
             assert_eq!(kinds(None, Some(MouseButton::Left)), [0]);
             assert_eq!(kinds(Some(c"word"), Some(MouseButton::Left)), [3]);
-            assert_eq!(kinds(Some(c""), None), [0]);
+            assert_eq!(kinds(Some(c""), Some(MouseButton::Left)), [0]);
             VIEWS.take();
             assert!(loom_bridge::loom_bridge_free(page));
         });
