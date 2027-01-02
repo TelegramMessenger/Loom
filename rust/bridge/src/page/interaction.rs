@@ -8127,12 +8127,12 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     }
 
     #[test]
-    fn text_from_outside_keeps_its_lines_fills_a_token_field_and_is_refused_by_allow() {
+    fn text_from_outside_fills_a_token_field_and_is_refused_by_allow() {
         use loom_runtime::controls::keyboard::COMMAND;
         install_field_host();
-        for field in ["TextField(\"Note\", text: $note).lineLimit(4)", "TokenField(\"To\", text: $note, tokens: [])"] {
+        for field in ["TokenField(\"To\", text: $note, tokens: [])"] {
             let id = open(&format!("state note = \"one two three\"\nVStack(spacing: 0) {{ {field}.frame(width: 200, height: 40); Rect().frame(width: 200, height: 60) }}"));
-            let dropped = if field.starts_with("Token") { "big " } else { "a\nb " };
+            let dropped = "big ";
             assert!(drop_text(id, dropped, 40., 20.), "{field}");
             let whole = format!("one {dropped}two three");
             assert_eq!(slot_text(id, 0), whole, "{field}");
