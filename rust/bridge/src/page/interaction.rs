@@ -8143,7 +8143,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             assert!(crate::free(id));
         }
         eprintln!("case allow");
-        let id = open("state other = \"abc def\"\nVStack(spacing: 0) { TextField(\"Other\", text: $other).allow(\"[a-c]\").frame(width: 200, height: 40) }.frame(width: 200, height: 100, alignment: .top)"));
+        let id = open("state other = \"abc def\"\nVStack(spacing: 0) { TextField(\"Other\", text: $other).allow(\"[a-c]\").frame(width: 200, height: 40) }.frame(width: 200, height: 100, alignment: .top)");
         assert!(!drop_text(id, "xyz", 40., 10.));
         assert_eq!(slot_text(id, 0), "abc def");
         assert!(crate::free(id));
