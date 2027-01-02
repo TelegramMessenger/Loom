@@ -32,6 +32,24 @@ private final class PageImages: LoomImageSource {
     }
 }
 
+extension LoomUIContext {
+    func isWidgetHost(trust: LoomTrust) -> Bool {
+        trust == .untrusted && sandboxHost == nil && pageRules == "widget" && maximumElements <= 2048 &&
+        usesFrameTimers && !virtualizesLists && theme.symbolsOnly && theme.images == nil &&
+        nativeControls.isEmpty && makeNativeControl == nil && measureNativeControl == nil
+    }
+
+    func permitsSandbox(_ id: DocumentID, trust: LoomTrust) -> Bool {
+        if id == "widget" { return isWidgetHost(trust: trust) }
+        guard trust == .user, let sandboxHost, id == sandboxHost.rawValue,
+              maximumElements <= LoomRuntimeLimits.elements, !usesFrameTimers, virtualizesLists,
+              nativeControls.isEmpty, makeNativeControl == nil, measureNativeControl == nil else { return false }
+        switch sandboxHost {
+        case .miniApp: return pageRules == nil && theme.images == nil
+        }
+    }
+}
+
 private extension LoomUIContext {
     func applying(_ environment: LoomApp.Environment) -> Self {
         var next = self
@@ -95,8 +113,8 @@ public extension LoomView {
             var direct: LoomMacPageView?
             if let owned = try? Page(id, Destination { page, _, values, _ in
                 let host = LoomMacPageView(page: page, document: document, context: context, values: values, frame: frame, images: nil, media: media, mediaMeasure: mediaMeasure, layers: layers, source: images, texts: hostTextRegistry)
-                try page.attach(host.session); direct = host
-            }, initialState, .init(), LoomStandalonePageEvents.shared), let direct {
+                try page.attach(host.session, reportsPresentation: false); direct = host
+            }, initialState, .init(), nil), let direct {
                 direct.ownedPage = owned; direct.apply(LoomApplicationPage.currentEnvironment, context: nil)
                 if startsSources { direct.session.activateSources() }
                 if rendersInitially { direct.updateNow() }
@@ -133,16 +151,17 @@ public extension LoomView {
             var base = context
             try base.bind(page, document: document, trust: trust)
             #if os(macOS) && !LOOM_PORTABLE
-            if base.platform.directPage == id, trust != .app { throw PageFailure(.refused, .open) }
-            if trust == .app, LoomMacPageView.self is Host.Type, base.platform.opensDirectly(id: id) {
+            let allowed = trust == .app || (base.permitsSandbox(id, trust: trust) && mediaVersion == nil)
+            if base.platform.directPage == id, !allowed { throw PageFailure(.refused, .open) }
+            if allowed, LoomMacPageView.self is Host.Type, base.platform.opensDirectly(id: id) {
                 let view = LoomMacPageView(page: page, document: document, context: base.applying(environment), values: values, frame: frame,
-                                           images: mediaVersion.map { PageImages(page, $0) })
+                                           images: mediaVersion.map { PageImages(page, $0) }, trust: trust)
                 guard let host = view as? Host else { throw PageFailure(.unavailable, .open) }
                 try page.attach(view.session) { next in view.apply(next, context: base.applying(next)) }
                 let sheet = isSheet ? target.map { ModalSheet(page, view, over: $0, covering: parent) } : nil
                 place(host)
                 guard !page.closed else { return }
-                view.session.activateSources()
+                if view.playbackActive { view.session.activateSources() }
                 if !page.closed { view.apply(environment, context: nil) }
                 sheet?.show()
                 return
@@ -178,7 +197,16 @@ extension Document {
     var isBlank: Bool { nodes.allSatisfy { $0.kind == .spacer } }
 }
 
-public protocol LoomPageView: LoomDocumentHost, LoomSplitPane, LoomHostFramedControl, LoomThemeReader, LoomFrameDriver where Self: LoomPlatformView {
+public protocol LoomPageView: LoomDocumentHost, LoomSplitPane, LoomHostFramedControl, LoomThemeReader, LoomFrameDriver, LoomFramePlayback where Self: LoomPageHostView {
+    func setPlaybackActive(_ active: Bool)
+    #if LOOM_PORTABLE
+    var lazyViewportPadding: CGFloat { get set }
+    var lazyKeep: CGFloat { get set }
+    var surface: LoomViewSurface { get }
+    var accessibility: LoomHostAccessibility { get set }
+    var copyAttributedText: LoomAttributedTextCopier? { get set }
+    func hostTooltips(_ rects: [CGRect], _ text: @escaping () -> String) -> AnyObject
+    #endif
     var images: LoomImageSource? { get set }
     var media: LoomNativeControlFactory? { get set }
     var mediaMeasure: LoomNativeControlMeasure? { get set }
@@ -186,11 +214,18 @@ public protocol LoomPageView: LoomDocumentHost, LoomSplitPane, LoomHostFramedCon
     var childDocuments: [String: LoomChildDocument] { get set }
     var acceptsFocus: Bool { get set }
     var usesAppKitAccessibility: Bool { get set }
+    var hostAccessibilityHitTest: ((CGPoint, () -> Any?) -> Any?)? { get set }
     var hostAccessibilityChildren: ((() -> [Any]?) -> [Any]?)? { get set }
     var textFieldInset: CGFloat { get set }
     var structuralAnimation: Double { get set }
     var sounds: LoomAudioAssetSource? { get set }
+    var models: LoomModelAssetSource? { get set }
+    var hapticBudget: LoomHapticBudget { get set }
+    var metrics: LoomMetrics { get }
     var onUpdate: ((LoomMetrics) -> Void)? { get set }
+    func hasControl(at point: CGPoint) -> Bool
+    func hideFromAccessibility()
+    func snapshotImage(scale: CGFloat) -> LoomPixelImage?
     var onWindowChange: ((LoomWindowChange) -> Void)? { get set }
     var firstMouse: ((LoomPlatformEvent?) -> Bool)? { get set }
     var onFrameSizeChange: ((CGSize, CGSize) -> Void)? { get set }
@@ -202,6 +237,8 @@ public protocol LoomPageView: LoomDocumentHost, LoomSplitPane, LoomHostFramedCon
     var hostedAccessibilityList: LoomHostedAccessibilityList? { get set }
     var onHostHide: (() -> Void)? { get set }
     var onHostUnhide: (() -> Void)? { get set }
+    var onHostAppearanceChange: (() -> Void)? { get set }
+    var onVisibleRectChange: ((CGRect) -> Void)? { get set }
     var shouldScroll: ((LoomPlatformEvent) -> Bool)? { get set }
     var makeRevealIcon: LoomRevealIconFactory? { get set }
     var allowsRevealDirection: ((CGFloat) -> Bool)? { get set }
@@ -224,6 +261,7 @@ public protocol LoomPageView: LoomDocumentHost, LoomSplitPane, LoomHostFramedCon
     var pagerBlocksSwipeBack: Bool { get }
     var tracksPointerInActiveApp: Bool { get set }
     var preservesPointerFocus: ((CGPoint) -> Bool)? { get set }
+    var renderMargins: (create: CGFloat, keep: CGFloat) { get set }
     var rigidListRows: Bool { get set }
     var listMoveBackdrop: String? { get set }
     func pulseFocus(id: String, since: TimeInterval)
@@ -263,7 +301,6 @@ public protocol LoomPageView: LoomDocumentHost, LoomSplitPane, LoomHostFramedCon
     var hasTextInput: Bool { get }
     func firstTextInputResponder() -> LoomPlatformResponder?
     var hasPendingUpdate: Bool { get }
-    func updateNow()
     func pagerWheel(_ event: LoomInputEvent) -> Bool
     func invalidateMedia(_ matching: (String) -> Bool)
     func nativeView(id: String) -> LoomPlatformView?
@@ -294,6 +331,19 @@ public protocol LoomPageView: LoomDocumentHost, LoomSplitPane, LoomHostFramedCon
     func textInputResponder(id: String) -> LoomPlatformResponder?
     @discardableResult func focusField(id: String, selectAll: Bool) -> Bool
     @discardableResult func reveal(id: String, animated: Bool, flash: Bool) -> Bool
+    var inputCaptureHint: String? { get set }
+    var pointerLocked: Bool { get }
+    var inputCaptureHintShown: Bool { get }
+    func showInputCaptureHint()
+    func hideInputCaptureHint()
+    func releasePointerLock()
+    func routeCapturedPointer(_ event: LoomInputEvent) -> Bool
+    func capturesGesture(_ event: LoomInputEvent) -> Bool
+    func deliverCapturedGesture(_ event: LoomInputEvent)
+    func routeGameKey(_ event: LoomInputEvent, down: Bool)
+    var routesKeys: Bool { get set }
+    var routesShortcutKeys: Bool { get set }
+    var effectBudget: LoomEffectBudget? { get set }
 }
 
 public extension LoomPageView {
@@ -306,11 +356,6 @@ extension LoomPageView {
     func menuPoint(fromScreen point: CGPoint) -> CGPoint { let local = self.point(fromScreen: point); return (self as? LoomView)?.projectedPoint(fromView: local) ?? local }
 }
 
-final class LoomStandalonePageEvents: PageEvents {
-    static let shared = LoomStandalonePageEvents()
-    func action(_ page: Page, name: String, arguments: [Value]) {}
-    func call(_ page: Page, request: Request, library: String, function: String, arguments: [Value]) {}
-}
 
 public final class LoomApplicationPage: PageEvents {
     public private(set) var platformView: (any LoomPageView)!
@@ -325,14 +370,16 @@ public final class LoomApplicationPage: PageEvents {
     private var hasStarted = false, wasReady = false
 
     public init(id: String?, document: Document, context: LoomUIContext, initialState: [String: LoomApp.Value], frame: CGRect,
-                images: LoomImageSource? = nil, media: LoomNativeControlFactory? = nil, mediaMeasure: LoomNativeControlMeasure? = nil,
-                layers: LoomHostedLayerFactory? = nil, trust: LoomTrust, hostTextRegistry: LoomHostText? = nil, events: PageEvents? = nil, mountsPlatformView: Bool = true) {
+                images: LoomImageSource? = nil, models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, mediaMeasure: LoomNativeControlMeasure? = nil,
+                layers: LoomHostedLayerFactory? = nil, trust: LoomTrust, hostTextRegistry: LoomHostText? = nil, events: PageEvents? = nil, mountsPlatformView: Bool = true, usesContextInk: Bool = false) {
         (self.id, requests, base) = (id ?? "embedded", events, context)
         #if os(macOS) && !LOOM_PORTABLE
-        if mountsPlatformView, trust == .app, context.platform.opensDirectly(id: self.id) {
+        if mountsPlatformView, context.platform.opensDirectly(id: self.id),
+           trust == .app || (context.permitsSandbox(self.id, trust: trust) && images == nil && models == nil &&
+                             media == nil && layers == nil && mediaMeasure == nil && hostTextRegistry == nil) {
             let destination = Destination { [self] page, _, values, _ in
                 if requests != nil { try base.bind(page, document: document, trust: trust) }
-                let host = LoomMacPageView(page: page, document: document, context: base, values: values, frame: frame, images: delivery(page, document), media: media, mediaMeasure: mediaMeasure, layers: layers, source: images, texts: hostTextRegistry)
+                let host = LoomMacPageView(page: page, document: document, context: base, values: values, frame: frame, images: delivery(page, document), media: media, mediaMeasure: mediaMeasure, layers: layers, source: images, models: models, trust: trust, texts: hostTextRegistry, usesContextInk: usesContextInk)
                 platformView = host
                 try attach(host, to: page)
             }
@@ -341,7 +388,7 @@ public final class LoomApplicationPage: PageEvents {
         }
         #endif
         connect(LoomView(document: document, context: context, initialState: initialState, frame: frame, images: images,
-                         media: media, layers: layers, trust: trust, startsSources: false, rendersInitially: false, hostTextRegistry: hostTextRegistry, usesContextInk: document.isBlank))
+                         models: models, media: media, layers: layers, trust: trust, startsSources: false, rendersInitially: false, hostTextRegistry: hostTextRegistry, usesContextInk: usesContextInk || document.isBlank))
         if let mediaMeasure { view.mediaMeasure = mediaMeasure }
     }
 
@@ -414,7 +461,7 @@ public final class LoomApplicationPage: PageEvents {
 
     public func startSources() {
         hasStarted = true
-        (view?.runtime ?? page?.session)?.activateSources()
+        if platformView.playbackActive { (view?.runtime ?? page?.session)?.activateSources() }
         #if os(macOS) && !LOOM_PORTABLE
         (platformView as? LoomMacPageView)?.apply(Self.currentEnvironment, context: nil)
         #endif

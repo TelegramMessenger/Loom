@@ -174,11 +174,13 @@ public extension LoomScreenReport {
     }
 }
 
-extension LoomView {
+extension LoomPageView {
     @_spi(LoomTools) public func snapshotPNG(scale: CGFloat, drawsNativeControls: Bool = false) -> Data? {
-        snapshotImage(scale: scale, drawsNativeControls: drawsNativeControls).flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
+        return snapshotImage(scale: scale, drawsNativeControls: drawsNativeControls).flatMap { NSBitmapImageRep(cgImage: $0).representation(using: .png, properties: [:]) }
     }
+}
 
+extension LoomView {
     var snapshotControls: [NSView] {
         natives.values.map(\.view) + fields.values.map { $0 as NSView }
     }
@@ -196,13 +198,15 @@ extension LoomView {
         view.cacheDisplay(in: capture.source, to: rep)
         return rep.cgImage.map { (capture, $0) }
     }
+}
 
+extension LoomPageView {
     @_spi(LoomTools) public func automationKey(_ name: String) -> Bool {
         guard let chord = LoomKeyChord(name) else { return false }
         guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: chord.modifiers.rawValue), timestamp: 0,
                                           windowNumber: window?.windowNumber ?? 0, context: nil, characters: chord.characters,
                                           charactersIgnoringModifiers: chord.characters, isARepeat: false, keyCode: chord.keyCode) else { return false }
-        keyDown(with: event)
+        LoomDeveloperInput.performInternal { keyDown(with: event) }
         return true
     }
 }

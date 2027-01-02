@@ -62,6 +62,13 @@ use loom_tools::runner::deliveries;
 mod matching;
 #[cfg(feature = "language-server")]
 use loom_tools::find as matching;
+#[cfg(not(feature = "language-server"))]
+#[allow(dead_code)]
+#[path = "../../tools/src/recording.rs"]
+mod recording;
+#[cfg(feature = "language-server")]
+use loom_tools::recording;
+mod recordings;
 
 #[cfg(all(test, feature = "page-tests"))]
 #[path = "../../tools/tests/support/mod.rs"]
@@ -178,7 +185,10 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
     use loom_compiler::language::Fields;
     use std::sync::Mutex;
     if kind == 5 {
-        let request = loom_compiler::json::read(input, 12, 2, true);
+        let request = loom_compiler::json::read(input, 65_536, 8, true);
+        if let Some(request) = request.as_ref().filter(|r| r.string("action") == Some("recordingOpen")) {
+            return recordings::open(request);
+        }
         #[cfg(feature = "page-tests")]
         if let Some(request) = request.as_ref().filter(|r| r.string("action") == Some("open")) {
             return live::open(request);
@@ -253,6 +263,9 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
                         if request.string("operation") == Some("repair") {
                             return Some(repair::call(&request));
                         }
+                        if request.string("operation") == Some("recording") {
+                            return Some(recordings::call(&request));
+                        }
                         if request.string("operation") == Some("screens") {
                             return Some(Ok(screens(request.string("root")?)));
                         }
@@ -308,7 +321,7 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
 #[cfg(feature = "language-server")]
 mod hosted {
     use super::runs::{environment, field};
-    use loom_compiler::{Value, command};
+    use loom_compiler::{Trust, Value, command};
     use loom_tools::protocol::{Fields, encode, object};
     use std::path::Path;
 
@@ -337,7 +350,11 @@ mod hosted {
                 let (parsed, _) = Arguments::for_host(command, &args, program, false)?;
                 let list =
                     |items: Vec<&str>| Value::list(items.into_iter().map(Value::string).collect());
-                let [integers, bits, issues] = parsed.numeric_options();
+                let trust = match parsed.trust()? {
+                    Trust::Untrusted => 0,
+                    Trust::User => 1,
+                    Trust::App => 2,
+                };
                 let values = loom_compiler::Record::from_pairs(
                     parsed
                         .values
@@ -346,9 +363,7 @@ mod hosted {
                 );
                 Ok(encode(&object([
                     ("positionals", list(parsed.words)),
-                    ("integers", Value::Record(integers)),
-                    ("doubleBits", Value::Record(bits)),
-                    ("issues", Value::Record(issues)),
+                    ("trust", Value::Int(trust)),
                     ("values", Value::Record(values)),
                     ("libraries", list(parsed.libraries)),
                 ])))
@@ -387,6 +402,29 @@ mod hosted {
             ).unwrap_or_else(|| "null".to_owned())),
             _ => Err("unknown tool operation".into()),
         }
+    }
+
+    #[test]
+    fn arguments_return_the_checked_trust_level() {
+        use loom_compiler::json;
+        let parse = |args: &[&str]| {
+            let request = object([
+                ("operation", Value::string("arguments")),
+                ("command", Value::string("tree")),
+                ("program", Value::string("loom")),
+                ("arguments", Value::list(args.iter().map(|s| Value::string(s)).collect())),
+            ]);
+            call(&request).map(|reply| json::read(reply.as_bytes(), 32, 4, true).unwrap())
+        };
+        assert_eq!(parse(&["card"]).unwrap().integer("trust"), Some(2));
+        for (level, name) in ["untrusted", "user", "app"].into_iter().enumerate() {
+            let reply = parse(&["card", "--trust", name]).unwrap();
+            assert_eq!(reply.integer("trust"), Some(level as i64));
+        }
+        assert_eq!(
+            parse(&["card", "--trust", "unknown"]).unwrap_err(),
+            "--trust takes untrusted, user or app"
+        );
     }
 }
 

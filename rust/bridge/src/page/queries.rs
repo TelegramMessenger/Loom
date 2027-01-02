@@ -615,7 +615,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         let texts = super::shown_texts(shown)?;
         return super::recited_tree_live(live, sensitive, surface, coord(px)?, coord(py)?, focus, &words, texts);
     }
-    if matches!(request.first(), Some(Input::Text("hitIDs" | "hitRows" | "hitTargets" | "hitUncovered" | "stopsBefore" | "reachesBody" | "hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap" | "control" | "takesClick" | "tap" | "menu" | "menuText" | "inlineAction" | "concealed" | "fieldAt" | "fieldTakesPress" | "textDrop" | "tokenAt" | "wheelTargets" | "hostTargets" | "horizontalSwipe" | "cursor" | "pointer" | "text"))) {
+    if matches!(request.first(), Some(Input::Text("hitIDs" | "hitRows" | "hitTargets" | "hitUncovered" | "stopsBefore" | "reachesBody" | "hitDrag" | "hitStrip" | "hitPager" | "hitPress" | "hitPressOrTap" | "control" | "takesClick" | "tap" | "menu" | "menuText" | "inlineAction" | "concealed" | "fieldAt" | "fieldTakesPress" | "textDrop" | "tokenAt" | "wheelTargets" | "hostTargets" | "horizontalSwipe" | "cursor" | "pointer" | "text" | "lookTarget" | "lookState"))) {
         live.page.follow_session(live.surface, &mut live.metrics).ok()?;
     }
     let page = &mut live.page;
@@ -2371,7 +2371,14 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 _ => None,
             }).collect::<Option<Vec<_>>>()?;
             let presented = super::interaction::missed_layers(presented)?;
-            w.byte(super::raised::draw_in(page, &live.raised, &planes, &presented)?.into())?;
+            w.byte(super::raised::draw_in(page, &mut live.raised, &planes, &presented)?.into())?;
+        }
+        [Input::Text("raisedPart"), scroll] => {
+            let scroll = match scroll {
+                Input::Int(id) => Some(loom_runtime::identity::InstanceId(id as u64)),
+                _ => None,
+            };
+            w.byte(super::raised::part(page, &live.raised, scroll)?)?;
         }
         [Input::Text("found"), Input::List(marks)] => {
             let marks = marks.iter().map(|&mark| found_mark(mark)).collect::<Option<Vec<_>>>()?;
@@ -2414,6 +2421,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("swipeHandler"), x, y, slid, distance] => {
             let index = page.swipe_target(Point { x: number(x)?, y: number(y)? }, false, slide(slid, distance)?).ok()??;
             w.u64(super::element_name(page, index)?)?;
+        }
+        [Input::Text("lookTarget"), x, y] => {
+            let hit = page.look_target_at(Point { x: number(x)?, y: number(y)? }).ok()??;
+            w.u64(hit.target.0)?;
+        }
+        [Input::Text("lookState"), Input::Int(target)] => {
+            w.byte(page.look_target_status(loom_runtime::identity::InstanceId(target as u64)).ok()?)?;
         }
         [Input::Text("pinchHandler"), x, y, Input::Bool(rotate), slid, distance] => {
             let kind = if rotate { loom_runtime::controls::batch::Pinch::Rotate } else { loom_runtime::controls::batch::Pinch::Magnify };
@@ -3077,7 +3091,10 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
             };
             let turn = page.route_strip_wheel(Point { x: number(x)?, y: number(y)? }, slide(scroll, distance)?, event, precise, replayed).ok()?;
             w.byte(u8::from(turn.hold) | (u8::from(turn.clear) << 1) | (u8::from(turn.release) << 2) | (u8::from(turn.reset) << 3))?;
-            if let Some(target) = turn.target { w.u32(target)?; }
+            if let Some((target, distance)) = turn.target {
+                w.u32(target)?;
+                w.floats(&[distance])?;
+            }
         }
         [Input::Text("stripStretch"), Input::Bool(continuing), offset, scale, now, delta, timestamp, Input::Int(phase)] => {
             let event = loom_runtime::controls::stretch::Tick {
@@ -3720,9 +3737,6 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         [Input::Text("placedTree")] => {
             let snapshot = page.snapshot().ok()?;
             write_row_tree(snapshot.session, snapshot.layout, 0, &mut w)?;
-        }
-        [Input::Text("awaitsRows"), Input::Int(id)] => {
-            w.byte(page.snapshot().ok()?.layout.awaits_rows_in(loom_runtime::identity::InstanceId(id as u64)).into())?;
         }
         [Input::Text("finishResize")] => w.byte(page.finish_host_resize().into())?,
         [Input::Text("staleText"), Input::List(ordinals)] => {
@@ -7662,7 +7676,7 @@ fn strip_turn(id: u64, phase: i64, momentum: i64, delta: (f64, f64), replayed: b
         Input::Text("stripTurn"), Input::Double(210.), Input::Double(350.), Input::Null, Input::Double(0.),
         Input::Int(phase), Input::Int(momentum), Input::Double(delta.0), Input::Double(delta.1), Input::Bool(true), Input::Bool(replayed),
     ]).unwrap();
-    (reply[0], reply.len() == 5)
+    (reply[0], reply.len() == 13)
 }
 
 #[cfg(test)]
@@ -7670,6 +7684,20 @@ fn strip_page(modifiers: &str) -> u64 {
     super::motion_tests::test_page(&format!(
         r#"ScrollView(.horizontal) {{ Rect().frame(width: 2000, height: 700) }}{modifiers}.id("strip").frame(width: 100, height: 700)"#
     ))
+}
+
+#[test]
+fn passing_strip_reports_the_plain_wheel_distance_only_away_from_the_edge() {
+    let id = strip_page(r#".stripWheel("pass")"#);
+    let turn = |dy| query(id, &[
+        Input::Text("stripTurn"), Input::Double(210.), Input::Double(350.), Input::Null, Input::Double(0.),
+        Input::Int(0), Input::Int(0), Input::Double(0.), Input::Double(dy), Input::Bool(false), Input::Bool(false),
+    ]).unwrap();
+    assert_eq!(turn(2.), [CLEAR]);
+    let reply = turn(-2.);
+    assert_eq!(reply.len(), 13);
+    assert_eq!(f64::from_le_bytes(reply[5..].try_into().unwrap()), 24.);
+    assert!(crate::free(id));
 }
 
 #[test]
@@ -7756,7 +7784,8 @@ fn the_host_applies_a_strip_stretch_to_its_presented_content() {
             Input::Double(0.), Input::Int(phase), Input::Int(0),
             Input::Double(delta), Input::Double(0.), Input::Bool(true), Input::Bool(false)
         ]).unwrap();
-        assert_eq!(reply.len(), 5);
+        assert_eq!(reply.len(), 13);
+        assert_eq!(f64::from_le_bytes(reply[5..].try_into().unwrap()), -delta);
         let offset = stage.offset("strip");
         let (target, _) = strip_move(stage.id, &[
             Input::Text("stripStretch"), Input::Bool(index != 0), Input::Double(offset),
@@ -7808,7 +7837,8 @@ fn offered_strip_pull(stage: &super::stage::Stage, y: f64, offset: f64, now: f64
         Input::Double(0.), Input::Int(1), Input::Int(0),
         Input::Double(100.), Input::Double(0.), Input::Bool(true), Input::Bool(false),
     ]).unwrap();
-    assert_eq!(reply.len(), 5);
+    assert_eq!(reply.len(), 13);
+    assert_eq!(f64::from_le_bytes(reply[5..].try_into().unwrap()), -100.);
     strip_move(stage.id, &[
         Input::Text("stripStretch"), Input::Bool(false), Input::Double(offset),
         Input::Double(2.), Input::Double(now), Input::Double(100.), Input::Double(now), Input::Int(1),

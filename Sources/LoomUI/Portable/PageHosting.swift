@@ -4,22 +4,9 @@ import LoomCore
 public extension LoomView {
     var statePublisher: (String, Value) -> Void { pageSession.publish }
     var pageDocument: Document { runtime.document }
-    var pageEnvironment: LoomEnvironment? { runtime.environment }
-    var pageLibraries: LoomLibraries? { runtime.libraries }
     var secretSlotNames: Set<String> { runtime.secretSlotNames }
-    var userActionUptime: Double { runtime.userActionUptime }
     var pageError: String? { runtime.lastActionError }
-    var limitExceeded: String? { pageSession.exceeded }
-    var elementCount: Int { pageSession.liveElements }
     var pendingAwaitCount: Int { runtime.pendingAwaitCount }
-    var defaultAwaitTimeout: Double {
-        get { runtime.defaultAwaitTimeout }
-        set { runtime.defaultAwaitTimeout = newValue }
-    }
-    func stopSources() { pageSession.stopSources() }
-    func cancelScheduledActions() { pageSession.cancelScheduledActions() }
-    func animateNextUpdate(_ duration: Double, curve: LoomCurve?) { runtime.animateNextFlush(duration, curve: curve) }
-    func flushState() { _ = runtime.flush() }
     func forEachDescendant(_ body: (Element) -> Void) { runtime.root.forEachDescendant(body) }
     func element(atPath path: String) -> Element? {
         guard var node = runtime.root else { return nil }
@@ -119,5 +106,23 @@ extension TextSystem {
             else { return nil }
         }
         return size
+    }
+}
+
+public extension LoomPageView {
+    var pageLibraries: LoomLibraries? { rowSession?.libraries }
+    var limitExceeded: String? { pageSession.exceeded }
+    var elementCount: Int { pageSession.liveElements }
+    var defaultAwaitTimeout: Double {
+        get { rowSession?.defaultAwaitTimeout ?? LoomRuntimeLimits.defaultAwaitTimeout }
+        set { rowSession?.defaultAwaitTimeout = newValue }
+    }
+    func flushState() {
+        if let view = self as? LoomView { _ = view.runtime.flush() } else { updateNow() }
+    }
+    func redactor() -> LoomRedactor { (rowSession ?? runtime).redactor() }
+    func update(theme context: LoomUIContext) {
+        if let view = self as? LoomView { return view.update(theme: context) }
+        replaceTheme(context.theme)
     }
 }

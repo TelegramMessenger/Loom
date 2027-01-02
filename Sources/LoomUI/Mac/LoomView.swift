@@ -8,6 +8,22 @@ public struct LoomRenderCounters: Equatable {
     public var walked = 0, painted = 0, motionPainted = 0, moved = 0, flatPainted = 0, textRasterized = 0, liveTextDrawn = 0, skippedRevisits = 0
 }
 
+extension LoomPageView {
+    func useFrameTimers() {
+        runtime.actionTimerClock = { [weak self] _, interval, fire in
+            if self?.runtime.keepsTimers == true { return nil }
+            var elapsed = 0.0
+            return self?.loomFrames(maxFps: min(30, max(1, 1 / interval))) { dt in
+                elapsed += dt
+                if elapsed + 0.001 >= interval {
+                    elapsed = elapsed < interval ? 0 : elapsed.truncatingRemainder(dividingBy: interval)
+                    fire()
+                }
+            }
+        }
+    }
+}
+
 extension LoomView: LoomHitWalkHost {}
 extension LoomView: LoomScaledDocument {}
 
@@ -448,7 +464,11 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         self.init(document: document, theme: context.theme, environment: ContextEnvironment(context), initialState: initialState, frame: frame, native: context, images: images, models: models, media: media, layers: layers, trust: trust, startsSources: startsSources, rendersInitially: rendersInitially, hostTextRegistry: hostTextRegistry, usesContextInk: usesContextInk)
     }
 
-    public let models: LoomModelAssetSource?
+    public var models: LoomModelAssetSource? {
+        didSet {
+            if models !== oldValue, runtime.document.uses(.scene3d) { rustPage?.display.sceneModel = sceneModel }
+        }
+    }
     public var sounds: LoomAudioAssetSource?
 
     func discardDrawing(_ root: Element) {
@@ -810,19 +830,7 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         if let margin = margins.list { lazyMargin = margin }
         syncShaderLibrary()
         if !LoomPlugins.factories.isEmpty || runtime.document.hasRowPins || runtime.document.hasScrollPaths { attachPlugins() }
-        if native?.usesFrameTimers == true {
-            runtime.actionTimerClock = { [weak self] _, interval, fire in
-                if self?.runtime.keepsTimers == true { return nil }
-                var elapsed = 0.0
-                return self?.loomFrames(maxFps: min(30, max(1, 1 / interval))) { dt in
-                    elapsed += dt
-                    if elapsed + 0.001 >= interval {
-                        elapsed = elapsed < interval ? 0 : elapsed.truncatingRemainder(dividingBy: interval)
-                        fire()
-                    }
-                }
-            }
-        }
+        if native?.usesFrameTimers == true { useFrameTimers() }
         if startsSources { runtime.activateSources() }
         #if DEBUG
         liveAppearance = native?.liveAppearance?.observe { [weak self] in
@@ -848,7 +856,6 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
             if Thread.isMainThread { content.removeFromSuperlayer() } else { DispatchQueue.main.async { content.removeFromSuperlayer() } }
         }
         imageReleaseTimer?.invalidate()
-        visibleRects.removeObservers()
         let relieves = LoomCaches.relievesAllocator(closedLayers: renderer.liveLayers)
         DispatchQueue.main.async {
             TextRasterizer.shared.removeOrphans()
@@ -892,23 +899,11 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
 
     public var onWindowWillChange: ((NSWindow?) -> Void)?, onWindowChange: ((LoomWindowChange) -> Void)?
     public internal(set) var windowAttachment: UInt64 = 0
-    public var onHostLayout: (() -> Void)?, onHostHide: (() -> Void)?, onHostAppearanceChange: (() -> Void)?, onHostUnhide: (() -> Void)?
+    public var onHostLayout: (() -> Void)?, onHostHide: (() -> Void)?, onHostUnhide: (() -> Void)?
     public var onHostScrollWheel: ((NSEvent) -> Bool)?, onUnconsumedScrollWheel: ((NSEvent) -> Bool)?, onHostMagnify: ((NSEvent) -> Bool)?, onHostPointerMove: ((CGPoint?) -> Void)?
-    public var onVisibleRectChange: ((CGRect) -> Void)? { didSet { observeVisibleRect() } }
-    var visibleRects = LoomVisibleRectObservation()
-
-    var observesVisibleRect: Bool { onVisibleRectChange != nil }
-    func visibleRectDidChange() {}
-
-    func observeVisibleRectAncestor(_ view: NSView, report: @escaping () -> Void) {
-        guard view !== self, let clip = view as? NSClipView else { return }
-        clip.postsBoundsChangedNotifications = true
-        visibleRects.observers.append(NotificationCenter.default.observe(NSView.boundsDidChangeNotification, of: clip, report))
-    }
-
     public var usesAppKitAccessibility = false
     public var hostAccessibilityChildren: ((() -> [Any]?) -> [Any]?)?, hostAccessibilityParent: ((() -> Any?) -> Any?)?, hostAccessibilityIsElement: (() -> Bool)?
-    public var hostAccessibilityHitTest: ((NSPoint, () -> Any?) -> Any?)?, accessibilityHitFallback: ((NSPoint) -> Any?)?
+    public var accessibilityHitFallback: ((NSPoint) -> Any?)?
 
     public override func layout() { super.layout(); rustPage?.flushPendingSync(); onHostLayout?() }
     public override func hitTest(_ point: NSPoint) -> NSView? { let route = { self.routedHit(point) { super.hitTest(point) }?.appKitView }; return hostHitTest.map { $0(point, route) } ?? route() }
@@ -967,7 +962,7 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         liveResize.begin()
         renderer.liveResizing = true
         layoutEngine.visibleResizeOnly = true
-        layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.createMargin)
+        layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.renderMargins.create)
         textSystem.setLiveResizing(true)
         notifyLiveResize(true)
     }
@@ -1001,7 +996,7 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         let isLive = isLiveResizing
         if isLive {
             layoutEngine.visibleResizeOnly = true
-            layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.createMargin)
+            layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.renderMargins.create)
         }
         switch liveResize.resizeWidth(from: previous.width, to: newSize.width, isLive: isLive, keepsLayout: keepsLayoutOnResize) {
         case .none: break
@@ -2256,6 +2251,8 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
     }
 
     public override func rightMouseDown(with event: NSEvent) {
+        let suppressed = suppressDirectInputIfNeeded(event)
+        defer { suppressed?.endSuppressingDirectInput() }
         releasePointerLock()
         let point = convert(event.locationInWindow, from: nil)
         if onHostSecondaryPointer?(event, point) == true { return }
@@ -2378,6 +2375,8 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
     }
 
     public override func mouseDown(with event: NSEvent) {
+        let suppressed = suppressDirectInputIfNeeded(event)
+        defer { suppressed?.endSuppressingDirectInput() }
         if scenePress {
             scenePress = false
             _ = rustPage?.scenePointer(8, .zero)
@@ -2608,6 +2607,8 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
     }
 
     public override func mouseUp(with event: NSEvent) {
+        let suppressed = suppressDirectInputIfNeeded(event)
+        defer { suppressed?.endSuppressingDirectInput() }
         if let pluginPress { self.pluginPress = nil; _ = pluginPress.mouseUp(self, at: convert(event.locationInWindow, from: nil)); return }
         let pageInput = rustDeferredLayout || rustPress
         if pageInput, hostTakesPagePointer(event) { return }
@@ -2727,7 +2728,10 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         if !gestureMagnify(event, at: convert(event.locationInWindow, from: nil)), onHostMagnify?(event) != true { super.magnify(with: event) }
     }
 
-    public func routeGameKey(_ event: NSEvent, down: Bool) {
+    public func routeGameKey(_ event: LoomInputEvent, down: Bool) {
+        guard let event = event as? NSEvent else { return }
+        let suppressed = suppressDirectInputIfNeeded(event)
+        defer { suppressed?.endSuppressingDirectInput() }
         guard !down || allowsKeys else { return }
         if down, event.keyCode == 53 { releasePointerLock() }
         if pluginOrSceneKey(event, down: down) { return }
@@ -2740,6 +2744,8 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
     public override func keyUp(with event: NSEvent) { if !pluginOrSceneKey(event, down: false) { super.keyUp(with: event) } }
 
     public override func keyDown(with event: NSEvent) {
+        let suppressed = suppressDirectInputIfNeeded(event)
+        defer { suppressed?.endSuppressingDirectInput() }
         guard allowsKeys else { return }
         if event.keyCode == 53, rustPress { return cancelPressForReorder() }
         if documentTextInput != nil { return super.keyDown(with: event) }
@@ -2801,19 +2807,19 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         return step.consumed
     }
 
-    private func strip(taking event: NSEvent, at p: CGPoint) -> Element? {
+    private func strip(taking event: NSEvent, at p: CGPoint) -> (Element, CGFloat)? {
         guard runtime.document.has(.hscroll), let page = rustPage, page.isLive, let turn = page.stripTurn(event, at: p, replayed: event === replayingWheel) else { return nil }
         if turn.reset { releasedStripEvents = turn.release ? bufferedStripEvents : [] }
         if turn.clear { bufferedStripEvents.removeAll() }
         if turn.hold { bufferedStripEvents.append(event) }
-        return turn.strip
+        return turn.move
     }
 
     private func scrollWheelPastSegments(_ event: NSEvent, at p: CGPoint) {
-        if let strip = strip(taking: event, at: p) {
+        if let (strip, distance) = strip(taking: event, at: p) {
             guard shouldScroll?(event) ?? true, !stretchStrip(strip, with: event) else { return }
             let previous = strip.scrollPosition
-            scroll(strip, byX: LoomLayerScrolling.wheelDistance(event, strip: strip))
+            scroll(strip, byX: distance)
             if strip.scrollPosition != previous { refreshHover(scrolled: strip) }
             return
         }
@@ -2880,13 +2886,7 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
     var inactivePaused = false
     var pressedGlass: [ObjectIdentifier: LoomPressedGlass] = [:]
     var inactivePausedLayers: NSHashTable<CALayer> { renderer.pausedLayers }
-    public var renderMargins: (create: CGFloat, keep: CGFloat) {
-        get { (renderer.createMargin, renderer.keepMargin) }
-        set {
-            renderer.createMargin = newValue.create
-            renderer.keepMargin = max(newValue.create, newValue.keep)
-        }
-    }
+    public var renderMargins: (create: CGFloat, keep: CGFloat) { get { renderer.renderMargins } set { renderer.renderMargins = newValue } }
     public var lazyRefill: CGFloat = 1
     public var lazyKeep: CGFloat = 4
     public var fadesOffscreenListMoves = false
@@ -3004,7 +3004,7 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
     }
 
     func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
-        if s.kind == .hscroll { s.scrollOffset.x = y } else { s.settleScroll(at: y) }
+        s.settleScroll(at: y)
         if updating || isApplyingScroll, natives.isEmpty, let page = anchoringPage, page.isScrolling(s), page.deferRowReport(s) { return }
         reportScroll(s, now: false)
     }
@@ -3023,10 +3023,6 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
     public func scroll(_ e: Element, byX dx: CGFloat) {
         if e === stretchedStrip { endStripStretch() }
         moveScroll(e, by: dx)
-    }
-
-    func navigateScroll(_ e: Element, by dy: CGFloat) {
-        moveScroll(e, by: dy)
     }
 
     func moveScroll(_ e: Element, by dy: CGFloat) {
@@ -3081,8 +3077,10 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
 
     func applyPlaybackActive(_ active: Bool) {
         if active { content.resumeAnimations() } else { content.pauseAnimations() }
-        refreshParticlePlayback()
+        refreshInlinePlayback()
         frameClock?.refresh()
+        runtime.stepFollower?.willStep()
+        if active { LoomShaderTicker.shared.wake() }
     }
 
     public var acceptsFocus = true
@@ -3210,14 +3208,10 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         } else {
             frameClock?.reattach(); refreshInlinePlayback()
         }
+        runtime.stepFollower?.willStep()
         notifyWindowAttachment()
         observeVisibleRect()
     }
-
-    public override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); if window != nil { observeVisibleRect() } }
-
-    @available(macOS 10.14, *)
-    public override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); onHostAppearanceChange?() }
 
     public override func viewDidHide() {
         super.viewDidHide()
@@ -3229,6 +3223,7 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
         releasePointerLock()
         frameClock?.refresh()
         refreshInlinePlayback()
+        runtime.stepFollower?.willStep()
     }
 
     public override func viewDidUnhide() {
@@ -3243,6 +3238,8 @@ public final class LoomView: LoomPageHostView, LoomRuntimeDelegate, NSTextFieldD
                 rustPage?.flushPendingSync()
             }
             refreshInlinePlayback()
+            runtime.stepFollower?.willStep()
+            LoomShaderTicker.shared.wake()
         }
     }
 

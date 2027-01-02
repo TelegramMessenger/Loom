@@ -252,7 +252,7 @@ extension LoomPageLayers {
         emitter.removeAnimation(forKey: Self.burstKey)
         emitter.birthRate = emitter.playing && seconds == nil ? 1 : 0
         guard emitter.playing, let seconds else { return }
-        if effectBudget != nil, !emitterGate.take((hostView as? LoomView)?.userActions ?? 0) { return }
+        if effectBudget != nil, !emitterGate.take((hostView as? any LoomPageView)?.runtime.userActions ?? 0) { return }
         let a = CABasicAnimation("birthRate", from: 1, to: 1, seconds: seconds)
         emitter.add(a, forKey: Self.burstKey)
     }
@@ -1318,20 +1318,19 @@ final class TextLayer: LoomLayer {
             }
             return
         }
-        var carried: CGFloat = 0
-        if let current = pathLetters, !current.matches(box, color, bounds.size, contentsScale) || !current.builtFor(spec) || current.moves == TextLayer.reducesMotion() {
-            carried = current.travelled(spec) ?? 0
-            pathLetters = nil
-            current.remove()
+        let animate = !TextLayer.reducesMotion()
+        if let current = pathLetters, current.matches(box, color, bounds.size, contentsScale), current.builtFor(spec), current.moves == animate {
+            current.place(spec, bounds: bounds)
+            return
         }
-        if pathLetters == nil {
-            guard let made = TextPathLetters(box: box, spec: spec, color: color, bounds: bounds, scale: contentsScale, inset: inset, align: align, space: rasterSpace) else { return }
-            LoomLayerTransaction.begin(animated: false)
-            addSublayer(made.container)
-            LoomLayerTransaction.commit()
-            pathLetters = made
-        }
-        pathLetters?.place(spec, bounds: bounds, animate: !TextLayer.reducesMotion(), carried: carried)
+        let carried = pathLetters?.travelled(spec) ?? 0
+        pathLetters?.remove()
+        pathLetters = TextPathLetters(box: box, spec: spec, color: color, bounds: bounds, scale: contentsScale, inset: inset, align: align,
+                                      space: rasterSpace, host: self, animate: animate, carried: carried)
+        guard let pathLetters else { return }
+        LoomLayerTransaction.begin(animated: false)
+        addSublayer(pathLetters.container)
+        LoomLayerTransaction.commit()
     }
 
     private func dropStream() {
