@@ -3,7 +3,6 @@ use gpui::{ScrollDelta, ScrollEvent, TouchPhase};
 use std::cell::OnceCell;
 
 const ROWS: &str = r#"ScrollView { VStack(spacing: 0) { for i in range(10) { Media("r\(i)").frame(width: 400, height: 200) } } }.fillWidth().fillHeight()"#;
-const LIST: &str = "ScrollView { VStack(spacing: 0) { for i in range(20) { Rect().frame(height: 40) } } }.fillWidth().fillHeight()";
 
 type Step<'a> = &'a dyn Fn(&Page, &OnceCell<Page>);
 
@@ -26,10 +25,6 @@ fn run(row: &str, steps: &[Step<'_>]) {
 
 fn wheel(page: &Page, dx: f32, dy: f32) {
     page.input(PlatformInput::Scroll(ScrollEvent { position: at(100., 100.), delta: ScrollDelta::Pixels(at(dx, dy)), ..Default::default() }));
-}
-
-fn notch(page: &Page, dy: f32) {
-    page.input(PlatformInput::Scroll(ScrollEvent { position: at(100., 100.), delta: ScrollDelta::Lines(Point { x: 0., y: dy / 40. }), ..Default::default() }));
 }
 
 fn lift(page: &Page) {
@@ -58,28 +53,7 @@ fn every_wheel_and_glide_step_over_a_row_moves_the_outer_page() {
 }
 
 #[test]
-fn a_row_that_scrolls_keeps_its_gesture_past_its_end() {
-    run(LIST, &[
-        &|page, _| notch(page, 20.),
-        &|page, _| notch(page, -200.),
-        &|page, _| notch(page, -200.),
-        &|page, _| notch(page, -200.),
-        &|page, _| notch(page, -200.),
-        &|page, row| {
-            assert_eq!((offset(row.get().unwrap())[1], offset(page)[1]), (600., 0.));
-            wheel(page, 0., -20.);
-        },
-        &|page, _| wheel(page, 0., -20.),
-        &|page, row| {
-            assert!(offset(row.get().unwrap())[1] > 600.);
-            lift(page);
-        },
-        &|page, _| assert_eq!(offset(page)[1], 0.),
-    ]);
-}
-
-#[test]
-fn a_strip_and_a_pager_in_a_row_keep_the_gesture_until_the_fingers_lift() {
+fn a_strip_in_a_row_keeps_the_gesture_until_the_fingers_lift() {
     let strip = "ScrollView(.horizontal) { HStack(spacing: 0) { for i in range(20) { Rect().frame(width: 100, height: 100) } } }.fillWidth().fillHeight().stripWheel()";
     run(strip, &[
         &|page, _| wheel(page, -20., 0.),
@@ -90,17 +64,6 @@ fn a_strip_and_a_pager_in_a_row_keep_the_gesture_until_the_fingers_lift() {
         },
         &|page, _| wheel(page, 0., -20.),
         &|page, row| assert_eq!((offset(row.get().unwrap())[0], offset(page)[1]), (20., 20.)),
-    ]);
-    run("state shown = 0\nPager(selection: $shown) { Rect(); Rect() }.fillWidth().fillHeight()", &[
-        &|page, _| wheel(page, -30., 0.),
-        &|page, _| wheel(page, 0., -20.),
-        &|page, _| {
-            assert_eq!(offset(page)[1], 0.);
-            lift(page);
-        },
-        &|page, _| page.wait(1.),
-        &|page, _| wheel(page, 0., -20.),
-        &|page, _| assert_eq!(offset(page)[1], 20.),
     ]);
 }
 

@@ -29,7 +29,7 @@ fn a_delay_starts_at_the_call_and_not_at_the_last_frame_before_a_rest() {
 fn a_delay_set_before_the_first_frame_counts_from_it_and_a_cancelled_timer_stays_quiet() {
     let outer = r#"
         state ticks = ""
-        on run { ticks = every(1) { emit("cancelled") }; after(1) { emit("outer") }; cancel(ticks) }
+        on run { ticks = every(1) { emit("cancelled") }; after(1) { emit("outer") }; ticks.cancel() }
         Media("one").fillWidth().fillHeight()
     "#;
     let inner = r#"on run { after(1) { emit("inner") } } Rect().fillWidth().fillHeight()"#;
