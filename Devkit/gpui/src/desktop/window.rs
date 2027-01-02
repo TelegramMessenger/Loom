@@ -116,6 +116,8 @@ thread_local! {
     #[cfg(test)]
     static GLIDES_AFTER_LIFT: Cell<Option<bool>> = const { Cell::new(None) };
     #[cfg(test)]
+    static ENDS_SCROLL_AT_REST: Cell<Option<bool>> = const { Cell::new(None) };
+    #[cfg(test)]
     static TEST_TIME: Cell<Option<f64>> = const { Cell::new(None) };
     #[cfg(test)]
     static TEST_COVERED: Cell<Option<Pixels>> = const { Cell::new(None) };
@@ -1552,6 +1554,7 @@ pub fn forget() {
     TRACKPAD_FLING.take();
     #[cfg(test)]
     GLIDES_AFTER_LIFT.set(None);
+    ENDS_SCROLL_AT_REST.set(None);
     #[cfg(test)]
     KEYBOARD_REQUESTS.set(0);
     GLIDE_GENERATION.set(GLIDE_GENERATION.get().wrapping_add(1));
@@ -2252,6 +2255,19 @@ fn glides_after_lift() -> bool {
         return enabled;
     }
     cfg!(target_os = "linux")
+}
+
+pub(super) fn ends_scroll_at_rest() -> bool {
+    #[cfg(test)]
+    if let Some(enabled) = ENDS_SCROLL_AT_REST.get() {
+        return enabled;
+    }
+    !cfg!(target_os = "linux")
+}
+
+#[cfg(test)]
+pub(super) fn end_scroll_at_rest(enabled: bool) {
+    ENDS_SCROLL_AT_REST.set(Some(enabled));
 }
 
 pub(super) fn stop_fling(keeping_samples: bool) -> bool {
