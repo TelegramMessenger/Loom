@@ -1190,3 +1190,32 @@ fn a_page_hears_its_players_in_order_and_once() {
     assert_eq!((hear(), heard()), (Some(0), written(List(&told))));
     crate::media_played(0, media, Failed);
 }
+
+#[test]
+fn a_queued_player_event_stays_with_its_row_when_an_earlier_row_goes_away() {
+    use loom_motion::MediaEvent::{Ended, Loaded};
+    let mut app = App::open(r#"
+        state heard = []
+        state items = ["a", "b", "c"]
+        VStack { for item in items key item {
+            Media("gif:" + item).frame(width: 20, height: 20).onChange { heard = heard + [[item, newValue.event]] }
+        } }
+    "#, [100., 100.], 0, 17);
+    let players = crate::with_page_snapshot(app.id, |s| s.session.instances().iter().enumerate()
+        .filter(|(_, i)| i.kind == loom_runtime::layout::tree::Kind::Media as u8)
+        .map(|(at, _)| at as u32).collect::<Vec<_>>()).unwrap();
+    assert_eq!(players.len(), 3);
+    crate::media_played(app.id, players[0], Ended { frame: 2 });
+    crate::media_played(app.id, players[1], Loaded { frames: 4 });
+    app.event(&[Int(0), Int(1), List(&[Text("b"), Text("c")])]);
+    app.draw(1.1);
+    let hear = |time| app.advance(&[Text("send"), Double(time), List(&[Int(14)]), Bool(false)]).last().copied();
+    assert_eq!(hear(1.1), Some(1));
+    let expected = written(List(&[List(&[Text("b"), Text("load")])]));
+    assert_eq!(app.advance(&[Text("read"), Int(0)]), expected);
+    assert_eq!(hear(1.1), Some(0));
+    crate::media_played(app.id, players[0], Ended { frame: 3 });
+    app.event(&[Int(0), Int(1), List(&[Text("c")])]);
+    assert_eq!(hear(1.2), Some(0));
+    assert_eq!(app.advance(&[Text("read"), Int(0)]), expected);
+}
