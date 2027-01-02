@@ -3,6 +3,7 @@ use crate::{
     pointer::surface,
 };
 use loom_runtime::{
+    access::{Allowed, ToldRole},
     controls::{Point, batch::Input as Touch},
     page::{AccessAction, Scroll},
     session::Input,
@@ -302,8 +303,10 @@ fn a_jump_updates_the_pinned_button_and_its_action() {
         let buttons: Vec<_> = screen.spoken_rows().into_iter().filter(|row| row.label.starts_with("Section ") && row.frame.y == 0.).collect();
         assert_eq!(buttons.len(), 1);
         let button = &buttons[0];
+        assert_eq!(button.role, ToldRole::Button);
         assert_eq!(button.label, format!("Section {id}"));
         assert_eq!([button.frame.x, button.frame.y, button.frame.width, button.frame.height], [0., 0., 200., 40.]);
+        assert!(button.allowed.has(Allowed::PRESS));
         screen.take();
         let control = screen.page.session().instances()[button.instance as usize].identity;
         assert!(screen.act_on(control, AccessAction::Press));
