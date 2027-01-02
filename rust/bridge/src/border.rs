@@ -3439,8 +3439,12 @@ fn code_text<R>(text: *const u8, length: usize, failed: R, work: impl FnOnce(&st
 }
 
 control_calls! {
-    fn loom_document_validate(input:*const u8,len:usize,limits:loom_runtime::binary::ReadLimits,vectors:LoomVectorLimits,names:bool) -> crate::page::document::tables::Read = crate::page::document::tables::INVALID,
-        lend(input,len,|data|data.map_or(crate::page::document::tables::INVALID,|d|crate::page::document::tables::validate(d,limits,vectors,names)));
+    fn loom_document_validate(input:*const u8,len:usize,limits:loom_runtime::binary::ReadLimits,vectors:LoomVectorLimits,names:bool,edits:*const u8,edits_len:usize) -> crate::page::document::tables::Read = crate::page::document::tables::INVALID,
+        lend(input,len,|data|lend(readable_empty(edits,edits_len),edits_len,|edits|match (data,edits) {
+            (Some(data),Some([])) => crate::page::document::tables::validate(data,limits,vectors,names),
+            (Some(data),Some(edits)) => crate::page::document::tables::edited(data,limits,vectors,edits),
+            _ => crate::page::document::tables::INVALID,
+        }));
     fn loom_list_merge(matched:*mut isize,count:usize,removed:*mut isize,old:usize) -> usize = 0, {
         if overlaps(matched,count,removed,old) { return 0; }
         lend_written(matched,count,|m|lend_written(removed,old,|r|Some(crate::page::merge::merge(m?,r?)))).unwrap_or_default()
@@ -3670,14 +3674,6 @@ mod text_checking {
         assert_eq!(loom_typing_caret(10, [0, 3, 5, 10, 2, 9].as_ptr(), 2, 99, 0, 0), 19);
         assert!(crate::free(editor));
     }
-}
-
-#[unsafe(no_mangle)]
-extern "C" fn loom_menu_size(width: f64, height: f64, min: f64, max: f64, screen_width: f64, screen_height: f64, limits: *const f64, count: usize) -> menu::Dimensions {
-    guard(menu::Dimensions::default(), || {
-        if count > 200_000 { return menu::Dimensions::default(); }
-        lend(limits, count, |data| menu::size(width, height, min, max, screen_width, screen_height, data.unwrap_or_default()))
-    })
 }
 
 mod menu_exports {
@@ -4017,7 +4013,10 @@ numbers!(ControlRect DustWord);
 use loom_motion::menu as placement;
 
 control_calls! {
-    fn loom_menu_place(place:placement::Place) -> placement::Placed = placement::Placed::default(), place.placed();
+    fn loom_menu_place(place: placement::Place, min: f64, max: f64, screen_width: f64, screen_height: f64, overlay: bool, limits: *const f64, count: usize) -> placement::Placed = placement::Placed::default(), {
+        if count > 200_000 { return placement::Placed::default(); }
+        lend(limits, count, |data| menu::place(place, min, max, screen_width, screen_height, overlay, data.unwrap_or_default()))
+    };
 }
 
 control_calls! {

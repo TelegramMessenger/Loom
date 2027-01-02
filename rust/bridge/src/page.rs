@@ -368,7 +368,7 @@ pub fn media_played(id: u64, instance: u32, event: loom_motion::MediaEvent) {
 }
 
 pub use pointer::{window_finger, window_pointer, window_scroll};
-pub use holder::{Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, holds_slot, inner_slots, place_spoken, scroll_places};
+pub use holder::{Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, holds_slot, inner_slots, keeps_wheel, place_spoken, scroll_places};
 
 type PageHandle = Mutex<Option<Box<LivePage>>>;
 
@@ -1864,6 +1864,10 @@ pub(crate) fn open_with_facts(
                     [mode @ .., Input::Text("elementLimit"), limit] => (mode, Some(integer::<usize>(*limit)?)),
                     _ => (mode, None),
                 };
+                let (mode, still) = match mode {
+                    [mode @ .., Input::Text("still")] => (mode, true),
+                    _ => (mode, false),
+                };
                 let (mode, fonts) = match mode {
                     [mode @ .., Input::Text("fonts"), fonts] => (mode, *fonts),
                     _ => (mode, Input::Null),
@@ -1949,7 +1953,7 @@ pub(crate) fn open_with_facts(
                     asker.ask_into(kind, req, buf)
                 };
                 let mut env = input::appearance(library.environment(), colors)?;
-                env.eager_rows = eager;
+                (env.eager_rows, env.still) = (eager, still);
                 if rules == Some("overlay") { env.root_without = OVER_A_WINDOW; }
                 if let Some(limit) = limit { env = env.with_element_limit(limit)?; }
                 if let Some(scope) = scope { env = env.with_document_scope((*scope).clone()); }

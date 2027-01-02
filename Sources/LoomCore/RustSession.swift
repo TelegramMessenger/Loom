@@ -229,7 +229,7 @@ public final class LoomRustSession {
     public private(set) var diagnostics = LoomDiagnostics.current
     #endif
     public private(set) var hasPagers = false, declinesFocus = false, hasLoadMore = false, hasGeometryBindings = false
-    public private(set) var hasSwallowsScroll = false, hasDragThresholds = false, hasBusy = false
+    public private(set) var hasDragThresholds = false, hasBusy = false
     package private(set) var hasTransitions = false
     public private(set) var busyGeneration = 0
     public private(set) var changeCount = 0
@@ -1280,7 +1280,6 @@ public final class LoomRustSession {
         func has(_ bit: Int) -> Bool { facts & UInt32(bit) != 0 }
         (hasWatches, hasPagers, declinesFocus) = (has(LOOM_FACT_WATCHES_CHANGES), has(LOOM_FACT_PAGES), has(LOOM_FACT_DECLINES_FOCUS))
         (hasLoadMore, hasGeometryBindings) = (has(LOOM_FACT_LOADS_MORE), has(LOOM_FACT_BINDS_GEOMETRY))
-        hasSwallowsScroll = has(LOOM_FACT_SWALLOWS_SCROLL)
         (hasDragThresholds, hasBusy) = (has(LOOM_FACT_HAS_DRAG_THRESHOLDS), has(LOOM_FACT_BUSY))
         hasTransitions = has(LOOM_FACT_HAS_TRANSITIONS)
         guard opening != .borrowed else { return }
@@ -1326,8 +1325,7 @@ public final class LoomRustSession {
 
     private func open(_ settings: Value?, _ initialState: [String: Value], scope: LoomBridgeObject?, reopening: Bool = false, isScoped: Bool = true, replacing old: LoomBridgeObject? = nil) -> Bool {
         Self.lock.withLock { Self.hosts[id] = Host(session: self) }
-        let bytes = settings != nil ? document.memoized("offscreenBytes") { [UInt8](document.withoutBehaviour().encoded()) }
-            : (trust == .app ? document.bundledBytes : nil) ?? [UInt8](document.encoded())
+        let bytes = document.page, still = settings != nil
         let settings = settings ?? Self.initialSurface
         let initial = runtime?.openingSlots.enumerated().map { slot, value -> Value in
             if let count = Self.streamedRows(value) { return .list([.int(slot), .null, .int(count)]) }
@@ -1343,6 +1341,7 @@ public final class LoomRustSession {
             stats.fontTables &+= 1
             mode += [.string("fonts"), fonts.table]
         }
+        if still { mode.append(.string("still")) }
         if maximumElements < LoomRuntimeLimits.elements, trust < .app || opening == .direct { mode += [.string("elementLimit"), .int(maximumElements)] }
         if !lazyAllowed { mode.append(.string("eagerRows")) }
         if let id = scope.map({ Value.int(Int(truncatingIfNeeded: $0.id)) }) {

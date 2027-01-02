@@ -34,6 +34,7 @@ const COPIED: u8 = 2;
 const RETURNED: u8 = 16;
 const HOVER_CHANGED: u8 = 1;
 const HOVERED_VIEW_LEFT: u8 = 4;
+const KEEPS_CURSOR: u8 = 2;
 
 fn offered_text(reply: &[u8]) -> Option<String> {
     let mut reader = Reader(reply.strip_prefix(b"LPU1")?);
@@ -137,9 +138,11 @@ pub(super) struct Hands {
     before_press: RefCell<Option<String>>,
     session: Cell<u32>,
     pub(super) types: Cell<bool>,
+    led: Cell<Option<InstanceId>>,
     pub(super) pinched: Cell<[Option<u64>; 2]>,
     pub(super) stand: Cell<Option<Stand>>,
     cursor: Cell<Option<u32>>,
+    chosen: Cell<Option<u32>>,
     shown: RefCell<String>,
     drawn: RefCell<(String, [u32; 4])>,
 }
@@ -150,7 +153,7 @@ impl Hands {
     }
 
     pub(super) fn cursor(&self) -> Option<u32> {
-        self.cursor.get()
+        self.chosen.get().or(self.cursor.get())
     }
 
     pub(super) fn editor(&self) -> Option<Editor> {
@@ -313,6 +316,10 @@ impl Page {
         if self.is_alone() {
             return (Some(self.clone()), false);
         }
+        let mine = self.focused();
+        if self.0.hands.led.replace(mine) != mine && mine.is_some() {
+            self.tree().iter().filter(|page| !Rc::ptr_eq(&page.0, &self.0)).for_each(Self::rest_own);
+        }
         let typist = self.typist();
         self.place_inner();
         let mut is_moved = false;
@@ -420,7 +427,10 @@ impl Page {
                 return self.show_field(true);
             }
             let cursor = look.get(1..).and_then(|look| Reader(look).count()).filter(|&cursor| cursor != NONE);
+            let keeps_own = look.first().is_some_and(|look| look & KEEPS_CURSOR != 0);
+            let chosen = self.0.host.cursor.get().filter(|_| !keeps_own && self.0.host.place.get() == at);
             hands.cursor.set(cursor);
+            hands.chosen.set(chosen);
         }
         self.show_field(true);
     }
@@ -455,7 +465,7 @@ impl Page {
     }
 
     fn turn(&self, at: [f64; 2], modifiers: u32, rows: &[Input<'_>]) -> bool {
-        let rests = [Input::List(&[Input::Int(control::HOST_BOUNCES), Input::Bool(!self.0.is_inner)]), Input::List(&[Input::Int(control::HOST_RESTS), Input::Bool(false)])];
+        let rests = [Input::List(&[Input::Int(control::HOST_BOUNCES), Input::Bool(true)]), Input::List(&[Input::Int(control::HOST_RESTS), Input::Bool(false)])];
         let reply = self.give(at, flags(modifiers), None, &[&rests[..], rows].concat());
         let is_consumed = reply.is_some_and(|reply| reply[4] & CONSUMED != 0);
         self.0.hands.turns.set(is_consumed);
@@ -507,7 +517,9 @@ impl Page {
             gave_own |= offer.page == self.0.id;
             let places = loom_bridge::scroll_places(page.0.id, offer.at);
             let is_swept_over = roll == Roll::Notch && offer.page != self.0.id && self.0.hands.is_swept.get() && page.0.hands.sweeps.get();
-            if give(&page, [offer.at.x, offer.at.y]) | (loom_bridge::scroll_places(page.0.id, offer.at) != places) || is_swept_over {
+            let keeps = matches!(roll, Roll::Notch | Roll::Finger) && offer.page != self.0.id
+                && loom_bridge::keeps_wheel(page.0.id, offer.at, by[0].abs() > by[1].abs());
+            if give(&page, [offer.at.x, offer.at.y]) | (loom_bridge::scroll_places(page.0.id, offer.at) != places) || is_swept_over || keeps {
                 self.0.holder.borrow_mut().took(offer.page);
                 is_consumed = true;
                 if roll != Roll::Lift {
@@ -753,6 +765,7 @@ impl Page {
 
     fn leave(&self, at: Option<[f64; 2]>) {
         self.0.hands.pointer.set(None);
+        self.0.hands.chosen.set(None);
         let from = at.map(point);
         let exit = [Input::Int(control::HOVER), Input::Null];
         let exit = from.map_or_else(|| exit.to_vec(), |from| [&exit[..], &from].concat());
@@ -804,7 +817,7 @@ impl Page {
                 self.publish();
                 self.offer_selection(hands.before_press.take(), clicks > 1 || is_shifted);
             }
-            (1, 2) if cfg!(target_os = "linux") => self.paste_selection_at(at),
+            (1, 2) if cfg!(target_os = "linux") => self.paste_selection_at(at, self),
             (3, _) => self.leave(None),
             (4, _) => {
                 if let Some(at) = hands.pointer.get().filter(|_| self.is_right_dragged()) {

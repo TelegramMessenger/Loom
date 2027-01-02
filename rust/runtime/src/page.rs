@@ -657,7 +657,9 @@ impl<'doc> Page<'doc> {
         host: &mut (impl TextHost + AccessHost),
     ) -> std::result::Result<Box<Self>, OpenError> {
         catch_unwind(AssertUnwindSafe(|| {
-            let document = crate::document::cached(bytes, trust, config.only_rules, environment.root_without).map_err(OpenError::Decode)?;
+            use crate::document::Part;
+            let part = if config.only_rules { Part::Rules } else if environment.still { Part::Still } else { Part::Whole };
+            let document = crate::document::cached(bytes, trust, part, environment.root_without).map_err(OpenError::Decode)?;
             let session = if trust == Trust::App {
                 Session::create(
                     document,
@@ -1593,6 +1595,13 @@ impl<'doc> Page<'doc> {
         Ok(())
     }
 
+    pub fn release_row(&mut self, name: &str) {
+        if self.layout.holds_rows()
+            && let Some(scroll) = self.scroll_instance(Some(name)).and_then(|instance| self.layout.element(instance as usize)) {
+            self.layout.release_row(scroll);
+        }
+    }
+
     pub fn host_load_more(&mut self) -> Result<Vec<String>> {
         self.layout.track_more_requests(&self.session)?;
         Ok(self.layout.take_more_requests())
@@ -1718,7 +1727,7 @@ impl<'doc> Page<'doc> {
             self.layout.catch_keyed(scroll);
         } else {
             self.navigation.cancel(id);
-            self.layout.cancel_scroll(scroll);
+            self.layout.stop_and_release(scroll);
             if let Some(interaction) = &mut self.interaction { interaction.controls.stop_fling(id); }
         }
         Some(())
@@ -1804,11 +1813,13 @@ impl<'doc> Page<'doc> {
         };
         let answer = self.navigation.request(order, row);
         if !answer.ignore
-            && !answer.join
             && let Some(scroll) = self.layout.live(InstanceId(order.owner))
         {
-            self.layout.cancel_scroll(scroll);
-            if let Some(interaction) = &mut self.interaction { interaction.controls.stop_fling(InstanceId(order.owner)); }
+            self.layout.release_row(scroll);
+            if !answer.join {
+                self.layout.cancel_scroll(scroll);
+                if let Some(interaction) = &mut self.interaction { interaction.controls.stop_fling(InstanceId(order.owner)); }
+            }
         }
         answer
     }
@@ -2748,20 +2759,24 @@ impl<'doc> Page<'doc> {
         {
             return Err(Error::InvalidReference);
         }
-        if self.layout.has_keyed_flight() {
+        if self.layout.has_keyed_flight() || self.navigation.is_moving() {
             for input in inputs {
                 use crate::controls::batch::Input;
+                use crate::controls::wheel::Phase;
                 if let Input::Wheel {
                     point,
                     dx,
                     dy,
-                    momentum: crate::controls::wheel::Phase::None,
+                    phase, momentum: Phase::None,
                     ..
                 } = input.event
-                    && dy.abs() > dx.abs()
+                    && (dy.abs() > dx.abs() || dx == 0. && dy == 0. && matches!(phase, Phase::MayBegin | Phase::Began))
                     && let Some(instance) = self.wheel_hit(Some(point), false, false, None)?
                     && let Some(e) = self.layout.element(instance as usize)
                 {
+                    if matches!(phase, Phase::MayBegin | Phase::Began) {
+                        self.navigation.cancel(self.layout.identity(e));
+                    }
                     self.layout.catch_keyed(e);
                 }
                 if let Input::Press { point } | Input::ClickPress { point, .. } = input.event {
@@ -4034,6 +4049,12 @@ impl<'doc> Page<'doc> {
         Ok((look, tip))
     }
 
+    pub fn cover_hover(&mut self, slot: Option<InstanceId>) {
+        if let Some(state) = &mut self.interaction {
+            state.controls.covered = slot;
+        }
+    }
+
     pub fn hears_pointer(&self, point: Point) -> bool {
         self.layout.hears_pointer([point.x, point.y], self.display.drawing())
     }
@@ -4774,6 +4795,16 @@ impl<'doc> Page<'doc> {
             .interaction
             .as_ref()
             .and_then(|state| state.view.selectable_for_identity(id)))
+    }
+
+    pub fn text_is_covered(&mut self, point: Point, instance: u32) -> Result<bool> {
+        self.sync_controls()?;
+        let scene = self.interaction.as_mut().and_then(|state| state.view.scene()).ok_or(Error::PageFault)?;
+        let hit = crate::controls::hit::HitWalk::default().first(&scene.tree, scene.root, point, |hit| {
+            let target = &scene.targets[hit.instance as usize];
+            hit.instance == instance || target.takes_text && !target.is_text
+        });
+        Ok(hit.is_some_and(|hit| hit.instance != instance))
     }
 
     pub fn selectable_text_at(
@@ -6447,7 +6478,7 @@ impl<'doc> Page<'doc> {
                             .element(instance as usize)
                             .ok_or(Error::InvalidReference)?;
                         self.navigation.cancel(self.layout.identity(e));
-                        self.layout.cancel_scroll(e);
+                        self.layout.stop_and_release(e);
                         self.slides.stop(self.layout.identity(e));
                         changed = true;
                     }
