@@ -166,3 +166,31 @@ fn a_view_with_a_name_of_its_own_becomes_the_kind_it_stands_for() {
     assert_eq!(refusal("LazyGrid(.horizontal, columns: 2) { Text(\"a\") }"), "LazyGrid needs columns: or minCellWidth:");
     assert_eq!(refusal("LazyVGrid { Text(\"a\") }"), "LazyVGrid needs columns: or minCellWidth:");
 }
+
+#[test]
+fn horizontal_scroll_stores_the_reveal_target_as_text() {
+    let doc = compile(r#"ScrollView(.horizontal, reveal: "a") { Text("x") }"#);
+    let node = &doc.nodes[doc.root as usize];
+    assert_eq!(node.kind, NodeKind::Hscroll);
+    assert_eq!(node.prop(Text), Some(&PropValue::Constant("a".into())));
+    assert_eq!(compile(r#"ScrollView(axis: "horizontal") { Text("x") }"#).nodes.last().unwrap().kind, NodeKind::Hscroll);
+    assert_eq!(compile(r#"ScrollView(.vertical) { Text("x") }"#).nodes.last().unwrap().kind, NodeKind::Scroll);
+    refusal(r#"ScrollView(reveal: "a") { Text("x") }"#);
+    refusal(r#"ScrollView(.diagonal) { Text("x") }"#);
+}
+
+#[test]
+fn list_modifiers_reject_unknown_labels_and_wrong_targets() {
+    for source in [
+        r#"ScrollView { VStack {}.loadMore(direction: "start") }"#,
+        r#"Text("a").onMove { emit("m", from, to) }"#,
+        r#"for x in range(3) { Text("a") }.onTap { emit("t") }"#,
+    ] {
+        assert!(!refusal(source).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn keyframes_reject_a_bezier_with_only_two_coordinates() {
+    assert!(!refusal("Rect().keyframes(x: [0, 1], curve: cubicBezier(1, 2))").is_empty());
+}

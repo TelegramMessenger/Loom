@@ -342,14 +342,13 @@ void loom_host_redraw(uint32_t reason);
 void loom_host_drawing(void);
 void loom_host_page_fallback(const char *_Nonnull page, const char *_Nonnull reason);
 typedef enum { LoomPicturePending = 0, LoomPictureAbsent = 1, LoomPictureFailed = 2, LoomPictureReserved = 3 } LoomPictureMiss;
-typedef struct { uint32_t id; uint8_t miss; bool registered; double width, height; uint64_t ticket; bool is_template; bool has_tint; bool is_hosted; bool is_lent; uint32_t fallback_tint, fallback_end, leaving; double leaving_width, leaving_height, arrival, arrival_rate; bool animated; uint64_t source; uint32_t waiting; } LoomPageImage;
+typedef struct { uint32_t id; uint8_t miss; bool registered, borrowed, animated; double width, height; uint64_t ticket; bool is_template; bool has_tint; bool is_hosted; bool is_lent; uint32_t fallback_tint, fallback_end, leaving; double leaving_width, leaving_height, arrival, arrival_rate, scale; uint64_t source; uint32_t waiting; } LoomPageImage;
 static inline LoomPageImage loom_page_image_miss(LoomPictureMiss miss) { return (LoomPageImage){.miss = (uint8_t)miss}; }
 static inline LoomPageImage loom_page_registered(LoomPageImage image) { image.registered = true; return image; }
 static inline LoomPageImage loom_page_vector(LoomDerivedImage made, double width, double height, bool is_template, bool has_tint, uint32_t tint) {
     if (!made.id) return loom_page_image_miss(LoomPictureFailed);
     return (LoomPageImage){.id = made.id, .width = width, .height = height, .ticket = made.ticket, .is_template = is_template, .has_tint = has_tint, .fallback_tint = tint};
 }
-LoomPageImage loom_host_page_borrowed_picture(uint32_t id, double scale, bool is_template, bool hosted, bool animated, uint64_t source);
 typedef LoomPageImage (*LoomPageImageSource)(const char *_Nonnull name, const char *_Nonnull mode, double width, double height, double scale, uint32_t current, uint64_t request);
 typedef struct { double x, y, width, height, scale, r, g, b, a; } LoomPageTextImageRequest;
 typedef struct { double x, y, width, height; uint32_t handle; bool in_line, covered; } LoomPageTextImage;
@@ -618,9 +617,6 @@ bool loom_share_show(uint32_t id, uint64_t window, const char *_Nonnull text, co
                      void (*_Nonnull reply)(uint32_t id, bool shared));
 LoomNetwork loom_network_state(void);
 void loom_network_observe(void (*_Nonnull changed)(void));
-void loom_proxy_settings(uint32_t id, void (*_Nonnull found)(uint32_t id, bool detects, const char *_Nonnull script, const char *_Nonnull proxy, const char *_Nonnull bypass));
-void loom_proxy_automatic(uint32_t id, const char *_Nonnull url, bool detects, const char *_Nonnull script, void (*_Nonnull found)(uint32_t id, const char *_Nonnull proxy));
-void loom_proxy_observe(void (*_Nullable changed)(void));
 int32_t loom_capability_access(const char *_Nonnull name);
 void loom_capability_request(uint32_t id, const char *_Nonnull name, void (*_Nonnull reply)(uint32_t id, int32_t status));
 void loom_location_find(uint32_t id, uint32_t meters, void (*_Nonnull reply)(uint32_t id, LoomPlace place));
@@ -815,6 +811,9 @@ static inline bool loom_tray_publish_menu(uint32_t connection, const char *_Nonn
     return loom_tray_publish(connection, id, title, icon, tooltip, (LoomTrayEntries){entries, count}, (LoomTrayText){text, length});
 }
 void loom_tray_withdraw(uint32_t connection);
+typedef enum : uint32_t { LoomProxyDirect, LoomProxySocks, LoomProxyHTTP, LoomProxyUnavailable } __attribute__((enum_extensibility(closed))) LoomProxyRoute;
+void loom_proxy_resolve(uint32_t id, const char *_Nonnull url, void (*_Nonnull found)(uint32_t id, LoomProxyRoute route, const char *_Nonnull host, uint16_t port));
+void loom_proxy_observe(void (*_Nullable changed)(void));
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
 typedef enum : uint32_t {
@@ -884,7 +883,6 @@ void loom_portal_inhibit(const char *_Nonnull token, const char *_Nonnull reason
 void loom_portal_access_camera(uint32_t id);
 void loom_portal_network(uint32_t id);
 void loom_portal_screencast(uint32_t id);
-void loom_portal_proxies(uint32_t id, const char *_Nonnull uri);
 void loom_portal_close(const char *_Nonnull handle);
 bool loom_portal_open(const char *_Nonnull target);
 void loom_portal_reveal(const char *_Nonnull paths);

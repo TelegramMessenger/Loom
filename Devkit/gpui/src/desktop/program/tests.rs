@@ -559,6 +559,11 @@ fn a_picture_leaves_out_a_page_that_holds_a_secret() {
     assert_eq!(colors(&[&secret]), 1);
     assert_eq!(colors(&[&secret, &letter, &name]), 1);
     assert!(colors(&[&secret, &name]) > 1);
+    let (_, picture) = film(source, [200., 120.], |_, page| {
+        assert!(page.with(|page| page.write_secret_text("password", "test").unwrap()).unwrap());
+        false
+    });
+    assert!(picture.pixels().all(|pixel| pixel == picture.get_pixel(0, 0)));
 }
 
 #[test]
@@ -1154,6 +1159,7 @@ fn a_page_gives_its_pointer_to_the_inner_page_under_it() {
     assert_eq!(picture.get_pixel(50, 60).0, [0, 255, 0, 255]);
 }
 
+mod gestures;
 mod hosted_page;
 
 const TYPES: &str = r#"
@@ -1315,6 +1321,14 @@ fn read_aloud(page: &Page) -> Vec<Row> {
     let rows = screen_access::told_for_test();
     screen_access::set_active_for_test(false);
     rows.into_iter().map(|(id, part, frame, flags, texts)| Row { id, part, frame, flags, texts }).collect()
+}
+
+pub(in crate::desktop) fn spoken_in_window() -> Vec<(u64, u32, String)> {
+    read_aloud(&running().unwrap()).into_iter().map(|Row { id, part, texts: [label, ..], .. }| (id, part, label)).collect()
+}
+
+pub(in crate::desktop) fn act_in_window(id: u64, part: u32, action: u32, text: &str) {
+    running().unwrap().perform(id, part, action, f64::NAN, text);
 }
 
 fn labels(rows: &[Row]) -> Vec<&str> {

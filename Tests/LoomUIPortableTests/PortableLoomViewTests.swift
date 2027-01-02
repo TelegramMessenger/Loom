@@ -14,6 +14,14 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         var events: [String] = []
         var takesPinch = false
         var secretTexts: [String: String] = [:]
+        var hits = 0
+        var afterHit: (() -> Void)?
+
+        func hit(_ point: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
+            hits += 1
+            defer { afterHit?() }
+            return session.runtime.pageHit(point, match)
+        }
 
         func setSecretText(_ text: String?, for name: String) { secretTexts[name] = text; events.append("secret \(name)") }
         func focusInput(_ element: Element, selectAll: Bool) -> Bool { events.append("\(selectAll ? "select" : "focus") \(element.style.id)"); return true }
@@ -209,8 +217,18 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         XCTAssertEqual(view.elements(where: { !$0.style.id.isEmpty }, limit: 1).count, 1)
         XCTAssertTrue(view.hasControl(at: CGPoint(x: 5, y: 5)))
         XCTAssertFalse(view.hasControl(at: CGPoint(x: 5, y: 50)))
+        let hits = surface.hits
         XCTAssertTrue(view.click(at: CGPoint(x: 5, y: 5)))
         XCTAssertIdentical(view.activeElement, button)
+        XCTAssertEqual(surface.hits, hits + 1)
+        XCTAssertFalse(view.click(at: CGPoint(x: 5, y: 50)))
+        XCTAssertNil(view.activeElement)
+        XCTAssertEqual(surface.hits, hits + 2)
+        XCTAssertTrue(view.click(at: CGPoint(x: 5, y: 5)))
+        let next = try LoomCompiler.compile("Rect()")
+        surface.afterHit = { [unowned self] in self.view.update(context: self.view.context, document: next) }
+        XCTAssertFalse(view.click(at: CGPoint(x: 5, y: 5)))
+        XCTAssertNil(view.activeElement)
     }
 
     func testHitsFollowTheClaimsOfTheHost() {
@@ -339,12 +357,13 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         VStack {
             Text(label)
             Media(name).frame(width: 40, height: 40).offset(x: x)
+            Media("other").id("other").frame(width: 40, height: 40)
         }
         """)
         var updates: [String] = []
         let context = LoomUIContext(theme: .light, localize: { $0 }), slot = LoomViewSlot(LoomHostView(frame: .zero))
         slot.onUpdate = { updates.append($0.style.image) }
-        let view = LoomView(document: document, context: context, frame: window.root.bounds, media: { _, _ in slot }, trust: .app)
+        let view = LoomView(document: document, context: context, frame: window.root.bounds, media: { e, _ in e.style.id == "other" ? LoomViewSlot(LoomHostView()) : slot }, trust: .app)
         view.updateNow()
         view.runtime.set("label", .string("b"))
         view.updateNow()
@@ -358,6 +377,9 @@ final class PortableLoomViewTests: HeldMotionTestCase {
         XCTAssertEqual(updates, ["first", "first", "second"])
         view.update(context: context)
         XCTAssertEqual(updates, ["first", "first", "second", "second"], "a new context reaches every control")
+        slot.onUpdate = { [unowned view] _ in XCTAssertNotNil(view.releaseNative(id: "other")) }
+        view.update(context: context)
+        XCTAssertNil(view.nativeView(id: "other"))
     }
 
     func testMetricsKeepTheLastUpdateAndCountHostedLayers() throws {

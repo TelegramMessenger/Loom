@@ -1,16 +1,18 @@
 mod access;
 mod drops;
+mod gestures;
 mod guest;
 mod input;
+mod look;
 mod menu;
 mod popup;
 mod system;
 #[cfg(feature = "capture")]
 mod steps;
 #[cfg(all(test, feature = "capture"))]
-mod tests;
+pub(super) mod tests;
 
-use super::{field, media::named_pictures::set_own, pinch, stage, window};
+use super::{text::private, field, media::named_pictures::set_own, pinch, stage, window};
 use loom_bridge::{CallKind, Held, Holder, Opening, PageCall, Point, Slot, View, commands::{self, typing}, Sign, Theme};
 pub use super::place::LoomWindowPlace as Place;
 pub use loom_bridge::{open_sounds, Environment, FunctionKind, Input, NamedBinding, Snapshot, Trust};
@@ -166,7 +168,11 @@ struct Running {
     answers: RefCell<VecDeque<MenuAnswer<'static>>>,
     program: RefCell<Box<dyn Program>>,
     hands: input::Hands,
+    look: RefCell<Option<look::Lock>>,
     inner: RefCell<Vec<Embedded>>,
+    gathered: Cell<Option<u64>>,
+    has_views: Cell<bool>,
+    planes: RefCell<guest::Planes>,
     holder: RefCell<Holder>,
     described: RefCell<access::Described>,
     menu: Option<MenuPage>,
@@ -186,6 +192,7 @@ struct Own {
 
 impl Drop for Running {
     fn drop(&mut self) {
+        drop(self.look.take());
         if self.is_guest {
             loom_bridge::tell_page_host(self.id);
             loom_bridge::unseat_page(self.id);
@@ -207,6 +214,11 @@ pub(super) fn checks_window() -> bool {
     running().is_some_and(|page| loom_bridge::with_page(page.0.id, |page| page.checks_window()) == Some(true))
 }
 
+#[cfg(all(test, feature = "capture"))]
+thread_local! {
+    pub(super) static RENDERS: RefCell<BTreeMap<u64, usize>> = const { RefCell::new(BTreeMap::new()) };
+}
+
 struct Shown;
 
 impl Drop for Shown {
@@ -218,6 +230,7 @@ impl Drop for Shown {
         drops::forget();
         window::forget_scrolls();
         pinch::forget();
+        super::touch::forget();
     }
 }
 
@@ -281,7 +294,11 @@ impl Page {
             answers: RefCell::default(),
             program: RefCell::new(program),
             hands: input::Hands::new(!is_inner),
+            look: RefCell::default(),
             inner: RefCell::default(),
+            gathered: Cell::default(),
+            has_views: Cell::default(),
+            planes: RefCell::default(),
             holder: RefCell::new(Holder::new(id)),
             described: RefCell::default(),
             menu,
@@ -300,8 +317,7 @@ impl Page {
         let page = Self::begin(Opening { bytes, trust, state, functions, environment, view, sounds, fonts: &[] }, own)?;
         let replaced = self.0.inner.borrow().iter().find(|held| held.slot == slot).map(|held| held.page.clone());
         if let Some(replaced) = replaced {
-            replaced.tree().iter().for_each(Self::silence);
-            replaced.release_held();
+            replaced.leave_the_window();
         }
         let mut inner = self.0.inner.borrow_mut();
         inner.retain(|held| held.slot != slot);
@@ -384,9 +400,13 @@ impl Page {
         for slot in &slots {
             let Some(page) = self.held_in(&slot.name).and_then(|held| self.held(held.page)) else { continue };
             page.0.view.set(View { size: slot.size, now: page.0.view.get().now, ..view });
+            if page.0.is_guest {
+                page.look_as_told();
+            }
             page.run_timers(view.now);
             page.move_clock(view.now);
             page.render();
+            page.gather();
             shown.extend(page.render_inner());
             let name = if self.0.is_inner { format!("\u{1f}{}:{}", self.0.id, slot.name) } else { slot.name.clone() };
             shown.push((name, page));
@@ -409,10 +429,7 @@ impl Page {
             held.closes_with_slot && !loom_bridge::holds_slot(self.0.id, &held.slot)
         };
         let left: Vec<_> = self.0.inner.borrow_mut().extract_if(.., has_left).collect();
-        for held in &left {
-            held.page.tree().iter().for_each(Self::silence);
-            held.page.release_held();
-        }
+        left.iter().for_each(|held| held.page.leave_the_window());
     }
 
     fn command(&self, command: &[Input<'_>]) -> bool {
@@ -604,6 +621,8 @@ impl Page {
     }
 
     fn render(&self) {
+        #[cfg(all(test, feature = "capture"))]
+        RENDERS.with_borrow_mut(|renders| *renders.entry(self.0.id).or_insert(0) += 1);
         for _ in 0..ROUNDS {
             self.0.is_changed.set(false);
             let now = self.0.view.get().now;
@@ -648,12 +667,17 @@ impl Page {
         })
     }
 
+    fn holds_secret(&self) -> bool {
+        private::holds(self.0.id) || self.with(|page| page.holds_secret_input()).unwrap_or(true)
+    }
+
     fn frame(&self, size: [f32; 2], scale: f32, time: f64) {
         if self.0.is_guest {
             self.look_as_told();
         }
         let view = self.0.view.get();
-        let [is_active, is_key] = if view.is_capturing { [true; 2] } else { [window::loom_host_active(), window::is_key_window()] };
+        let is_active = view.is_capturing || window::loom_host_active();
+        let is_key = window::is_key_window();
         let [reduces_transparency, blurs] = self.0.panels.drawn(self.0.system.get().reduces_transparency);
         let [width, height] = size.map(f64::from);
         self.0.view.set(View { size: [width, height], scale: scale.into(), is_active, is_key, reduces_transparency, blurs, is_spoken: view.is_spoken || super::access::loom_access_active(), ..view });
@@ -665,21 +689,28 @@ impl Page {
         self.run_timers(now);
         self.move_clock(now);
         self.run_menu();
+        self.step_look();
         self.render();
+        self.gather();
         let inner = self.render_inner();
         let typist = self.hand_keys().0;
+        self.keep_look();
         let pointed = self.pointed().collect::<Vec<_>>();
         pointed.iter().for_each(Self::follow);
         if let Some(page) = typist.filter(|page| !pointed.iter().any(|followed| Rc::ptr_eq(&page.0, &followed.0))) {
             page.follow();
         }
+        for (_, page) in inner.iter().filter(|(_, page)| !page.0.hands.types.get() && !pointed.iter().any(|followed| Rc::ptr_eq(&page.0, &followed.0))) {
+            page.roll_frame();
+        }
+        self.drop_unseen_pinches(&inner);
         pointed.iter().rev().for_each(Self::quiet_tooltip);
         self.check_spelling();
         if let Ok(mut program) = self.0.program.try_borrow_mut() {
             program.drawn(self);
         }
-        let is_secret = |page: &Self| loom_bridge::with_page(page.0.id, |page| page.holds_secret_input()).unwrap_or(true);
-        self.0.is_secret.set(is_secret(self) || inner.iter().any(|(_, page)| is_secret(page)));
+        let moves = inner.iter().map(|(_, page)| page).chain([self]).fold(false, |moves, page| page.keep_private_text() || moves);
+        self.0.is_secret.set(self.holds_secret() || inner.iter().any(|(_, page)| page.holds_secret()));
         window::loom_host_shield(self.0.is_secret.get());
         if view.is_capturing && self.0.is_secret.get() {
             return;
@@ -691,22 +722,18 @@ impl Page {
         let menu = self.menu_under();
         let hands = &menu.as_ref().or(pointed.last()).unwrap_or(self).0.hands;
         stage::loom_cursor(self.cursor_kind(), hands.is_pressed.get());
-        for (name, page) in &inner {
-            if let Some(name) = field::sanitized_c_box(name) {
-                window::loom_host_page_child(name.as_ref(), page.0.id, 0, false);
-            }
-        }
+        self.name_children(&inner);
         window::loom_host_page_place(
             self.0.id, size[0], size[1], scale, 0., 0., 1., 1., false, background, c"".into(), 0., 0., 0, 0, 0,
         );
         let within = inner.iter().flat_map(|(_, page)| {
             page.0.timers.borrow().iter().map(|timer| timer.at).chain([page.deadline(), page.hold(), page.tip_due()]).collect::<Vec<_>>()
         });
-        let soonest = self.0.timers.borrow().iter().map(|timer| timer.at).chain(within).fold(self.deadline().min(self.hold()).min(self.tip_due()).min(self.show_popup()).min(self.describe()), f64::min);
+        let soonest = self.0.timers.borrow().iter().map(|timer| timer.at).chain(within).fold(self.deadline().min(self.hold()).min(self.tip_due()).min(self.show_popup()).min(self.describe()).min(self.show_notice()), f64::min);
         if !view.is_capturing {
             window::loom_host_wake((soonest - now).max(0.));
         }
-        if self.0.is_changed.get() || inner.iter().any(|(_, page)| page.0.is_changed.get()) {
+        if moves || self.is_stirred() || self.0.is_changed.get() || inner.iter().any(|(_, page)| page.0.is_changed.get()) {
             window::loom_host_redraw();
         }
     }
@@ -768,11 +795,15 @@ pub fn picture(
     let _shown = Shown;
     let page = Page::start(document, size, scale, true, Box::new(program))?;
     show(&page);
-    let image = window::capture(size, scale, hooks(), |index| step(index, &page));
-    let mut image = image.map_err(|error| format!("{error:#}"))?.ok_or("the picture is empty")?;
-    if page.0.is_secret.get() {
-        let [red, green, blue, _] = page.background().ok_or("the page is closed")?.map(|part| (part * 255.).round() as u8);
-        image.pixels_mut().for_each(|pixel| *pixel = image::Rgba([red, green, blue, 255]));
-    }
-    Ok(image)
+    let image = window::capture(size, scale, hooks(), |index| step(index, running().as_ref().unwrap_or(&page)));
+    image.map_err(|error| format!("{error:#}"))?.ok_or("the picture is empty".into())
+}
+
+#[cfg(feature = "capture")]
+pub(super) fn cover() -> gpui::Result<Option<[u8; 4]>> {
+    let Some(page) = running() else { return Ok(None) };
+    if !page.0.is_secret.get() && !page.tree().iter().any(Page::holds_secret) { return Ok(None); }
+    let background = page.background().ok_or_else(|| std::io::Error::other("the page is closed"))?;
+    let [red, green, blue, _] = background.map(|part| (part * 255.).round() as u8);
+    Ok(Some([red, green, blue, 255]))
 }
