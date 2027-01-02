@@ -64,7 +64,7 @@ pub(crate) fn open(input: &[u8], limits: Limits) -> Result<Sound, Error> {
             _ => return Err(Error::BadFormat),
         };
         if packet_frames != 1
-            || !(1..=2).contains(&channels)
+            || !(1..=8).contains(&channels)
             || packet_bytes != channels * width
             || !limits.allows_format(rate, channels)
             || audio.len() % packet_bytes != 0

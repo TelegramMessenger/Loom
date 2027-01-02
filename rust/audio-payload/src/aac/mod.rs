@@ -50,9 +50,7 @@ impl Config {
                 other => other,
             }
         }
-        if kind(bits) != 2 {
-            return Err(Error::BadFormat);
-        }
+        let object = kind(bits);
         let mut index = bits.read(4) as usize;
         let rate = if index == 15 {
             let r = bits.read(24) as u32;
@@ -67,7 +65,15 @@ impl Config {
             *RATES.get(index).ok_or(Error::BadFormat)?
         };
         let mut channels = bits.read(4) as usize;
-        if bits.read(1) != 0 {
+        let core = if matches!(object, 5 | 29) {
+            if bits.read(4) == 15 {
+                bits.skip(24);
+            }
+            kind(bits)
+        } else {
+            object
+        };
+        if core != 2 || bits.read(1) != 0 {
             return Err(Error::BadFormat);
         }
         if bits.read(1) != 0 {
@@ -80,13 +86,6 @@ impl Config {
             channels = elements.iter().map(|e| 1 + usize::from(e.1)).sum();
         }
         if bits.require(0).is_err() || !(1..=2).contains(&channels) {
-            return Err(Error::BadFormat);
-        }
-        if bits.require(17).is_ok()
-            && bits.read(11) == 0x2b7
-            && kind(bits) == 5
-            && bits.read(1) != 0
-        {
             return Err(Error::BadFormat);
         }
         Ok(Self {
