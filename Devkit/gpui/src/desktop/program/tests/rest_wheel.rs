@@ -1,7 +1,7 @@
 use super::*;
 
 const ROOM: &str = r#"
-    on windowInput(kind, phase) { emit("window", kind, phase) }
+    on windowInput(kind, dx, dy, phase) { emit("window", kind, phase) }
     ScrollView { Rect().frame(width: 200, height: 1000) }.fillWidth().fillHeight()
 "#;
 const HANDLED: &str = r#"Rect().fillWidth().fillHeight().onScroll { emit("view", phase) }"#;

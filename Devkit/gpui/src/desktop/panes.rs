@@ -1357,6 +1357,7 @@ mod tests {
             open_pages(cx, &[(7, page)]);
             let window = handle(7).unwrap();
             draw(cx, window);
+            VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(PLAIN_GROUND)), MouseButton::Left, Default::default());
             let mut kinds = |held: Option<MouseButton>| {
                 ABOUT.take();
                 VisualTestContext::from_window(window, cx).simulate_mouse_move(point(px(100.), px(PLAIN_GROUND)), held, Default::default());
