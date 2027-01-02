@@ -45,7 +45,7 @@ pub struct Limits {
     pub min_sample_rate: i64,
     pub max_sample_rate: i64,
     pub max_channels: i64,
-    pub marked_high_efficiency: bool,
+    pub high_efficiency_core: bool,
 }
 
 impl Limits {
@@ -56,7 +56,7 @@ impl Limits {
         min_sample_rate: 8000,
         max_sample_rate: 48000,
         max_channels: 2,
-        marked_high_efficiency: false,
+        high_efficiency_core: false,
     };
     pub const PLUGIN: Self = Self {
         max_file_bytes: 2 << 20,

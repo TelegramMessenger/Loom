@@ -1199,7 +1199,7 @@ fn marked_high_efficiency_sound_gives_its_core_at_the_core_rate() {
     let packets = twice(lined(&[(8, 1)]));
     let file = |tables: &[u8]| aac(tables, &packets, 2048, 1);
     let asked = Limits {
-        marked_high_efficiency: true,
+        high_efficiency_core: true,
         ..Limits::PLUGIN
     };
     let decode = |file: &[u8]| decode_with(file, asked);
@@ -1211,6 +1211,19 @@ fn marked_high_efficiency_sound_gives_its_core_at_the_core_rate() {
         bits.put(&[(0x548, 11), (1, 1)]);
     });
     assert_eq!(decode(&file(&later)), plain);
+    let carried = twice(packet(|bits| {
+        bits.write(0, 7);
+        bits.channel(Channel {
+            lines: vec![(8, 1)],
+            ..Channel::default()
+        });
+        bits.put(&[(6, 3), (1, 4), (13, 4), (0, 4), (7, 3)]);
+    }));
+    let unmarked = aac(&setup(1), &carried, 2048, 1);
+    assert_eq!(decode(&unmarked), plain);
+    for limits in [Limits::STANDARD, Limits::PLUGIN, Limits::UNTRUSTED] {
+        reject_with(&unmarked, Error::BadFormat, limits);
+    }
     for limits in [Limits::STANDARD, Limits::PLUGIN, Limits::UNTRUSTED] {
         reject_with(&file(&later), Error::BadFormat, limits);
         for object in [5, 29] {
