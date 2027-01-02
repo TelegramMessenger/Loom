@@ -1944,6 +1944,7 @@ impl Render for Page {
                 let staged = next.or_else(|| {
                     frame_log::asked(Why::Window);
                     stage::expect_single_frame();
+                    text::private::forget_freed();
                     text::private::LIVE.set(None);
                     let (scene, source) = stage_frame(bounds, window, cx, None)?;
                     let private_page = text::private::LIVE.take();
