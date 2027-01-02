@@ -391,7 +391,8 @@ impl Page {
         if self.has_popup() {
             return 0;
         }
-        self.pointed().filter_map(|page| page.0.hands.cursor()).last().unwrap_or(0)
+        let left = self.0.host.cursor.get().filter(|_| self.0.hands.pointer.get().is_none());
+        self.pointed().skip(1).filter_map(|page| page.0.hands.cursor()).last().or(left).or(self.0.hands.cursor()).unwrap_or(0)
     }
 
     fn is_alone(&self) -> bool {

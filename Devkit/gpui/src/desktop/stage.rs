@@ -2232,6 +2232,11 @@ pub fn loom_cursor(kind: u32, held: bool) {
 }
 
 #[cfg(test)]
+pub(super) fn shown_cursor() -> u32 {
+    pointer::show(stage(|s| s.cursor))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
