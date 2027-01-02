@@ -1,7 +1,6 @@
 import CLoomBridge
 import LoomCore
 import LoomGeometry
-import LoomCoreAnimation
 
 public enum LoomLayerPresentation {
     public struct Geometry: Equatable {
@@ -155,22 +154,5 @@ public enum LoomLayerPresentation {
         }
         _ = loom_curve_continue(timing, 0, 0, 0, &step, nil, 0)
         if step.active { shown = step.shown }
-    }
-}
-
-extension LoomResidualCurve {
-    package static func progress(_ a: CAAnimation, elapsed: Double) -> Double {
-        let speed = a.speed == 0 ? 1 : Double(a.speed)
-        let t = max(0, elapsed * speed)
-        if let s = a as? CASpringAnimation { return t >= s.duration ? 1 : spring(s, t) }
-        guard let b = a as? CABasicAnimation, b.duration > 0 else { return 1 }
-        let x = min(max(t / b.duration, 0), 1)
-        guard let function = b.timingFunction else { return x }
-        let curve = LoomLayerPresentation.curve(function)
-        return min(max(LoomAnimationTiming.bezier(curve.a, curve.b, curve.c, curve.d, x), 0), 1)
-    }
-
-    package static func spring(_ s: CASpringAnimation, _ t: Double) -> Double {
-        spring(mass: Double(s.mass), stiffness: Double(s.stiffness), damping: Double(s.damping), velocity: Double(s.initialVelocity), at: t)
     }
 }
