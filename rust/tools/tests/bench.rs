@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use loom_tools::{json, protocol::Fields, runner::bench::command};
-use std::fs;
+use std::{fs, path::PathBuf};
 
 #[test]
 fn bench_times_every_phase_and_names_failures() {
@@ -140,4 +140,107 @@ Text(title).id("title")"#,
     for refused in [wrong, missing] {
         assert!(refused.unwrap_err().starts_with("mock file not found: "));
     }
+}
+
+struct FixtureBench(PathBuf);
+
+impl FixtureBench {
+    fn new(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("loom-bench-{name}-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let bench = Self(root);
+        bench.write(
+            "page.loom",
+            "state title = \"Page\"\nText(title).id(\"title\")",
+        );
+        bench
+    }
+
+    fn write(&self, name: &str, source: &str) {
+        fs::write(self.0.join(name), source).unwrap();
+    }
+
+    fn run(&self, screens: &[&str], fixture: Option<&str>) -> String {
+        let mut words = screens
+            .iter()
+            .map(|name| self.0.join(name).into_os_string().into_string().unwrap())
+            .collect::<Vec<_>>();
+        words.extend(["--runs".into(), "1".into()]);
+        if let Some(name) = fixture {
+            words.extend([
+                "--fixture".into(),
+                self.0.join(name).into_os_string().into_string().unwrap(),
+            ]);
+        }
+        command(&words).unwrap()
+    }
+}
+
+impl Drop for FixtureBench {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn bench_uses_the_named_fixture_format_for_every_screen() {
+    let bench = FixtureBench::new("named-fixture");
+    bench.write(
+        "detail.loom",
+        "state title = \"Detail\"\nText(title).id(\"title\")",
+    );
+    bench.write(
+        "page.mock.json",
+        r#"{"scenarios":{"from-json":{"state":{"title":"JSON"},"actions":[{"expect":"title == \"JSON\""}]}}}"#,
+    );
+    bench.write(
+        "page.mock.loom",
+        r#"scenario "from-loom" {
+            state(title: "Loom")
+            actions([["expect": "title == \"Loom\""]])
+        }"#,
+    );
+    for (fixture, scenario) in [
+        ("page.mock.json", "from-json"),
+        ("page.mock.loom", "from-loom"),
+    ] {
+        let first = format!("page.loom@{scenario}");
+        let second = format!("detail.loom@{scenario}");
+        let report = bench.run(&[&first, &second], Some(fixture));
+        assert_eq!(report, "2 screens, 0 failed", "{fixture}");
+    }
+}
+
+#[test]
+fn bench_reports_errors_from_the_selected_fixture_and_keeps_implicit_conflicts() {
+    let bench = FixtureBench::new("fixture-diagnostics");
+    bench.write(
+        "page.mock.loom",
+        r#"scenario "default" { state(title: "Loom") }"#,
+    );
+    bench.write(
+        "page.mock.json",
+        "{\n  \"state\": {\"title\": \"JSON\"}\n  \"libraries\": {}\n}",
+    );
+
+    let selected = bench.run(&["page.loom"], Some("page.mock.loom"));
+    assert_eq!(selected, "1 screens, 0 failed");
+
+    let malformed = bench.run(&["page.loom"], Some("page.mock.json"));
+    assert!(
+        malformed.starts_with("0 screens, 1 failed\npage: "),
+        "{malformed}"
+    );
+    assert!(
+        malformed.contains("page.mock.json: line 3 column 3: Invalid JSON"),
+        "{malformed}"
+    );
+
+    let implicit = bench.run(&["page.loom"], None);
+    assert_eq!(
+        implicit,
+        "0 screens, 1 failed\npage: use one mock file for page.loom"
+    );
+    fs::remove_file(bench.0.join("page.mock.json")).unwrap();
+    assert_eq!(bench.run(&["page.loom"], None), "1 screens, 0 failed");
 }
