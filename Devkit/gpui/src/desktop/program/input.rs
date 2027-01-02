@@ -24,6 +24,7 @@ const NAMES: [(u32, &str); 4] = [(SHIFT, "shift"), (PLATFORM, "cmd"), (OPTION, "
 const LISTED: [&str; 8] = ["left", "right", "up", "down", "home", "end", "escape", "space"];
 
 pub(super) const PHASE_NONE: i64 = 0;
+const PHASE_BEGAN: i64 = 1;
 pub(super) const PHASE_CHANGED: i64 = 4;
 pub(super) const PHASE_ENDED: i64 = 8;
 pub(super) const PHASE_CANCELLED: i64 = 16;
@@ -110,13 +111,18 @@ pub(super) struct Hands {
     pub(super) pointer: Cell<Option<[f64; 2]>>,
     pub(super) keyed: Cell<Option<[f64; 2]>>,
     pub(super) is_pressed: Cell<bool>,
+    pub(super) is_uncovered: Cell<bool>,
     pub(super) turns: Cell<bool>,
     sweeps: Cell<bool>,
+    begins: Cell<bool>,
+    is_swept: Cell<bool>,
     looked: Cell<Option<[u64; 2]>>,
     editor: Cell<Option<Editor>>,
     pub(super) selected: Cell<[u32; 2]>,
     pub(super) caret: Cell<[f64; 4]>,
     pub(super) dropped: RefCell<super::drops::Dropped>,
+    pub(super) copied: RefCell<Option<(Vec<u64>, String)>>,
+    before_press: RefCell<Option<String>>,
     session: Cell<u32>,
     pub(super) types: Cell<bool>,
     pub(super) pinched: Cell<[Option<u64>; 2]>,
@@ -399,6 +405,15 @@ impl Page {
         with_page(self.0.id, |page| page.hold_deadline()).flatten().unwrap_or(f64::INFINITY)
     }
 
+    fn lift_row(&self) {
+        for page in self.tree() {
+            if let Some(at) = page.0.hands.pointer.get().filter(|_| page.0.hands.is_pressed.get()) {
+                let [x, y] = point(at);
+                page.touch(at, 0, &[Input::Int(control::CHECK_HOLD), x, y, Input::Bool(true), Input::Bool(true)]);
+            }
+        }
+    }
+
     fn check_hold(&self) {
         let hands = &self.0.hands;
         if self.hold() <= self.0.view.get().now
@@ -429,7 +444,7 @@ impl Page {
         let [dx, dy] = point(by.map(|side| if is_precise { side } else { side / LINE }));
         let phases = [phase, momentum].map(Input::Int);
         let wheel = [
-            Input::Int(control::WHEEL), x, y, dx, dy, phases[0], phases[1], Input::Bool(is_precise), Input::Int(0), Input::Bool(true),
+            Input::Int(control::WHEEL), x, y, dx, dy, phases[0], phases[1], Input::Bool(is_precise), Input::Int(flags(modifiers)), Input::Bool(true),
         ];
         self.0.hands.keyed.set(None);
         if is_precise {
@@ -500,7 +515,14 @@ impl Page {
         if self.has_popup() {
             self.over_popup(at, |page, at| page.scroll(at, by, is_precise, modifiers));
         } else if !self.shows_menu() {
-            self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [PHASE_NONE; 2], None, modifiers);
+            let hands = &self.0.hands;
+            let phase = match () {
+                () if !is_precise => PHASE_NONE,
+                () if hands.begins.take() => PHASE_BEGAN,
+                () if hands.is_swept.get() => PHASE_CHANGED,
+                () => PHASE_NONE,
+            };
+            self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [phase, PHASE_NONE], None, modifiers);
         }
     }
 
@@ -512,7 +534,13 @@ impl Page {
         self.roll(Roll::Momentum, at, by, [PHASE_NONE, momentum], None, 0)
     }
 
+    fn begin_sweep(&self, is_started: bool) {
+        self.0.hands.begins.set(is_started);
+        self.0.hands.is_swept.set(is_started);
+    }
+
     fn lift(&self, velocity: [f64; 2]) -> bool {
+        self.begin_sweep(false);
         if let Some(page) = self.menu_under() {
             return page.lift(velocity);
         }
@@ -520,6 +548,15 @@ impl Page {
         let Some(at) = self.0.hands.pointer.get().or(rolled) else { return false };
         self.roll(Roll::Lift, at, [0.; 2], [PHASE_ENDED, PHASE_NONE], Some(velocity), 0);
         false
+    }
+
+    pub(super) fn hover_again(&self) {
+        let Some(at) = self.0.hands.pointer.get() else { return };
+        if self.is_alone() {
+            self.own_pointer(0, at, 0, 0, 0);
+        } else {
+            self.held_pointer(Pointer::Move { held: false }, at, 0, 0);
+        }
     }
 
     pub(super) fn pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) {
@@ -603,6 +640,9 @@ impl Page {
                 Pointer::Press => (1, 0),
                 Pointer::Release => (2, 0),
                 Pointer::RightPress => {
+                    if !is_own {
+                        self.end_typing();
+                    }
                     if let Some(at) = at {
                         is_used |= if is_own { page.press_menu(at, modifiers) } else { page.right_press(at, clicks, modifiers) };
                     }
@@ -686,6 +726,7 @@ impl Page {
             (1, 0) => {
                 hands.pointer.set(Some(at));
                 hands.is_pressed.set(true);
+                hands.before_press.replace(self.selected_now());
                 let press = [Input::Int(control::PRESS), x, y, Input::Int(clicks.into())];
                 self.give(at, flags(modifiers), None, &[Input::List(&press), Input::List(&[Input::Int(control::DRAG_BEGIN), x, y])]);
                 match self.closed_search(at) {
@@ -699,7 +740,9 @@ impl Page {
                 let released = [Input::Int(control::RELEASE), x, y, Input::Null, Input::Bool(false), Input::Int(clicks.into())];
                 self.give(at, flags(modifiers), None, &[Input::List(&released), Input::List(&drag(control::DRAG_END, at, modifiers))]);
                 self.publish();
+                self.offer_selection(hands.before_press.take(), clicks > 1 || is_shifted);
             }
+            (1, 2) if cfg!(target_os = "linux") => self.paste_selection_at(at),
             (3, _) => self.leave(None),
             (4, _) => {
                 if let Some(at) = hands.pointer.get().filter(|_| self.is_right_dragged()) {
@@ -816,10 +859,14 @@ impl Page {
             return self.press_menu_key(name);
         }
         let Some(typist) = self.hand_keys().0 else { return };
+        let before = typist.selected_now();
         if Rc::ptr_eq(&typist.0, &self.0) {
             self.own_key(name, modifiers, None);
         } else {
             typist.own_key(name, modifiers, Some(self));
+        }
+        if name != "tab" {
+            typist.offer_selection(before, false);
         }
     }
 
@@ -937,23 +984,28 @@ impl Page {
     }
 }
 
+mod primary;
+
 pub(super) fn touched() -> Option<Page> {
     running().inspect(Page::catch_up)
 }
 
 extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifiers: u32) {
     if let Some(page) = touched() {
-        let kind = match kind {
+        let told = match kind {
             SHOWN_MOVE => 0,
             SHOWN_PRESS => 1,
             kind => kind,
         };
         let was_looking = page.is_looking();
-        let Some(at) = page.lead_pointer(kind, [x.into(), y.into()], button) else { return };
-        page.pointer(kind, at, button, clicks, modifiers);
+        let Some(at) = page.lead_pointer(told, [x.into(), y.into()], button) else { return };
+        page.pointer(told, at, button, clicks, modifiers);
         if !was_looking {
             page.begun_look(at);
         }
+    }
+    if kind == SHOWN_PRESS && let Some(page) = running() {
+        page.lift_row();
     }
 }
 
@@ -980,9 +1032,10 @@ extern "C" fn lift(x: f64, y: f64, _: window::LoomScrollState) -> bool {
     touched().is_some_and(|page| !page.is_looking() && page.lift([x, y]))
 }
 
-extern "C" fn reset_scroll(_: bool, _: bool, _: window::LoomScrollState) {
+extern "C" fn reset_scroll(is_started: bool, _: bool, _: window::LoomScrollState) {
     if let Some(page) = touched() {
         page.cancel_rolling();
+        page.begin_sweep(is_started);
     }
 }
 

@@ -2594,6 +2594,20 @@ fn the_direct_mac_host_keeps_a_wheel_step_that_moved_its_list() {
 }
 
 #[test]
+fn a_sideways_swipe_over_a_plain_row_is_taken_by_neither_page() {
+    for (source, across) in [
+        (r#"Media("row").fillWidth().fillHeight()"#, false),
+        (r#"Text("row").fillWidth().fillHeight()"#, false),
+        (r#"ScrollView(.horizontal) { Rect().frame(width: 300, height: 80) }.fillWidth().fillHeight()"#, true),
+    ] {
+        let page = PointerPage::at_size(source, 0, [100, 80], 1., 1 << 25);
+        let result = page.send_at(3, [50., 40.], &[num(-30.), int(0), int(1), int(0), vec![2], int(0), vec![2]], 2.);
+        let [.., flags, 0, 0, 0, 0, _, _, _, _, _, _, _, _, _, _, _, _] = result.as_slice() else { panic!("invalid wheel reply") };
+        assert_eq!(flags & 4 != 0, across, "{source}");
+    }
+}
+
+#[test]
 fn slider_input_delivers_every_vertical_wheel_step() {
     let page = PointerPage::open(r#"
         state got = []
@@ -3152,6 +3166,46 @@ fn page_pointer_color_picker_tracks_the_part_and_reports_changes() {
 }
 
 #[test]
+fn page_pointer_color_picker_keeps_the_bound_hue_across_black_and_a_render() {
+    let page = PointerPage::at_size(r##"
+        state color = "#2481cc"
+        state seen = []
+        VStack(spacing: 0, alignment: .leading) { ColorPicker(color: color).frame(width: 350, height: 122).id("p").onChange { color = newValue; seen = seen + [newValue] } }
+    "##, 0, [350, 122], 1., 0);
+    let release = [vec![0], vec![1]];
+    let dim = [42. + 266. * 0.75, 97.];
+    page.send(0, dim, &[int(1)]);
+    page.send(1, dim, &release);
+    let seen = || ask(page.0, &[text("read"), int(1)]).unwrap();
+    assert_eq!(seen(), list(&[text("#0b2840"), text("#0b2840")]));
+
+    page.send(0, [100., 97.], &[int(1)]);
+    page.send(6, [500., 97.], &[int(3)]);
+    page.send(1, [500., 97.], &release);
+    assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), text("#000000"));
+    ask(page.0, &[text("render"), list(&[350, 122, 2, 1, 1, 0, 0, 0].map(int)), list(&[])]).unwrap();
+    page.send(0, [42., 97.], &[int(1)]);
+    page.send(1, [42., 97.], &release);
+    assert_eq!(seen(), list(&["#0b2840", "#0b2840", "#237ec7", "#000000", "#000000", "#2da1ff", "#2da1ff"].map(text)));
+}
+
+#[test]
+fn page_pointer_color_picker_takes_a_press_over_a_later_tappable_sibling() {
+    let page = PointerPage::at_size(r##"
+        state color = "#2481cc"
+        state taps = 0
+        ZStack(alignment: .topLeading) {
+            ColorPicker(color: color).frame(width: 350, height: 122).id("p").onChange { color = newValue }
+            Rect().frame(width: 60, height: 60).background("#ff0000").onTap { taps = taps + 1 }
+        }
+    "##, 0, [350, 122], 1., 0);
+    page.send(0, [30., 30.], &[int(1)]);
+    page.send(1, [30., 30.], &[vec![0], vec![1]]);
+    assert_eq!(ask(page.0, &[text("read"), int(1)]).unwrap(), int(0));
+    assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), text("#cc8d4b"));
+}
+
+#[test]
 fn page_pointer_color_picker_with_padding_takes_the_color_under_the_pointer() {
     let seen = |picker: &str, x: f64| {
         let page = PointerPage::open(&format!(r##"
@@ -3197,6 +3251,54 @@ fn page_pointer_charts() {
     for &target in ANCHOR_ELEMENTS.iter().filter(|s| s.contains("Chart")) {
         anchored(target).exercise();
     }
+}
+
+fn bound_code_page(count: usize, code: &str) -> PointerPage {
+    PointerPage::at_size(&format!(r#"
+        state code = "{code}"
+        state locked = false
+        state edits = []
+        state submits = []
+        VStack(spacing: 0) {{ CodeField(count: {count}, code: $code).frame(width: {}, height: 40).disabled(locked).id("code").accessibility("Code").onChange {{ edits = edits + [newValue] }}.onTap {{ submits = submits + [code] }} }}.padding(20)
+    "#, count * 48 + 12), 0, [400, 100], 1., 8 | 4096)
+}
+
+fn code_cells(page: &PointerPage) -> (Vec<Option<u8>>, Option<usize>) {
+    crate::with_page_snapshot(page.0, |s| {
+        let node = s.access.iter().find(|node| node.role == loom_runtime::access::Role::CodeField).unwrap();
+        let cells = loom_runtime::access::code_cells(s.session, s.layout, node).unwrap().items;
+        (cells.iter().map(|cell| cell.value).collect(), cells.iter().position(|cell| cell.is_focused))
+    }).unwrap()
+}
+
+#[test]
+fn bound_code_page_only_places_decimal_digits_and_does_not_submit_until_full() {
+    use loom_runtime::controls::typing::Typed;
+    let page = bound_code_page(5, "十2345");
+    assert_eq!(code_cells(&page).0, [Some(2), Some(3), Some(4), Some(5), None]);
+    let edit = |input| super::interaction::tests::type_field(page.0, input);
+    edit(Typed::Focus(Some(0), None));
+    edit(Typed::Key { code: 36, letter: None, flags: 0 });
+    let submits = || ask(page.0, &[text("read"), int(3)]).unwrap();
+    assert_eq!(submits(), list(&[]));
+    assert_eq!(code_cells(&page).1, Some(4));
+    edit(Typed::Text("6"));
+    assert_eq!(ask(page.0, &[text("read"), int(0)]).unwrap(), text("23456"));
+    assert_eq!(submits(), list(&[text("23456")]));
+}
+
+#[test]
+fn bound_code_page_refills_the_cells_and_moves_focus_without_an_edit() {
+    use loom_runtime::controls::typing::Typed;
+    let page = bound_code_page(4, "1234");
+    super::interaction::tests::type_field(page.0, Typed::Focus(Some(0), None));
+    assert_eq!(code_cells(&page), (vec![Some(1), Some(2), Some(3), Some(4)], Some(3)));
+    for (value, wanted, focus) in [("", [None; 4], 0), ("98", [Some(9), Some(8), None, None], 2)] {
+        ask(page.0, &[text("send"), int(2), list(&[int(0), int(0), text(value)])]).unwrap();
+        ask(page.0, &[text("render"), list(&[400, 100, 2, 1, 1, 8 | 4096, 0, 0].map(int)), list(&[])]).unwrap();
+        assert_eq!(code_cells(&page), (wanted.to_vec(), Some(focus)));
+    }
+    assert_eq!(ask(page.0, &[text("read"), int(2)]).unwrap(), list(&[]));
 }
 
 #[test]

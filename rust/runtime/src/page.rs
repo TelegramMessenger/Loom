@@ -85,6 +85,8 @@ pub struct Surface {
     pub rests: bool,
     pub host_window_input: bool,
     pub host_row_tracks: bool,
+    pub forbids_selection: bool,
+    pub guards_private: bool,
 }
 
 pub struct HostPlacement {
@@ -2401,7 +2403,7 @@ impl<'doc> Page<'doc> {
             AccessAction::Press | AccessAction::Menu(_) | AccessAction::SetSlider(_) | AccessAction::Increment | AccessAction::Decrement | AccessAction::ScrollTo(_) | AccessAction::Link(_) | AccessAction::Segment(_)
                 | AccessAction::StepField(..) | AccessAction::SetField(..) | AccessAction::Token(_)
         );
-        let permitted_tap = action == AccessAction::Press && self.session.trust() != Trust::App
+        let permitted_tap = action == AccessAction::Press
             && access::allowed(&self.session, node)?.has(access::Allowed::PRESS);
         if revision != self.revision || on_control && !node.enabled && !permitted_tap {
             return Ok(false);
@@ -5005,6 +5007,13 @@ impl<'doc> Page<'doc> {
         })
     }
 
+    /// Whether the text of this element stays on the page: it is gone, or under `preventsCapture`.
+    pub fn keeps_private(&mut self, identity: u64) -> bool {
+        let Ok(snap) = self.snapshot() else { return true };
+        let found = snap.session.instances().iter().position(|item| item.identity.0 == identity);
+        found.is_none_or(|at| crate::controls::field_capture::protected_ancestor(snap.session, at))
+    }
+
     pub fn visible_frame(&mut self, at: u32, slide: Option<Scroll>, top: Option<f64>) -> Result<Option<Frame>> {
         self.sync_controls()?;
         let size = self.surface.viewport;
@@ -6207,8 +6216,11 @@ impl<'doc> Page<'doc> {
                     as_on_mac: surface.host_row_tracks,
                 };
             }
-            let stays = matches!(inputs, [TimedInput { event: crate::controls::batch::Input::Traverse { forward }, .. }, ..] if self.layout.tab_in_time(*forward));
-            let inputs = if stays { &[] } else { inputs };
+            let tabbed = match inputs {
+                [TimedInput { event: crate::controls::batch::Input::Traverse { forward }, .. }, ..] => self.layout.tab_in_time(*forward),
+                _ => None,
+            };
+            let inputs = if tabbed == Some(true) { &[] } else { inputs };
             let before = self.session.revision();
             let bars = interaction.controls.bars;
             let changed = self.session.project(|session| {
@@ -6267,7 +6279,7 @@ impl<'doc> Page<'doc> {
                     };
                     changed |= self.layout.point_at_in_scene(point, self.display.drawing());
                 }
-                let mut redraws = stays;
+                let mut redraws = tabbed.is_some();
                 let mut chosen = Vec::new();
                 let mut picked_values: Vec<(u32, String)> = Vec::new();
                 for &change in changes {
