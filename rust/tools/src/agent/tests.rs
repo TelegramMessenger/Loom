@@ -286,6 +286,38 @@ fn docs_list_the_topics_and_show_the_page_of_the_prelude() {
 }
 
 #[test]
+fn directories_in_the_override_folder_do_not_change_screen_origins() {
+    let repo = Repo::new("override-directory-origins");
+    let overrides = repo.0.join("overrides");
+    let home_path = overrides.join("shop.home.loom");
+    fs::create_dir(&home_path).unwrap();
+    fs::create_dir(overrides.join("shop.ghost.loom")).unwrap();
+
+    let listed = || repo.tool("list_screens", "{}").field("screens").clone();
+    assert_eq!(
+        listed(),
+        json::parse(
+            r#"[{"id":"shop.empty","origin":"override"},{"id":"shop.home","origin":"bundled"}]"#
+        )
+        .unwrap()
+    );
+    let read_home = || repo.tool("read_screen", r#"{"id":"shop.home"}"#);
+    assert_eq!(read_home().string("source"), Some(HOME));
+
+    fs::remove_dir(&home_path).unwrap();
+    let edited = "state count = 2\nText(count)\n";
+    fs::write(&home_path, edited).unwrap();
+    assert_eq!(
+        listed(),
+        json::parse(
+            r#"[{"id":"shop.empty","origin":"override"},{"id":"shop.home","origin":"override"}]"#
+        )
+        .unwrap()
+    );
+    assert_eq!(read_home().string("source"), Some(edited));
+}
+
+#[test]
 fn reads_overrides_but_preserves_bundled_state_contracts() {
     let repo = Repo::new("read");
     let found = repo.tool("list_screens", "{}");
