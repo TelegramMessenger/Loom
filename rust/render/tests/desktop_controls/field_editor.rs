@@ -427,7 +427,7 @@ fn a_field_under_selectable_text_takes_the_press_and_a_cover_above_natives_keeps
         for clicks in 1..=2 {
             screen.down_again(100., 50., clicks);
             if !screen.page.declines_focus_at(at(100., 50.)).unwrap() {
-                screen.typed(Typed::Focus(None, Some(Press { point: at(100., 50.), clicks, extends: false })));
+                screen.typed(Typed::Focus(None, Some(Press { point: at(100., 50.), clicks: clicks.into(), extends: false })));
             }
             screen.up(100., 50.);
         }
