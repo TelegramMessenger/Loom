@@ -230,7 +230,7 @@ public final class LoomRustSession {
     #endif
     public private(set) var hasPagers = false, declinesFocus = false, hasLoadMore = false, hasGeometryBindings = false
     public private(set) var hasSwallowsScroll = false, hasDragThresholds = false, hasBusy = false
-    package private(set) var hasTransitions = false, hasOpacity = false
+    package private(set) var hasTransitions = false
     public private(set) var busyGeneration = 0
     public private(set) var changeCount = 0
     package private(set) var hierarchyGeneration = 0
@@ -547,22 +547,10 @@ public final class LoomRustSession {
         return false
     }
 
-    package func tracksLazyRowRemoval(_ root: Element) -> Bool { lazyRowResources?.removals[ObjectIdentifier(root)] != nil }
-
-    @discardableResult
-    package func mergeLazyRowRemovals(into removed: inout [Element]) -> Bool {
-        guard let resources = lazyRowResources, !resources.removals.isEmpty else { return false }
-        let count = removed.count
-        let present = Set(removed.map { ObjectIdentifier($0) })
-        for (id, removal) in resources.removals where !present.contains(id) { removed.append(removal) }
-        return removed.count != count
-    }
-
-    package func finishLazyRowRemovals(_ removed: [Element]) {
+    package func finishLazyRowRemovals() {
         guard let resources = lazyRowResources, resources.awaitsRetirement else { return }
         precondition(Thread.isMainThread)
-        let retiring = resources.takeRetiring(removed)
-        guard !retiring.isEmpty else { return }
+        let retiring = resources.takeRetiring()
         resources.retiringBatches += 1
         defer {
             resources.retiringBatches -= 1
@@ -571,16 +559,12 @@ public final class LoomRustSession {
         for lease in retiring { lease.end() }
     }
 
-    @discardableResult
-    package func endLazyRowResources(detach: (Element) -> Void) -> Bool {
-        guard let resources = lazyRowResources, resources.isActive, !resources.preparing else { return false }
+    package func endLazyRowResources() {
+        guard let resources = lazyRowResources, resources.isActive, !resources.preparing else { return }
         precondition(Thread.isMainThread)
         lazyRowResources = nil
-        detach(root)
-        for removal in resources.removals.values { detach(removal) }
-        for lease in resources.takeRetiring(Array(resources.removals.values)) { lease.end() }
+        for lease in resources.takeRetiring() { lease.end() }
         for lease in resources.pageRows.values { lease.end() }
-        return true
     }
 
     private var pending = UpdateResult()
@@ -676,8 +660,7 @@ public final class LoomRustSession {
         while let id = lists.integer(8), let list = instances[id] {
             for case let .move(key, _, from) in ops {
                 guard let i = lazyIndex(of: key, in: list, hint: from), let rows = list.lazyRows, rows.indices.contains(i) else { continue }
-                let offset = list.rowOffsets.indices.contains(i) ? list.rowOffsets[i] : 0
-                moves.append(LoomLazyRowMove(list: list, key: key, row: rows[i], oldOffset: offset, oldIndex: i))
+                moves.append(LoomLazyRowMove(list: list, key: key, oldIndex: i))
             }
         }
         return moves
@@ -1096,7 +1079,7 @@ public final class LoomRustSession {
         if !lazyForEaches.elementsEqual(lists, by: { $0 === $1 }) { lazyListGeneration &+= 1 }
         lazyForEaches = lists
         for list in lists {
-            if layout, !projectingRows, list.isLazyGrid, let id = list.scrollInstance, old[id] != nil,
+            if layout, !projectingRows, list.gridColumns > 0, let id = list.scrollInstance, old[id] != nil,
                let scroll = sequence(first: list, next: { $0.layoutParent }).first(where: { $0.kind.isScroll }) {
                 _ = handle?.observe([.string("gridEdit"), .int(Int(truncatingIfNeeded: id)), .double(scroll.scrollOffset.y)])
             }
@@ -1299,7 +1282,7 @@ public final class LoomRustSession {
         (hasLoadMore, hasGeometryBindings) = (has(LOOM_FACT_LOADS_MORE), has(LOOM_FACT_BINDS_GEOMETRY))
         hasSwallowsScroll = has(LOOM_FACT_SWALLOWS_SCROLL)
         (hasDragThresholds, hasBusy) = (has(LOOM_FACT_HAS_DRAG_THRESHOLDS), has(LOOM_FACT_BUSY))
-        (hasTransitions, hasOpacity) = (has(LOOM_FACT_HAS_TRANSITIONS), has(LOOM_FACT_HAS_OPACITY))
+        hasTransitions = has(LOOM_FACT_HAS_TRANSITIONS)
         guard opening != .borrowed else { return }
         (hoverHandlers, scrubHandlers, pressHandlers) = (has(LOOM_FACT_HEARS_HOVER), has(LOOM_FACT_HEARS_SCRUB), has(LOOM_FACT_HEARS_PRESS))
         (dropTargets, pinchHandlers) = (has(LOOM_FACT_TAKES_DROPS), has(LOOM_FACT_HEARS_PINCH))
@@ -1576,13 +1559,12 @@ public final class LoomRustSession {
         _ = request([.string("leaseLists"), .list([])])
         _ = request([.string("retireRows"), .list([])])
         runtime.releasePageRows()
-        finishPageRows(runtime)
+        runtime.finishLazyRowRemovals()
     }
-    private func finishPageRows(_ runtime: LoomRustSession) { if runtime.hasPendingLazyRowRemovals { runtime.finishLazyRowRemovals([]) } }
     package func retirePageRows(afterProjection: Bool = false) {
         guard let runtime, runtime.hasLazyRowResources, var reply = request([.string("retireRows"), .list(leasedLists.map { .int(Int($0)) })]) else { return }
         while let id = reply.integer(8) { runtime.releasePageRow(id) }
-        if !afterProjection { finishPageRows(runtime) }
+        if !afterProjection { runtime.finishLazyRowRemovals() }
     }
     package func leasePageRows(_ nodes: [Int32]) -> Bool {
         guard nodes != leasedLists else { return true }

@@ -311,6 +311,91 @@ fn literal_model_kind_with_dynamic_or_duplicate_fields_is_refused() {
         Instr::MakeRecord([Rc::from("kind"), Rc::from("scale")].into()),
     ]));
     allowed(&expr(vec![Instr::Slot(0), Instr::MakeRecord([Rc::from("kind")].into())]));
+    refused(
+        &expr(vec![
+            Instr::Push(Value::string("model")),
+            Instr::Slot(0),
+            Instr::JumpIfFalse(5),
+            Instr::Push(Value::Int(1)),
+            Instr::Jump(6),
+            Instr::Push(Value::Int(2)),
+            Instr::MakeRecord([Rc::from("kind"), Rc::from("scale")].into()),
+        ]),
+        UNSUPPORTED,
+    );
+    refused(
+        &expr(vec![
+            Instr::Slot(0),
+            Instr::JumpIfFalse(4),
+            Instr::Push(Value::Int(1)),
+            Instr::Jump(5),
+            Instr::Push(Value::Int(2)),
+            Instr::Push(Value::string("model")),
+            Instr::MakeRecord([Rc::from("scale"), Rc::from("kind")].into()),
+        ]),
+        UNSUPPORTED,
+    );
+    refused(
+        &expr(vec![
+            Instr::Push(Value::string("model")),
+            Instr::Slot(0),
+            Instr::ShortCircuit(loom_compiler::BinaryOp::And, 4),
+            Instr::Slot(0),
+            Instr::MakeRecord([Rc::from("kind"), Rc::from("visible")].into()),
+        ]),
+        UNSUPPORTED,
+    );
+    let mut mapped = expr(vec![
+        Instr::Push(Value::string("model")),
+        Instr::Slot(0),
+        Instr::Each(loom_compiler::EachOp::Map, 1, 0),
+        Instr::MakeRecord([Rc::from("kind"), Rc::from("items")].into()),
+    ]);
+    mapped.exprs.push(Expr::new(vec![Instr::Local(0)]));
+    refused(&mapped, UNSUPPORTED);
+    refused(
+        &expr(vec![
+            Instr::Slot(0),
+            Instr::JumpIfFalse(4),
+            Instr::Push(Value::string("model")),
+            Instr::Jump(5),
+            Instr::Push(Value::string("model")),
+            Instr::MakeRecord([Rc::from("kind")].into()),
+        ]),
+        UNSUPPORTED,
+    );
+    allowed(&expr(vec![
+        Instr::Slot(0),
+        Instr::JumpIfFalse(4),
+        Instr::Push(Value::string("model")),
+        Instr::Jump(5),
+        Instr::Push(Value::string("box")),
+        Instr::MakeRecord([Rc::from("kind")].into()),
+    ]));
+    allowed(&expr(vec![
+        Instr::Push(Value::string("box")),
+        Instr::Slot(0),
+        Instr::JumpIfFalse(5),
+        Instr::Push(Value::Int(1)),
+        Instr::Jump(6),
+        Instr::Push(Value::Int(2)),
+        Instr::MakeRecord([Rc::from("kind"), Rc::from("scale")].into()),
+    ]));
+    for prefix in [
+        Instr::Field("a".into()),
+        Instr::Store(0),
+        Instr::Binary(loom_compiler::BinaryOp::Add),
+        Instr::JumpIfFalse(1),
+    ] {
+        refused(
+            &expr(vec![
+                prefix,
+                Instr::Push(Value::string("model")),
+                Instr::MakeRecord([Rc::from("kind")].into()),
+            ]),
+            UNSUPPORTED,
+        );
+    }
 }
 
 fn tilemap(change: &str, value: Value) -> Value {
@@ -428,6 +513,75 @@ fn built_game_art() {
     refused(&built("sprite", &["sheet", "kind"], pixels.clone()), UNSUPPORTED);
     refused(&built("sprite", &["kind", "map", "sheet"], pixels.clone()), UNSUPPORTED);
     refused(&built("sprite", &["kind", "sheet"], record(&[])), UNSUPPORTED);
+}
+
+#[test]
+fn built_game_art_validates_actual_kind_and_rejects_duplicate_kind() {
+    let pixels = record(&[("pixels", record(&[]))]);
+    let map = tilemap("", Value::Null);
+    let map_data = match map {
+        Value::Record(fields) => fields.get("map").cloned().unwrap(),
+        _ => unreachable!(),
+    };
+    let expr = |code: Vec<Instr>| {
+        let mut document =
+            page(vec![Node::new(NodeKind::Rect, vec![Prop::new(PropKey::Game, PropValue::Expr(0))], vec![])]);
+        document.state = vec![StateSlot { name: "s".into(), initial: Value::Int(1) }];
+        document.exprs = vec![Expr::new(code)];
+        document
+    };
+    allowed(&expr(vec![
+        Instr::Push(Value::string("sprite")),
+        Instr::Slot(0),
+        Instr::Push(pixels.clone()),
+        Instr::MakeRecord([Rc::from("kind"), Rc::from("frame"), Rc::from("sheet")].into()),
+    ]));
+    allowed(&expr(vec![
+        Instr::Push(Value::string("sprite")),
+        Instr::Slot(0),
+        Instr::JumpIfFalse(5),
+        Instr::Push(Value::Int(1)),
+        Instr::Jump(6),
+        Instr::Push(Value::Int(2)),
+        Instr::Push(pixels.clone()),
+        Instr::MakeRecord([Rc::from("kind"), Rc::from("frame"), Rc::from("sheet")].into()),
+    ]));
+    refused(
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(Value::string("tilemap")),
+            Instr::Push(pixels.clone()),
+            Instr::MakeRecord([Rc::from("kind"), Rc::from("kind"), Rc::from("sheet")].into()),
+        ]),
+        UNSUPPORTED,
+    );
+    refused(
+        &expr(vec![
+            Instr::Push(Value::string("tilemap")),
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(map_data),
+            Instr::MakeRecord([Rc::from("kind"), Rc::from("kind"), Rc::from("map")].into()),
+        ]),
+        UNSUPPORTED,
+    );
+    refused(
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::MakeRecord([Rc::from("wrapped")].into()),
+            Instr::Push(pixels.clone()),
+            Instr::MakeRecord([Rc::from("kind"), Rc::from("sheet")].into()),
+        ]),
+        UNSUPPORTED,
+    );
+    refused(
+        &expr(vec![
+            Instr::Push(Value::string("sprite")),
+            Instr::Push(Value::string("other")),
+            Instr::Push(pixels),
+            Instr::MakeRecord([Rc::from("kind"), Rc::from("sheet")].into()),
+        ]),
+        UNSUPPORTED,
+    );
 }
 
 #[test]

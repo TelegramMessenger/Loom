@@ -955,6 +955,11 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                     let surface = Surface { dark, fields, ..surface(settings)? };
                     if let Some(hosted) = &mut live.metrics.hosted { hosted.prepare(&mut live.page, &surface); }
                     live.page.place_host_frames(&mut live.metrics, surface, options, &previous, kept, (later, step, margin)).ok()?;
+                    // A legacy place packet doesn't supply an accessibility preference at all.
+                    if integer::<u32>(*list(settings)?.get(5)?)? & (1 << 29) != 0 {
+                        live.surface.reduces_motion = surface.reduces_motion;
+                        live.page.set_host_reduced_motion(surface.reduces_motion);
+                    }
                     live.surface.now = surface.now;
                     let layout = &live.page.snapshot().ok()?.layout.layout;
                     let after = [layout.measure_count, layout.place_count, layout.arrange_count, layout.move_count, layout.list_walks];
@@ -1081,6 +1086,10 @@ pub(super) fn command(id: u64, handle: &PageHandle, asked: program::Asked<'_>) -
                 }
                 [Input::Text("mediaChanged"), Input::List(names)] => {
                     super::media_slots::changed(&mut live.page, names)?;
+                    return Some(vec![1]);
+                }
+                [Input::Text("mediaChanged"), Input::List([]), Input::Bool(true)] => {
+                    live.stirs += 1;
                     return Some(vec![1]);
                 }
                 [Input::Text("rowHeights"), Input::List(hints)] => {

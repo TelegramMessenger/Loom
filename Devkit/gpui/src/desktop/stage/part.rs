@@ -19,7 +19,7 @@ pub(super) enum Draw {
     #[cfg(feature = "desktop")]
     Scene(SceneStep),
     #[cfg(feature = "desktop")]
-    Loop(crate::desktop::media::frame_pictures::ResidentLoop, crate::desktop::media::Draw),
+    Loop(crate::desktop::media::frame_pictures::ResidentLoop, LoopTarget),
     #[cfg(feature = "desktop")]
     Quad(TimedQuad),
     #[cfg(feature = "desktop")]
@@ -32,6 +32,30 @@ pub(super) enum Draw {
     Dust(Rc<super::runtime_render::DustStep>, gpui::Point<Pixels>),
     #[cfg(feature = "desktop")]
     DustPage(DustPage),
+}
+
+#[cfg(feature = "desktop")]
+#[derive(Clone)]
+pub(super) enum LoopTarget {
+    Image(crate::desktop::media::Draw),
+    Row(Rc<super::retained::Row>, gpui::Point<Pixels>, crate::desktop::media::Draw),
+}
+
+#[cfg(feature = "desktop")]
+impl LoopTarget {
+    fn image_area(&self) -> Bounds<Pixels> {
+        match self {
+            Self::Image(draw) => draw.bounds.intersect(&draw.image),
+            Self::Row(_, by, draw) => (draw.bounds + *by).intersect(&(draw.image + *by)),
+        }
+    }
+
+    fn reach(&self) -> Bounds<Pixels> {
+        match self {
+            Self::Image(draw) => draw.bounds.intersect(&draw.image),
+            Self::Row(row, by, _) => row.ink + *by,
+        }
+    }
 }
 
 #[cfg(feature = "desktop")]
@@ -246,30 +270,61 @@ impl Stage {
         if !self.can_play() || !(0. ..=f64::INFINITY).contains(&wait) { return false; }
         let Some(data) = crate::desktop::media::still(texture) else { return false };
         let mut slots = Vec::new();
+        let mut hits = 0usize;
         for (at, item) in self.frame.items.iter().enumerate().skip(start) {
             match &item.shape {
-                Shape::Row(row, _) if row.pictures.contains(&data.id) => return false,
+                Shape::Row(row, by) if row.pictures.contains(&data.id) && !item.clip.is_empty() => {
+                    if self.layers.reads_item(at, &(row.ink + *by))
+                        || self.parts.drawn.iter().any(|part| part.items.contains(&at))
+                    {
+                        return false;
+                    }
+                    let mut found = None;
+                    for inner in &row.items {
+                        if let Shape::Image(draw) = &inner.shape && draw.data.id == data.id {
+                            if draw.opacity != 1. { return false; }
+                            hits += 1;
+                            found.get_or_insert_with(|| draw.clone());
+                        }
+                    }
+                    let Some(draw) = found else { return false };
+                    slots.push((at, item.clip, LoopTarget::Row(row.clone(), *by, draw)));
+                }
                 Shape::Image(draw) if draw.data.id == data.id && !item.clip.is_empty() => {
                     if draw.opacity != 1. || layer::drawn(item).is_some_and(|area| self.layers.reads_item(at, &area))
                         || self.parts.drawn.iter().any(|part| part.items.contains(&at))
                     {
                         return false;
                     }
-                    slots.push((at, item.clip, draw.clone()));
+                    hits += 1;
+                    slots.push((at, item.clip, LoopTarget::Image(draw.clone())));
                 }
                 _ => {}
             }
         }
-        if slots.is_empty() || slots.len() > 1 && !cycle.shared() { return false; }
-        for (at, clip, draw) in slots {
+        if slots.is_empty() || hits > 1 && !cycle.shared() { return false; }
+        for (at, clip, target) in slots {
             let mut wait = wait;
             if cycle.arrival.is_some() {
                 wait = 0.;
-            } else if cycle.outline.id != 0 && draw.data.size(0).width.0 > 1 {
-                if let Shape::Image(initial) = &mut self.frame.items[at].shape { initial.opacity *= 0.2; }
-                if !cycle.reduced { wait = 0.; }
+            } else if cycle.outline.id != 0 {
+                match &target {
+                    LoopTarget::Image(draw) if draw.data.size(0).width.0 > 1 => {
+                        if let Shape::Image(initial) = &mut self.frame.items[at].shape { initial.opacity *= 0.2; }
+                        if !cycle.reduced { wait = 0.; }
+                    }
+                    LoopTarget::Row(_, _, draw) if draw.data.size(0).width.0 > 1 => {
+                        if let Shape::Row(row, _) = &mut self.frame.items[at].shape
+                            && let Some(dimmed) = row.dimmed(draw.data.id, 0.2)
+                        {
+                            *row = dimmed;
+                        }
+                        if !cycle.reduced { wait = 0.; }
+                    }
+                    _ => {}
+                }
             }
-            self.play_slot(at, clip, Draw::Loop(cycle, draw), wait);
+            self.play_slot(at, clip, Draw::Loop(cycle, target), wait);
         }
         if !cycle.restages { cycle.retain(); }
         true
@@ -291,6 +346,7 @@ impl Stage {
             match shape {
                 Shape::Image(draw) if depth == 0 && matches!(item.shape, Shape::Image(_)) => { free.insert(draw.data.id); }
                 Shape::Image(draw) => { grouped.insert(draw.data.id); }
+                Shape::Row(row, _) if depth == 0 => free.extend(row.pictures.iter().copied()),
                 Shape::Row(row, _) => grouped.extend(row.pictures.iter().copied()),
                 _ => {}
             }
@@ -579,12 +635,17 @@ impl Stage {
             Shape::Group(_, area) => round.trims(&layer::whole_pixels(area.intersect(&item.clip), self.scale), self.scale),
             _ => round.cuts(item, self.scale),
         });
+        #[cfg(feature = "desktop")]
+        let is_row_loop = matches!(part.draw, Draw::Loop(_, LoopTarget::Row(..)));
+        #[cfg(not(feature = "desktop"))]
+        let is_row_loop = false;
         !part.rounds.iter().any(is_cut) && items.iter().all(|item| {
             if let Shape::Group(_, area) = &item.shape {
                 let area = layer::whole_pixels(area.intersect(&item.clip), self.scale);
                 return part.is_particle() && !self.layers.reads_item(part.items.start, &area) && part.has_room(area);
             }
             let is_plain = matches!(item.shape, Shape::Quad(..) | Shape::Path(..) | Shape::Image(_) | Shape::Specks(_))
+                || is_row_loop && matches!(item.shape, Shape::Row(..) | Shape::Text(..))
                 || part.is_particle() && matches!(item.shape, Shape::Text(..) | Shape::Shadow(..));
             is_plain && layer::drawn(item).is_none_or(|area| !self.layers.reads_item(part.items.start, &area) && part.has_room(layer::whole_pixels(area, self.scale)))
         })
@@ -686,16 +747,16 @@ impl Part {
     }
 
     pub(super) fn picture_area(&self, frame: &Frame) -> Option<Bounds<Pixels>> {
-        let draw = match &self.draw {
+        let area = match &self.draw {
             #[cfg(feature = "desktop")]
-            Draw::Loop(_, draw) => draw,
+            Draw::Loop(_, target) => target.image_area(),
             Draw::Inline(..) => {
                 let Shape::Image(draw) = &frame.items.get(self.items.start)?.shape else { return None };
-                draw
+                draw.bounds.intersect(&draw.image)
             }
             _ => return None,
         };
-        Some(draw.bounds.intersect(&draw.image).intersect(&self.clip))
+        Some(area.intersect(&self.clip))
     }
 
     fn in_view(&self, frame: &Frame, scroll: Option<&super::scroll::Scroll>) -> bool {
@@ -773,7 +834,7 @@ impl Part {
             Draw::Arc(arc) => arc.reach(stage)?,
             Draw::Parked(_) => self.clip,
             #[cfg(feature = "desktop")]
-            Draw::Loop(_, draw) => draw.bounds.intersect(&draw.image),
+            Draw::Loop(_, target) => target.reach(),
             #[cfg(feature = "desktop")]
             Draw::Scene(step) => step.draw.bounds.intersect(&step.draw.image),
             #[cfg(feature = "desktop")]
@@ -945,25 +1006,82 @@ impl Part {
                 step.wait(time)
             }),
             #[cfg(feature = "desktop")]
-            Draw::Loop(cycle, draw) => {
+            Draw::Loop(cycle, target) => {
                 let ready = cycle.outline.id == 0 || cycle.notified || cycle.arrival.is_some();
                 let sample = if cycle.restages {
                     cycle.arrival.map(|_| (0, f64::INFINITY))
                 } else if ready { cycle.sample(time - staged_at()) } else { None };
                 cycle.notified = false;
                 let (id, mut wait) = sample.unwrap_or((0, -1.));
-                if id != 0 {
-                    if let Some(data) = crate::desktop::media::still(id) {
-                        super::image(crate::desktop::media::Draw { data, ..draw.clone() });
-                    } else { wait = -1.; }
-                } else if (cycle.restages || cycle.outline.id == 0) && sample.is_some() {
-                    super::image(draw.clone());
-                }
-                if cycle.outline.id != 0 {
-                    if id != 0 { cycle.arrival.get_or_insert(time); }
-                    if let Some(next) = cycle.paint_outline(draw, time) { wait = next; }
-                    else if cycle.arrival.is_some() { cycle.outline = Default::default(); }
-                    else { wait = f64::INFINITY; }
+                match target {
+                    LoopTarget::Image(draw) => {
+                        if id != 0 {
+                            if let Some(data) = crate::desktop::media::still(id) {
+                                super::image(crate::desktop::media::Draw { data, ..draw.clone() });
+                            } else { wait = -1.; }
+                        } else if (cycle.restages || cycle.outline.id == 0) && sample.is_some() {
+                            super::image(draw.clone());
+                        }
+                        if cycle.outline.id != 0 {
+                            if id != 0 { cycle.arrival.get_or_insert(time); }
+                            if let Some(next) = cycle.paint_outline(draw, time) { wait = next; }
+                            else if cycle.arrival.is_some() { cycle.outline = Default::default(); }
+                            else { wait = f64::INFINITY; }
+                        }
+                    }
+                    LoopTarget::Row(row, by, draw) => {
+                        let clip = self.clip;
+                        let has_outline = cycle.outline.id != 0;
+                        if id == 0 && !has_outline {
+                            if sample.is_some() {
+                                stage(|s| s.frame.items.push(Item {
+                                    clip,
+                                    shape: Shape::Row(row.clone(), *by),
+                                    curve: gpui::CornerCurve::Circular,
+                                }));
+                            }
+                        } else {
+                            let data = if id != 0 {
+                                let found = crate::desktop::media::still(id);
+                                if found.is_none() { wait = -1.; }
+                                found
+                            } else {
+                                None
+                            };
+                            if id == 0 || data.is_some() {
+                                let items = row.expanded(*by, &clip);
+                                let keep_original = (cycle.restages || !has_outline) && sample.is_some();
+                                if has_outline && id != 0 { cycle.arrival.get_or_insert(time); }
+                                let mut outline_next: Option<f64> = None;
+                                for mut item in items {
+                                    if let Shape::Image(image) = &mut item.shape && image.data.id == draw.data.id {
+                                        let shifted = image.clone();
+                                        let item_clip = item.clip;
+                                        if let Some(data) = &data {
+                                            image.data = data.clone();
+                                            stage(|s| s.frame.items.push(item));
+                                        } else if keep_original {
+                                            stage(|s| s.frame.items.push(item));
+                                        }
+                                        if has_outline {
+                                            stage(|s| s.clips.push(item_clip));
+                                            if let Some(next) = cycle.paint_outline(&shifted, time) {
+                                                outline_next = Some(outline_next.map_or(next, |cur| cur.min(next)));
+                                            }
+                                            stage(|s| { s.clips.pop(); });
+                                        }
+                                    } else {
+                                        stage(|s| s.frame.items.push(item));
+                                    }
+                                }
+                                if has_outline {
+                                    if let Some(next) = outline_next { wait = next; }
+                                    else if cycle.arrival.is_some() { cycle.outline = Default::default(); }
+                                    else { wait = f64::INFINITY; }
+                                }
+                            }
+                        }
+                    }
                 }
                 wait
             }
@@ -1190,6 +1308,11 @@ impl Scene {
 
     #[cfg(feature = "desktop")]
     pub(super) fn leaving(&self, items: &Range<usize>, moves: impl Fn(&Range<usize>) -> bool) -> Option<Self> {
+        let has_cycles = !self.cycles_in(items).is_empty();
+        let has_arcs = self.arcs().iter().any(|arc| items.contains(&arc.item));
+        if self.parts.is_empty() && !has_cycles && !has_arcs {
+            return None;
+        }
         let is_in = |part: &Part| !part.items.is_empty() && items.start <= part.items.start && part.items.end <= items.end;
         let goes_on = |part: &&Part| is_in(part) && match &part.draw {
             Draw::Particles(step, _) => !step.is_leaf() || !moves(&part.items),
@@ -1197,11 +1320,12 @@ impl Scene {
             Draw::Dust(step, _) => !step.hosted(),
             _ => false,
         };
-        let mut scene = Self::default();
-        scene.parts = self.parts.iter().filter(goes_on).cloned().collect::<Vec<_>>().into();
-        if scene.parts.is_empty() && self.cycles_in(items).is_empty() && !self.arcs().iter().any(|arc| items.contains(&arc.item)) {
+        let parts: Vec<_> = self.parts.iter().filter(goes_on).cloned().collect();
+        if parts.is_empty() && !has_cycles && !has_arcs {
             return None;
         }
+        let mut scene = Self::default();
+        scene.parts = parts.into();
         scene.frame = self.frame.clone();
         Some(scene)
     }

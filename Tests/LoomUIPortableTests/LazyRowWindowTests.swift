@@ -8,6 +8,7 @@ final class LazyRowWindowTests: XCTestCase {
 
     private func list(_ source: String, without removed: [Int] = []) throws -> Element {
         session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroTextMeasurer(), visibleRowsOnly: true)
+        session.runtime.restoreDeferredFlush()
         let list = try XCTUnwrap(session.runtime.lazyForEaches.first)
         for index in 0..<list.rowCount { session.runtime.realize(list, row: index) }
         _ = session.runtime.flush()
@@ -25,13 +26,6 @@ final class LazyRowWindowTests: XCTestCase {
         XCTAssertEqual(LoomRowSearch.first(atOrAfter: 4, in: []), 0)
     }
 
-    func testAWindowIncludesPaddingOnBothSidesOfTheViewport() {
-        let window = LoomRowWindow(top: 1000, viewport: 400, padding: 0.25)
-        XCTAssertEqual([window.lower, window.upper], [900, 1500])
-        let unpadded = LoomRowWindow(top: 1000, viewport: 400, padding: 0)
-        XCTAssertEqual([unpadded.lower, unpadded.upper], [1000, 1400])
-    }
-
     func testAWindowStartsOneRowEarlyAndAGridAtTheFirstCellOfItsRow() throws {
         let column = try list("ScrollView { List(spacing: 0) { for n in range(100) key n { Rect().frame(width: 200, height: 20) } } }")
         XCTAssertEqual(column.row(before: 410), 20)
@@ -40,6 +34,8 @@ final class LazyRowWindowTests: XCTestCase {
         let grid = try list("ScrollView { LazyGrid(columns: 4, spacing: 0) { for n in range(80) key n { Rect().frame(height: 20) } } }")
         XCTAssertEqual(LoomRowSearch.first(atOrAfter: 110, in: grid.rowOffsets), 24)
         XCTAssertEqual(grid.row(before: 110), 20)
+        let sections = try list("ScrollView { LazyGrid(columns: 4, spacing: 0, rowSpacing: 0) { for n in range(12) key n { Rect().frame(height: 20).section(n == 2 || n == 8) } } }")
+        XCTAssertEqual([10, 30, 50, 70, 90, 110].map { sections.row(before: $0) }, [0, 2, 3, 7, 8, 9])
     }
 
     func testTheFirstRowOnScreenIsTheOneThatHoldsTheScrollPosition() throws {

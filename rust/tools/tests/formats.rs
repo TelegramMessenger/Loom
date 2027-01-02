@@ -531,3 +531,223 @@ VStack {
     }
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn file_size_rounding_changes_the_unit_and_keeps_local_plurals() {
+    let folder = folder("size-thresholds");
+    for (locale, sizes, expected) in [
+        ("en_US", "0,1,512,512.5,999.96,999949,999960,999999,999960000,999960000000000,1000000000000000000,12340000000000000000",
+         &["0 bytes", "1 byte", "512 bytes", "512.5 bytes", "1 kB", "999.9 kB", "1 MB", "1 MB", "1 GB", "1 PB", "1,000 PB", "12,340 PB"][..]),
+        ("ru_RU", "2,102,512,1500,3400000000", &["2 байта", "102 байта", "512 байт", "1,5 кБ", "3,4 ГБ"]),
+        ("de_DE", "2500000", &["2,5 MB"]),
+        ("fr_FR", "1500000", &["1,5\u{202f}Mo"]),
+    ] {
+        let page = format!(r#"state out = []
+            on run {{ out = map([{sizes}], n => formatFileSize(n)) }}
+            Text("")"#);
+        let test = format!(r#"test "sizes" {{ handle("run"); expect(out == [{}]) }}"#,
+            expected.iter().map(|s| format!(r#""{s}""#)).collect::<Vec<_>>().join(", "));
+        let output = shown(&folder, &page, &test, &[("LOOM_LOCALE", locale)]);
+        assert_eq!(output.trim(), "1 passed, 0 failed", "{locale}: {output}");
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn relative_dates_use_calendar_boundaries_in_both_directions() {
+    let folder = folder("relative-boundaries");
+    for (locale, cases) in [
+        ("en_US", &[
+            (0, "in 0 seconds", "in 0 seconds"), (1, "1 second ago", "in 1 second"),
+            (119, "1 minute ago", "in 1 minute"), (3600, "1 hour ago", "in 1 hour"),
+            (7199, "1 hour ago", "in 1 hour"), (86400, "1 day ago", "in 1 day"),
+            (172799, "1 day ago", "in 1 day"), (604800, "1 week ago", "in 1 week"),
+            (2592000, "4 weeks ago", "in 1 month"), (31536000, "1 year ago", "in 11 months"),
+        ][..]),
+        ("ru_RU", &[(7200, "2 часа назад", "через 2 часа")]),
+        ("de_DE", &[(259200, "vor 3 Tagen", "in 3 Tagen")]),
+    ] {
+        let offsets = cases.iter().flat_map(|&(n, _, _)| [-n, n]).collect::<Vec<_>>();
+        let expected = cases.iter().flat_map(|&(_, past, future)| [past, future]).collect::<Vec<_>>();
+        let page = format!(r#"state out = []
+            on run {{ out = map({offsets:?}, n => relativeDate(1700000000 + n, 1700000000)) }}
+            Text("")"#);
+        let test = format!(r#"test "dates" {{ handle("run"); expect(out == {expected:?}) }}"#);
+        let output = shown(&folder, &page, &test, &[("LOOM_LOCALE", locale), ("LOOM_TIMEZONE", "UTC")]);
+        assert_eq!(output.trim(), "1 passed, 0 failed", "{locale}: {output}");
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn date_parts_and_iso_round_trips_use_local_time() {
+    let folder = folder("iso-parts");
+    let page = r#"state parts = nil
+        state local = nil
+        state iso = []
+        state days = []
+        on run {
+            parts = dateParts(1710498030)
+            local = dateParts(1710498030, "America/New_York")
+            let date = dateParse("2024-03-15T10:20:30Z")
+            iso = [dateFormat(date), dateFormat(dateParse("2024-03-15T10:20:30.25Z")),
+                dateFormat(date, "Asia/Tokyo"), dateFormat(dateParse("2024-03-15T10:20:30.5Z"), "America/New_York"),
+                dateFormat(date, "No/SuchZone"), dateParse("2024-02-30T00:00:00Z")]
+            days = [dateDayRange(date, "UTC"), dateParts(1704067199, "UTC").dayOfYear,
+                dateParts(1704067200, "UTC").year, dateParts(nil), dateParts(1, "No/SuchZone")]
+        }
+        Text("")"#;
+    for (zone, hour, offset) in [("UTC", 10, 0), ("Asia/Tokyo", 19, 32400)] {
+        let test = format!(r#"test "dates" {{
+            handle("run")
+            expect(parts.year == 2024 && parts.month == 3 && parts.day == 15 && parts.weekday == 6 && parts.dayOfYear == 75)
+            expect(parts.hour == {hour} && parts.minute == 20 && parts.second == 30 && parts.tzOffset == {offset})
+            expect(local.hour == 6 && local.tzOffset == -14400)
+            expect(iso == ["2024-03-15T10:20:30Z", "2024-03-15T10:20:30.250Z", "2024-03-15T19:20:30+09:00", "2024-03-15T06:20:30.500-04:00", nil, nil])
+            expect(days == [[["seconds": 1710460800.0], ["seconds": 1710547200.0]], 365, 2024, nil, nil])
+        }}"#);
+        let output = shown(&folder, page, &test, &[("LOOM_TIMEZONE", zone)]);
+        assert_eq!(output.trim(), "1 passed, 0 failed", "{zone}: {output}");
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn unit_amounts_keep_integer_precision_and_local_separators() {
+    let folder = folder("unit-amounts");
+    let page = r#"state out = []
+        on run { out = map([parseInt("1234567890123456789"), 1234567890, 1234567890000], n => formatUnits(n, 9, 2)) }
+        Text("")"#;
+    for (locale, expected) in [
+        ("en_US", ["1,234,567,890.12", "1.23", "1,234.56"]),
+        ("de", ["1.234.567.890,12", "1,23", "1.234,56"]),
+    ] {
+        let test = format!(r#"test "units" {{ handle("run"); expect(out == {expected:?}) }}"#);
+        let output = shown(&folder, page, &test, &[("LOOM_LOCALE", locale)]);
+        assert_eq!(output.trim(), "1 passed, 0 failed", "{locale}: {output}");
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn fixed_zone_offsets_stop_before_fifteen_hours() {
+    let folder = folder("fixed-offsets");
+    let page = r#"state clocks = []
+        state rejected = []
+        on run {
+            clocks = map(["GMT+0300", "GMT-0330", "GMT+1400", "GMT-1400", "GMT+1459"],
+                zone => formatDatePattern(1704067200, "HH:mm", "en_US", zone))
+            rejected = map(["GMT+1500", "GMT-1500", "GMT+1800", "GMT-1800"],
+                zone => [formatDatePattern(0, "HH:mm", "en_US", zone), formatDate(0, "medium", "en_US", zone),
+                    dateFormat(["seconds": 0], zone), dateParts(0, zone)])
+        }
+        Text("")"#;
+    let test = r#"test "offsets" {
+        handle("run")
+        expect(clocks == ["03:00", "20:30", "14:00", "10:00", "14:59"])
+        expect(rejected == [[nil, nil, nil, nil], [nil, nil, nil, nil], [nil, nil, nil, nil], [nil, nil, nil, nil]])
+    }"#;
+    let output = shown(&folder, page, test, &[]);
+    fs::remove_dir_all(folder).unwrap();
+    assert_eq!(output.trim(), "1 passed, 0 failed", "{output}");
+}
+
+#[test]
+fn named_zones_keep_fractional_offsets_dates_and_summer_time() {
+    let folder = folder("named-offsets");
+    for (zone, clock, offset) in [
+        ("Asia/Kolkata", "05:30", "+05:30"), ("Asia/Kathmandu", "05:45", "+05:45"),
+        ("Asia/Samarkand", "05:00", "+05:00"), ("Asia/Ho_Chi_Minh", "07:00", "+07:00"),
+        ("Australia/Melbourne", "11:00", "+11:00"), ("Europe/Kyiv", "02:00", "+02:00"),
+        ("America/Detroit", "19:00", "-05:00"), ("America/Argentina/Buenos_Aires", "21:00", "-03:00"),
+    ] {
+        let (day, medium) = if offset.starts_with('-') { ("2023-12-31", "Dec 31, 2023") } else { ("2024-01-01", "Jan 1, 2024") };
+        let page = format!(r#"state out = []
+            on run {{
+                let t = 1704067200
+                let z = "{zone}"
+                out = [formatDatePattern(t, "HH:mm"), formatDatePattern(t, "HH:mm", "en_US", z),
+                    formatDate(t, "Hmm", "en_GB", z), formatDate(t, ["pattern": "yyyy-MM-dd"], "en_US", z),
+                    formatDate(t, "medium", "en_US", z), dateFormat(["seconds": t], z)]
+            }}
+            Text("")"#);
+        let test = format!(r#"test "zone" {{
+            handle("run")
+            expect(out == ["{clock}", "{clock}", "{clock}", "{day}", "{medium}", "{day}T{clock}:00{offset}"])
+        }}"#);
+        let output = shown(&folder, &page, &test, &[("LOOM_TIMEZONE", zone), ("LOOM_LOCALE", "en_US")]);
+        assert_eq!(output.trim(), "1 passed, 0 failed", "{zone}: {output}");
+    }
+    let test = r#"test "summer time" {
+        expect(formatDatePattern(1704067200, "HH:mm", "en_US", "America/New_York") == "19:00")
+        expect(formatDatePattern(1719792000, "HH:mm", "en_US", "America/New_York") == "20:00")
+        expect(formatDatePattern(1719792000, "HH:mm", "en_US", "America/Detroit") == "20:00")
+    }"#;
+    let output = shown(&folder, "Rect()", test, &[]);
+    assert_eq!(output.trim(), "1 passed, 0 failed", "{output}");
+    fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn number_and_currency_keep_odd_integers_above_two_to_the_53rd() {
+    let folder = folder("odd-integer");
+    let page = r#"state n = 0
+        state out = []
+        on run { n = 9007199254740993; out = [formatNumber(n), formatCurrency(n, "USD")] }
+        Text("")"#;
+    let test = r#"test "integer" {
+        handle("run")
+        expect(out == ["9,007,199,254,740,993", "$9,007,199,254,740,993.00"])
+    }"#;
+    let output = shown(&folder, page, test, &[("LOOM_LOCALE", "en_US")]);
+    fs::remove_dir_all(folder).unwrap();
+    assert_eq!(output.trim(), "1 passed, 0 failed", "{output}");
+}
+
+#[test]
+fn instant_shape_and_day_lengths_follow_the_local_clock() {
+    let folder = folder("local-days");
+    let page = r#"state dates = []
+        state lengths = []
+        func hours(span) = (span[1].seconds - span[0].seconds) / 3600
+        on run {
+            dates = map([["seconds": 100], ["seconds": 100.5], ["seconds": "100"], ["seconds": 100, "extra": 1],
+                ["seconds": -62135596801.0], ["seconds": 253402300800.999]], d => dateFormat(d))
+            lengths = [hours(dateDayRange(["seconds": 1710072000], "America/New_York")), hours(dateDayRange(["seconds": 1730635200], "America/New_York")), hours(dateDayRange(["seconds": 1710498030], "UTC"))]
+        }
+        Text("")"#;
+    let test = r#"test "dates" {
+        handle("run")
+        expect(dates == ["1970-01-01T00:01:40Z", "1970-01-01T00:01:40.500Z", nil, nil, nil, nil])
+        expect(lengths == [23.0, 25.0, 24.0])
+    }"#;
+    let output = shown(&folder, page, test, &[("LOOM_TIMEZONE", "UTC")]);
+    fs::remove_dir_all(folder).unwrap();
+    assert_eq!(output.trim(), "1 passed, 0 failed", "{output}");
+}
+
+#[test]
+fn decimal_precision_is_bounded_and_currency_codes_are_checked() {
+    let folder = folder("decimal-arguments");
+    let page = r#"state rounded = []
+        state values = []
+        state money = []
+        on run {
+            rounded = map([0, 2, -5], n => formatNumber(1234.5678, n))
+            values = [formatNumber(1234567), formatNumber(1234.5678), formatNumber(0.12345678901234, 20),
+                formatNumber(0 / 0), formatNumber(1 / 0), formatNumber("123"), formatNumber("abc")]
+            money = map(["usd", "US", "USDD", "123"], code => formatCurrency(10, code))
+        }
+        Text("")"#;
+    let test = r#"test "decimals" {
+        handle("run")
+        expect(rounded == ["1,235", "1,234.57", "1,235"])
+        expect(values == ["1,234,567", "1,234.568", "0.123456789012", nil, nil, "123", nil])
+        expect(money == [nil, nil, nil, nil] && formatCurrency(10) == nil)
+    }"#;
+    for (locale, scenario) in [("en_US", test), ("de_DE", r#"test "decimal comma" { expect(formatNumber(-42.5, 1) == "-42,5") }"#)] {
+        let output = shown(&folder, page, scenario, &[("LOOM_LOCALE", locale)]);
+        assert_eq!(output.trim(), "1 passed, 0 failed", "{locale}: {output}");
+    }
+    fs::remove_dir_all(folder).unwrap();
+}
