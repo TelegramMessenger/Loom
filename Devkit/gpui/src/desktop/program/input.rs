@@ -395,6 +395,15 @@ impl Page {
         with_page(self.0.id, |page| page.hold_deadline()).flatten().unwrap_or(f64::INFINITY)
     }
 
+    fn lift_row(&self) {
+        for page in self.tree() {
+            if let Some(at) = page.0.hands.pointer.get().filter(|_| page.0.hands.is_pressed.get()) {
+                let [x, y] = point(at);
+                page.touch(at, 0, &[Input::Int(control::CHECK_HOLD), x, y, Input::Bool(true), Input::Bool(true)]);
+            }
+        }
+    }
+
     fn check_hold(&self) {
         let hands = &self.0.hands;
         if self.hold() <= self.0.view.get().now
@@ -961,17 +970,20 @@ pub(super) fn touched() -> Option<Page> {
 
 extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifiers: u32) {
     if let Some(page) = touched() {
-        let kind = match kind {
+        let told = match kind {
             SHOWN_MOVE => 0,
             SHOWN_PRESS => 1,
             kind => kind,
         };
         let was_looking = page.is_looking();
-        let Some(at) = page.lead_pointer(kind, [x.into(), y.into()], button) else { return };
-        page.pointer(kind, at, button, clicks, modifiers);
+        let Some(at) = page.lead_pointer(told, [x.into(), y.into()], button) else { return };
+        page.pointer(told, at, button, clicks, modifiers);
         if !was_looking {
             page.begun_look(at);
         }
+    }
+    if kind == SHOWN_PRESS && let Some(page) = running() {
+        page.lift_row();
     }
 }
 

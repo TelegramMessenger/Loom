@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{ScrollDelta, ScrollEvent, TouchPhase};
+use gpui::{LongPressEvent, ScrollDelta, ScrollEvent, TouchDragEvent, TouchPhase};
 
 fn run(source: &str, size: [f32; 2], steps: &[&dyn Fn(&Page)]) -> Vec<String> {
     let mut next = 0;
@@ -163,4 +163,72 @@ fn a_wheel_step_tells_the_view_that_left_the_resting_pointer_and_the_one_that_ca
         &|_| (),
     ]);
     assert_eq!(heard, ["pad true 10.0 20.0", "pad false 10.0 80.0"]);
+}
+
+fn finger(page: &Page, phase: TouchPhase, x: f32, y: f32) {
+    page.input(PlatformInput::TouchDrag(TouchDragEvent { phase, start_position: at(x, y), position: at(x, y) }));
+}
+
+fn held(page: &Page, x: f32, y: f32) {
+    page.input(PlatformInput::LongPress(LongPressEvent { position: at(x, y), phase: TouchPhase::Started, ..Default::default() }));
+}
+
+fn rows(hold: bool) -> String {
+    format!(r#"
+        ScrollView {{
+            VStack(spacing: 0) {{
+                for row in ["a", "b", "c"] key row {{ Rect().frame(width: 200, height: 40).onTap {{ emit("tap", row) }}.onMenu {{ emit("menu", row) }} }}.onMove(hold: {hold}) {{ emit("move", from, to) }}
+                Rect().frame(width: 200, height: 400)
+            }}
+        }}.frame(width: 200, height: 200)
+    "#)
+}
+
+#[test]
+fn a_held_finger_lifts_a_row_that_waits_for_a_hold() {
+    for hold in [true, false] {
+        let heard = run(&rows(hold), [200., 200.], &[
+            &|page| finger(page, TouchPhase::Started, 100., 10.),
+            &|page| held(page, 100., 10.),
+            &|page| finger(page, TouchPhase::Moved, 100., 60.),
+            &|page| page.wait(0.5),
+            &|page| finger(page, TouchPhase::Moved, 100., 95.),
+            &|page| finger(page, TouchPhase::Ended, 100., 95.),
+            &|page| page.wait(1.),
+            &|_| (),
+        ]);
+        assert_eq!(heard, ["move 0 2"], "hold {hold}");
+    }
+}
+
+#[test]
+fn a_held_and_still_finger_opens_the_menu_of_a_row_that_waits_for_a_hold() {
+    for hold in [true, false] {
+        let heard = run(&rows(hold), [200., 200.], &[
+            &|page| finger(page, TouchPhase::Started, 100., 10.),
+            &|page| held(page, 100., 10.),
+            &|page| finger(page, TouchPhase::Moved, 103., 10.),
+            &|page| finger(page, TouchPhase::Ended, 103., 10.),
+            &|page| page.wait(1.),
+            &|_| (),
+        ]);
+        assert_eq!(heard, ["menu a"], "hold {hold}");
+    }
+}
+
+#[test]
+fn a_finger_that_held_a_dragged_view_and_moved_holds_and_then_drags() {
+    let source = r#"ZStack(alignment: .topLeading) {
+        Rect().frame(width: 200, height: 40).onTap { emit("tap") }.onLongPress { emit("hold") }.onMenu { emit("menu") }.onDrag { emit("drag", round(dx), ended) }
+    }.frame(width: 200, height: 200)"#;
+    let heard = run(source, [200., 200.], &[
+        &|page| finger(page, TouchPhase::Started, 50., 20.),
+        &|page| finger(page, TouchPhase::Moved, 56., 20.),
+        &|page| held(page, 56., 20.),
+        &|page| page.wait(1.),
+        &|page| finger(page, TouchPhase::Moved, 90., 20.),
+        &|page| finger(page, TouchPhase::Ended, 90., 20.),
+        &|_| (),
+    ]);
+    assert_eq!(heard, ["hold", "drag 40 false", "drag 40 true"]);
 }

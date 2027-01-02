@@ -1425,7 +1425,7 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
             };
             let window = point(wx, wy)?;
             let modifiers = integer(mods)?;
-            let surface = surface(*settings)?;
+            let mut surface = surface(*settings)?;
             let pause = super::loop_pause(*settings)?;
             let rows = list(*inputs)?;
             if rows.is_empty() || rows.len() > 32 {
@@ -1505,7 +1505,14 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                     }
                     continue;
                 }
-                let mut event = control(row)?;
+                let mut event = match list(row) {
+                    Some(&[Input::Int(control::CHECK_HOLD), x, y, Input::Bool(shown), Input::Bool(true)]) => {
+                        let Some((due, _)) = guard.as_ref()?.page.row_hold() else { continue };
+                        surface.now = surface.now.max(due);
+                        Control::CheckHold { point: point(x, y)?, window_hit: shown, shown }
+                    }
+                    _ => control(row)?,
+                };
                 clicked |= matches!(event, Control::ClickPress { .. });
                 if program && matches!(event, Control::Release { .. } | Control::CheckHold { .. }) {
                     let page = &mut guard.as_mut()?.page;
