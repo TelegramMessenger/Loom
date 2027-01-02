@@ -37,7 +37,7 @@ fn the_menu_key_and_a_right_click_open_the_edit_menu_and_keep_the_selection() {
 fn a_right_click_above_natives_does_not_open_the_menu_of_the_field_under_it() {
     for (cover, opens) in [("", true), (".aboveNatives()", false)] {
         let source = format!(r##"state text = "word"
-            ZStack {{ SearchField("Find", text: $text).frame(width: 200, height: 30); Rect().fill("#336699").frame(width: 200, height: 30).onTap {{ emit("button") }}{cover} }}"##);
+            ZStack {{ TextField("Find", text: $text).frame(width: 200, height: 30); Rect().fill("#336699").frame(width: 200, height: 30).onTap {{ emit("button") }}{cover} }}"##);
         let mut shown = None;
         film(&source, [200., 100.], |index, page| {
             if index == 0 {
