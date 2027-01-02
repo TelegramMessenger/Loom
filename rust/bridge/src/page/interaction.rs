@@ -8685,7 +8685,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         type_field(id, Typed::Focus(Some(0), None));
         let top = || crate::scroll_places(id, loom_runtime::controls::Point { x: 50., y: 60. }).first().map_or(0., |offset| offset[1]);
         let wheel = || {
-            send_to_field(id, &[Int(3), Double(50.), Double(60.), Double(0.), Double(-40.), Int(0), Int(0), Bool(true), Int(0), Bool(false)]);
+            field_list_input(id, 50., 60., &[Input::List(&[Int(3), Double(50.), Double(60.), Double(0.), Double(-40.), Int(0), Int(0), Bool(true), Int(0), Bool(false)])]).unwrap();
         };
         let escape = || {
             let answer = field_list_input(id, 0., 0., &[Input::List(&[Int(11), Input::Text("escape"), Input::Null, Int(0)])]).unwrap();
