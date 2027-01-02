@@ -8695,7 +8695,10 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             let is_taken = answer.get(4).is_some_and(|flags| flags & 1 != 0);
             (is_taken, crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap())
         };
+        let start = top();
+        wheel();
         let before = top();
+        assert!(before < start);
         tell_menu(id, &[Int(30), Input::Null, Double(160.), Double(10.), Input::Null]);
         assert!(is_open(id));
         type_field(id, Typed::Text("s"));
@@ -8707,8 +8710,6 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(!is_open(id));
         assert_eq!(escape(), (true, false));
         assert_eq!(escape(), (false, false));
-        wheel();
-        assert!(top() < before);
         assert!(crate::free(id));
     }
 
