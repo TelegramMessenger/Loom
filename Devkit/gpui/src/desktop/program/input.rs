@@ -505,12 +505,13 @@ impl Page {
     pub(super) fn scroll(&self, at: [f64; 2], by: [f64; 2], is_precise: bool, modifiers: u32) {
         if self.has_popup() {
             self.over_popup(at, |page, at| page.scroll(at, by, is_precise, modifiers));
-        } else if !self.shows_menu()
-            && !self.host_takes_wheel(Turn::First, at, by, is_precise, modifiers)
-            && !self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [PHASE_NONE; 2], None, modifiers)
-            && !is_precise
-        {
-            self.host_takes_wheel(Turn::Left, at, by, is_precise, modifiers);
+        } else if !self.shows_menu() && !self.host_takes_wheel(Turn::First, at, by, is_precise, modifiers) {
+            let [x, y] = at;
+            let places = || loom_bridge::scroll_places(self.0.id, Point { x, y });
+            let before = places();
+            if !self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [PHASE_NONE; 2], None, modifiers) && !is_precise && places() == before {
+                self.host_takes_wheel(Turn::Left, at, by, is_precise, modifiers);
+            }
         }
     }
 

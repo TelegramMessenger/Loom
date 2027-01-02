@@ -2981,30 +2981,62 @@ mod tests {
     #[test]
     fn a_pointer_over_an_open_menu_is_the_page_s_unless_the_host_keeps_it() {
         two(|cx, _, _| {
-            let page = page_of(7, "state draft = \"word\"\nTextField(\"Draft\", text: $draft).frame(width: 200, height: 100)");
-            VIEWS.set(vec![(7, Vec::new())]);
-            open_pages(cx, &[(7, page)]);
-            let window = handle(7).unwrap();
-            draw(cx, window);
-            let press = |cx: &mut TestAppContext, button| {
-                offers();
-                VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(50.)), button, Default::default());
-                VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(50.)), button, Default::default());
+            for (id, answer, heard) in [(7, 0, 0), (8, 2, 1)] {
+                let page = page_of(id.into(), "state draft = \"word\"\nTextField(\"Draft\", text: $draft).frame(width: 200, height: 100)");
+                VIEWS.set(vec![(id.into(), Vec::new())]);
+                loom_host_open_window(id, c"Page".into(), 400., 600., false, false, page);
+                cx.update(window::open_asked);
+                cx.run_until_parked();
+                let window = handle(id).unwrap();
+                cx.update_window(window, |_, window, _| window.activate_window()).unwrap();
                 cx.run_until_parked();
                 draw(cx, window);
-                offers().into_iter().filter(|told| told[1] == 0 && told[2] == 1).count()
-            };
-            let notch = |cx: &mut TestAppContext| {
+                OFFERS.set(Some(vec![answer]));
+                let shows_menu = || loom_bridge::with_page(page, |page| page.edit_menus().open().is_some()).unwrap();
+                let press = |cx: &mut TestAppContext, button, click_count| {
+                    offers();
+                    let position = point(px(200.), px(300.));
+                    let mut visual = VisualTestContext::from_window(window, cx);
+                    visual.simulate_event(gpui::MouseDownEvent { button, position, click_count, ..Default::default() });
+                    visual.simulate_event(gpui::MouseUpEvent { button, position, click_count, ..Default::default() });
+                    cx.run_until_parked();
+                    draw(cx, window);
+                    offers().into_iter().filter(|told| told[1] == 0 && told[2] == 1).count()
+                };
+                assert_eq!(press(cx, MouseButton::Left, 1), 1);
+                assert_eq!(press(cx, MouseButton::Right, 1), 1);
+                assert!(shows_menu(), "a right press on a field opens the menu of the page");
                 offers();
                 let delta = gpui::ScrollDelta::Lines(point(0., -1.));
-                VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent { position: point(px(100.), px(50.)), delta, ..Default::default() });
-                offers().into_iter().filter(|told| told[1] == 1).count()
-            };
+                VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent { position: point(px(200.), px(300.)), delta, ..Default::default() });
+                assert_eq!(offers().into_iter().filter(|told| told[1] == 1).count(), 0, "a wheel over the menu is not offered");
+                assert_eq!(press(cx, MouseButton::Left, 1), heard, "a press over the menu is heard only by a host that keeps the pointer");
+                VIEWS.take();
+                OFFERS.take();
+                assert!(loom_bridge::loom_bridge_free(page));
+            }
+        });
+    }
+
+    #[test]
+    fn a_notch_that_a_scroll_view_takes_is_not_offered_again() {
+        two(|cx, _, _| {
+            let page = page_of(7, "ScrollView { Rect().frame(width: 200, height: 900) }.frame(width: 200, height: 100)");
+            VIEWS.set(vec![(7, views(1011))]);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            stir_host(page);
+            draw(cx, window);
+            let places = || loom_bridge::scroll_places(page, Point { x: 100., y: 50. });
+            let start = places();
             OFFERS.set(Some(vec![0]));
-            assert_eq!(press(cx, MouseButton::Left), 1);
-            assert_eq!(press(cx, MouseButton::Right), 1);
-            assert_eq!(notch(cx), 0, "nor a wheel");
-            assert_eq!(press(cx, MouseButton::Left), 0);
+            offers();
+            let delta = gpui::ScrollDelta::Lines(point(0., -1.));
+            VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent { position: point(px(100.), px(50.)), delta, ..Default::default() });
+            let turns = offers().into_iter().filter(|told| told[1] == 1).map(|told| told[2]).collect::<Vec<_>>();
+            draw(cx, window);
+            assert!(places() != start, "the page scrolls by the notch");
+            assert_eq!(turns, [0], "and the step it took is not offered again");
             VIEWS.take();
             OFFERS.take();
             assert!(loom_bridge::loom_bridge_free(page));
