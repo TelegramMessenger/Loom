@@ -1149,6 +1149,7 @@ mod tests {
         static OFFERS: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
         static MOVES_TEXT: Cell<Option<u8>> = const { Cell::new(Some(1)) };
         static LINKS: Cell<usize> = const { Cell::new(0) };
+        static HIDDEN: Cell<bool> = const { Cell::new(false) };
         static SHIELD: RefCell<Vec<(u64, Option<u8>)>> = RefCell::default();
         static HELD_AS: Cell<u8> = const { Cell::new(0) };
         static VIEWS: RefCell<Vec<(u64, Vec<u8>)>> = RefCell::default();
@@ -1211,7 +1212,11 @@ mod tests {
             let reply = [text.unwrap_or_default().as_bytes(), &[text.is_some().into()], &page.to_le_bytes()].concat();
             loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
         } else if kind == 19 {
-            let reply = [b"LPI1\x06\x03\0\0\0\x01\x05".to_vec(), (LINK.len() as u32).to_le_bytes().to_vec(), LINK.into(), vec![0]].concat();
+            let reply = if HIDDEN.get() {
+                b"LPI1\x06\x03\0\0\0\x02\0\0".to_vec()
+            } else {
+                [b"LPI1\x06\x03\0\0\0\x01\x05".to_vec(), (LINK.len() as u32).to_le_bytes().to_vec(), LINK.into(), vec![0]].concat()
+            };
             loom_bridge::loom_page_answer(request, reply.as_ptr(), reply.len());
         } else if matches!(kind, 0 | 1 | 6 | 10 | 27) {
             let reply = [b"LPI1\x06\x02\0\0\0".to_vec(), [40_i64, 16].map(|side| [vec![3], side.to_le_bytes().to_vec()].concat()).concat()].concat();
@@ -1374,15 +1379,30 @@ mod tests {
         two(|cx, _, _| {
             let page = page_of(7, CURSORS);
             VIEWS.set(vec![(7, Vec::new())]);
+            HIDDEN.set(true);
             open_pages(cx, &[(7, page)]);
             let window = handle(7).unwrap();
             draw(cx, window);
             let own = [CROSS, WORDS, PLAIN_GROUND].map(|y| hovers(cx, window, Some(vec![0]), y, None));
             assert!(own[0] != 0 && own[1] != 0 && own[2] == 0 && own.iter().all(|&kind| kind != APP), "{own:?}");
             test(cx, window, page, own);
+            HIDDEN.take();
             VIEWS.take();
             OFFERS.take();
             assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_cursor_held_by_a_press_is_let_go_with_the_button() {
+        led_for_cursors(|cx, window, _, [cross, _, _]| {
+            assert_eq!(hovers(cx, window, Some(vec![0]), CROSS, None), cross);
+            VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(CROSS)), MouseButton::Left, Default::default());
+            cx.run_until_parked();
+            assert_eq!(hovers(cx, window, Some(vec![0]), PLAIN_GROUND, Some(MouseButton::Left)), cross);
+            VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(PLAIN_GROUND)), MouseButton::Left, Default::default());
+            cx.run_until_parked();
+            assert_eq!(hovers(cx, window, Some(vec![0]), PLAIN_GROUND, None), 0);
         });
     }
 

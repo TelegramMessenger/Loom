@@ -57,6 +57,7 @@ pub(super) struct Host {
     scrolls: Cell<bool>,
     pub(super) cursor: Cell<Option<u32>>,
     pub(super) place: Cell<[f64; 2]>,
+    pub(super) holds_cursor: Cell<bool>,
     offered: RefCell<Vec<String>>,
     pub(super) waiting: Waiting,
 }
