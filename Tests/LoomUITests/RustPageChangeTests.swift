@@ -1,22 +1,12 @@
 #if DEBUG && os(macOS)
 import AppKit
+import CLoomBridge
 import LoomBridge
 @testable import LoomCompiler
 @testable import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 import XCTest
 import LoomCoreAnimationCA
-
-@available(macOS 26, *)
-extension LoomHostedControl: LoomHostedGlassGroup {
-    private var container: NSGlassEffectContainerView { view as! NSGlassEffectContainerView }
-    public func add(_ glass: LoomHostedGlass) { container.contentView?.addSubview(glass.view) }
-    public func remove(_ glass: LoomHostedGlass) { glass.view.removeFromSuperview() }
-    public func setOrder(_ glasses: [LoomHostedGlass]) -> Bool { container.contentView?.subviews = glasses.map(\.view); return true }
-    public func place(_ glass: LoomHostedGlass, frame: CGRect, transition: LoomGlassTransition?) -> [CALayer] { glass.view.frame = frame; return [glass.view.layer].compactMap { $0 } }
-    public func press(_ glass: LoomHostedGlass, transform: CATransform3D, spring: LoomSpring?) { glass.view.layer?.transform = transform }
-    public func layout(size: CGSize) { view.frame.size = size; container.contentView?.frame = view.bounds }
-}
 
 private final class SearchInput: EmptyControl {
     var text = "", writes: [String] = []
@@ -2844,7 +2834,7 @@ final class RustPageChangeTests: XCTestCase {
         try withRustUI {
             let (view, _) = try makeHostedView("VStack { Rect().fill(\"#3399ff\").frame(height: 60); Text(\"Row\") }.frame(height: 120)", state: [:], size: CGSize(width: 200, height: 120))
             let before = try picture(view)
-            XCTAssertTrue(LoomRustFree(try XCTUnwrap(view.runtime.pageSession?.handle).id))
+            XCTAssertTrue(loom_bridge_free(try XCTUnwrap(view.runtime.pageSession?.handle).id))
             for height in [130.0, 120] { view.setFrameSize(CGSize(width: 200, height: height)); view.updateNow(); flush(view) }
             let after = try picture(view)
             XCTAssertEqual(view.rustPage?.hasFailed, true)

@@ -359,7 +359,7 @@ pub fn media_played(id: u64, instance: u32, event: loom_motion::MediaEvent) {
 }
 
 pub use pointer::{window_finger, window_pointer, window_scroll};
-pub use holder::{Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, holds_slot, inner_slots, place_spoken, scroll_places};
+pub use holder::{Ground, Held, Holder, Offer, Pointer, Roll, Slot, Stand, Step, holds_slot, inner_slots, place_spoken, scroll_places};
 
 type PageHandle = Mutex<Option<Box<LivePage>>>;
 
@@ -2486,6 +2486,7 @@ fn wheel_blocked(id: u64, x: f64, y: f64, paging: bool, slide: Slide) -> Option<
     Some(bytes.first() == Some(&1))
 }
 
+#[cfg(test)]
 pub(crate) fn slide_due(id: u64, now: f64) -> Option<(bool, u64)> {
     let handle = find::<PageHandle>(id)?;
     let guard = handle.try_lock().ok()?;
@@ -2923,73 +2924,6 @@ fn write_pointer(
     (!events.is_empty()).then_some(())
 }
 
-#[repr(C)]
-#[derive(Default)]
-pub(crate) struct SceneClock {
-    time: f64,
-    tick: f64,
-    fixed: f64,
-}
-
-impl SceneClock {
-    pub(crate) fn read(s: &loom_runtime::page::Snapshot<'_, '_>, takes_tick: bool, now: f64) -> Self {
-        let tick = takes_tick.then(|| {
-            if s.session.has_scene() { s.session.scene_clock(true) } else { s.display.drawing()?.take_physics_tick() }
-        });
-        Self {
-            time: s.session.scene_clock(false).unwrap_or(0.),
-            tick: tick.flatten().unwrap_or(0.),
-            fixed: s.session.scene_fixed(now).unwrap_or(0.),
-        }
-    }
-}
-
-pub(crate) fn scene_pointer(id: u64, phase: u32, x: f64, y: f64) -> LoomBridgeAnswer {
-    bytes(|| {
-        let handle = find::<PageHandle>(id)?;
-        let mut guard = handle.try_lock().ok()?;
-        let mut out = frame::Writer(Vec::new());
-        write_pointer(&mut out, &mut guard.as_mut()?.page, phase, x, y)?;
-        Some(out.0)
-    })
-}
-
-pub(crate) fn scene_call(id: u64, data: Option<&[u8]>) -> LoomBridgeAnswer {
-    bytes(|| packet(data?, |request| {
-        let [Input::Text(name), Input::List(args), Input::Bool(action)] = list(request)? else { return None };
-        if matches!(*name, "p2d.keys" | "g3d.keys") {
-            return with_page_snapshot(id, |page| scene_keys::command(page, name, args))?;
-        }
-        with_page_snapshot(id, |snapshot| {
-            if !*action && *name == "p2d.events" {
-                let events = snapshot.display.drawing()?.physics_events(args);
-                let mut writer = frame::Writer(Vec::new());
-                writer.byte(6)?;
-                writer.count(events.len())?;
-                for (name, ids, value) in events {
-                    writer.byte(6)?;
-                    writer.count(1 + ids.len() + usize::from(value.is_some()))?;
-                    writer.byte(5)?;
-                    writer.string(name)?;
-                    for id in ids {
-                        writer.byte(5)?;
-                        writer.string(&id)?;
-                    }
-                    if let Some(v) = value {
-                        writer.byte(4)?;
-                        writer.floats(&[v])?;
-                    }
-                }
-                return Some(writer.0);
-            }
-            snapshot.session.scene_call(name, args, *action, |values, value| {
-                let mut out = frame::Writer(Vec::new());
-                out.value(values, value, 0)?;
-                Some(out.0)
-            }).ok().flatten()
-        }).flatten()
-    }))
-}
 
 pub(crate) fn follow_split(id: u64, split: u64) {
     if let Some(handle) = find::<PageHandle>(id)
