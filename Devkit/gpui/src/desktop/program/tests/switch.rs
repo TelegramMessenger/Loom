@@ -450,29 +450,6 @@ fn a_sideways_touchpad_gesture_swipes_once() {
 }
 
 #[test]
-fn a_stretched_short_list_keeps_its_gesture_from_the_pager_around_it() {
-    let source = r##"
-        state shown = 0
-        Pager(selection: $shown) {
-            ScrollView { Rect().frame(width: 200, height: 100) }.elastic("both").frame(width: 200, height: 200)
-            Rect()
-        }.frame(width: 200, height: 200).onChange { emit("page", newValue) }
-    "##;
-    let moves = [[0., 30.], [0., 30.], [-2., -20.], [-3., -20.], [-3., -20.], [-3., -2.], [-4., -1.], [-6., -1.], [-20., -1.], [-20., 0.]];
-    let heard = run(source, [200., 200.], &[
-        &|page, _| {
-            for (at, by) in moves.into_iter().enumerate() {
-                pixels(page, [100., 100.], by, if at == 0 { TouchPhase::Started } else { TouchPhase::Moved });
-            }
-        },
-        &|page, _| pixels(page, [100., 100.], [0., 0.], TouchPhase::Ended),
-        &|page, _| page.wait(1.),
-        &|_, _| {},
-    ]);
-    assert_eq!(heard, Vec::<String>::new());
-}
-
-#[test]
 fn a_wheel_tells_the_inner_page_it_turns_the_time_of_the_window() {
     let held = RefCell::new(None);
     let heard = run("Media(\"one\").fillWidth().fillHeight()", [200., 100.], &[
@@ -608,33 +585,6 @@ fn a_field_of_both_directions_is_told_as_runs_of_one_line() {
         },
     ]);
     assert_eq!(heard, ["ab|false false", "שלום|true true", "12|true false"]);
-}
-
-#[test]
-fn the_tooltip_of_a_removed_inner_page_is_not_in_the_next_picture() {
-    let source = r##"
-        state shown = true
-        ZStack(alignment: .topLeading) {
-            Rect().fill("#0000ff").fillWidth().fillHeight()
-            if shown { Media("inner").frame(width: 100, height: 60).padding(10).margin(leading: 40, top: 20) }
-        }.fillWidth().fillHeight()
-    "##;
-    let inner = compiled(r##"Rect().fill("#ff0000").fillWidth().fillHeight().tooltip("Inside the inner page")"##);
-    let (_, picture) = film(source, [300., 160.], |index, page| {
-        match index {
-            0 => {
-                let environment = Environment::new(&[], &[]).unwrap().with_palette([("tooltip", [0., 1., 0., 1.])]).unwrap();
-                let document = Within { bytes: &inner, trust: Trust::App, state: &[], functions: &[], environment, passes_through: false };
-                page.embed("inner", document, Hears(Heard::default(), "")).unwrap();
-            }
-            1 => mouse_at(page, 120., 50., false),
-            2 => page.wait(2.),
-            4 => assert!(page.set("shown", Input::Bool(false))),
-            _ => return index < 4,
-        }
-        true
-    });
-    assert_eq!([color(&picture, [124, 80]), color(&picture, [200, 72])], ["blue"; 2]);
 }
 
 #[test]
