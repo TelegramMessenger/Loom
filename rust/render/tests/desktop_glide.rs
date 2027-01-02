@@ -716,3 +716,23 @@ VStack(spacing: 0) {{
         }
     }
 }
+
+#[test]
+fn a_pager_turns_once_when_the_fingers_lift_after_a_flick() {
+    let source = r#"
+        state shown = 0
+        Pager(selection: $shown) { Rect()
+        Rect()
+        Rect() }.frame(width: 200, height: 200).onChange { emit("page", newValue) }
+    "#;
+    for (dx, turned) in [(-30., 1), (-3., 0), (30., 0)] {
+        let mut screen = open(source);
+        assert_eq!(screen.flick(dx, 0.), dx < 0., "{dx}");
+        assert_eq!(screen.events.len(), turned, "{dx} {:?}", screen.events);
+        assert!(!screen.glide(POINT, dx, 0.), "{dx}");
+        screen.now += 1.;
+        screen.frame();
+        assert_eq!(screen.events.len(), turned, "{dx} {:?}", screen.events);
+    }
+}
+

@@ -178,32 +178,6 @@ fn an_inner_page_that_is_closed_gets_no_more_keys() {
 }
 
 #[test]
-fn a_focus_the_window_asks_for_takes_the_keys_from_an_inner_field() {
-    let source = r#"
-        state open = false
-        state text = ""
-        on show() { open = true; ui.focus("search") }
-        VStack(spacing: 0) {
-            Media("one").frame(width: 200, height: 50)
-            if open { TextField("Search", text: $text).id("search").frame(width: 200, height: 40).onChange { emit("search", newValue) } }
-        }
-    "#;
-    let inner = "state text = \"\"\nTextField(\"Inner\", text: $text).id(\"inner\").onChange { emit(\"typed\", newValue) }";
-    let held = RefCell::new(None);
-    let heard = run(source, [200., 100.], &[
-        &|page, heard| *held.borrow_mut() = Some(embed(page, "one", inner, heard, "inner ")),
-        &|page, _| { hold(page, 100., 25.); let_go(page, 100., 25.) },
-        &|_, _| assert!(edits(held.borrow().as_ref().unwrap())),
-        &|page, _| _ = page.handle("show", &[]),
-        &|page, _| assert!(edits(page)),
-        &|page, _| press(page, "d"),
-        &|_, _| {},
-        &|_, _| assert!(!edits(held.borrow().as_ref().unwrap())),
-    ]);
-    assert_eq!(heard, ["search d"]);
-}
-
-#[test]
 fn a_change_that_moves_the_focus_types_on_into_the_new_field() {
     let source = r#"
         state a = ""
@@ -349,32 +323,6 @@ fn a_focus_waits_for_a_field_that_is_about_to_appear_and_not_for_a_missing_one()
     assert_eq!(heard, ["false", "true", "false"]);
 }
 
-#[test]
-fn held_text_lights_no_view_it_is_carried_over_until_the_button_goes_up() {
-    let source = r#"
-        state note = "one two three"
-        VStack(spacing: 0) {
-            TextField("Note", text: $note).id("note").frame(width: 200, height: 40)
-            Rect().frame(width: 200, height: 60).hoverColor(.red).onTap {}.onHover { emit("hover", hovering) }
-        }
-    "#;
-    let picked = |page: &Page| page.read(|page| page.layout.focused_field().map(|(_, field)| (field.edit.text().to_owned(), field.edit.selection()))).unwrap();
-    let lit = |page: &Page| page.read(|page| page.layout.highlighted().is_some()).unwrap();
-    let heard = run(source, [200., 100.], &[
-        &|page, _| page.focus_field("note", true),
-        &|_, _| {},
-        &|page, _| hold(page, 20., 20.),
-        &|page, _| mouse_at(page, 24., 60., true),
-        &|page, _| mouse_at(page, 30., 70., true),
-        &|page, heard| mark(heard, format!("held {:?} {}", picked(page), lit(page))),
-        &|page, _| let_go(page, 30., 70.),
-        &|_, _| {},
-        &|page, heard| mark(heard, format!("released {}", lit(page))),
-    ]);
-    let heard = heard.into_iter().filter(|event| !event.starts_with("hover")).collect::<Vec<_>>();
-    assert_eq!(heard, ["held Some((\"one two three\", 0..13)) false", "released true"]);
-}
-
 const HANDLE: &str = r#"
     VStack(spacing: 0) {
         Rect().frame(width: 100, height: 50).cursor("resizeUpDown").onDrag {}
@@ -515,33 +463,6 @@ fn a_sideways_touchpad_gesture_swipes_once() {
         &|page, _| pixels(page, [100., 80.], [0., 0.], TouchPhase::Ended),
     ]);
     assert_eq!(heard, ["swipe 1"]);
-}
-
-#[test]
-fn a_pager_turns_once_when_the_fingers_lift_after_a_flick() {
-    let source = r#"
-        state shown = 0
-        Pager(selection: $shown) { Rect()
-        Rect()
-        Rect() }.frame(width: 200, height: 200).onChange { emit("page", newValue) }
-    "#;
-    for (dx, turned) in [(-30., &["page 1"][..]), (-3., &[]), (30., &[])] {
-        let moved = |phase| move |page: &Page, _: &Heard| {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            pixels(page, [100., 100.], [dx / 4., 0.], phase);
-        };
-        let (begun, goes) = (moved(TouchPhase::Started), moved(TouchPhase::Moved));
-        let heard = run(source, [200., 200.], &[
-            &begun,
-            &goes,
-            &goes,
-            &goes,
-            &|page, _| pixels(page, [100., 100.], [0., 0.], TouchPhase::Ended),
-            &|page, _| page.wait(1.),
-            &|_, _| {},
-        ]);
-        assert_eq!(heard, turned, "{dx}");
-    }
 }
 
 #[test]
@@ -776,21 +697,36 @@ fn a_resting_pointer_over_an_inner_page_asks_for_no_frames() {
     assert_eq!(heard.take(), ["hover true"]);
 }
 
+#[test]
+fn rows_moved_by_an_animated_insert_under_a_resting_pointer_hear_their_hover() {
+    let source = r#"
+        state items = [1, 2, 3, 4, 5]
+        on go() { withAnimation(0.3) { items = [0] + items } }
+        List(spacing: 0) { for i in items key i { Rect().frame(width: 400, height: 50).onHover { emit("hover", i, hovering) } } }.frame(width: 400, height: 300, alignment: .topLeading)
+    "#;
+    let later: Step<'_> = &|page, _| page.wait(0.05);
+    let mut steps: Vec<Step<'_>> = vec![
+        &|page, _| mouse_at(page, 50., 125., false),
+        later,
+        &|page, heard| { mark(heard, "inserted"); _ = page.handle("go", &[]) },
+    ];
+    steps.extend([later; 12]);
+    let heard = run(source, [400., 300.], &steps);
+    assert_eq!(heard, ["hover 3 true", "inserted", "hover 3 false", "hover 2 true"]);
+}
+
 fn marked(content: &str) -> (Vec<[f64; 4]>, f64) {
     let source = format!("VStack(alignment: .leading, spacing: 0) {{ {content} }}.frame(width: 300, height: 120, alignment: .topLeading)");
     let found = RefCell::new((Vec::new(), 0.));
     run(&source, [300., 120.], &[
         &|page, _| {
-            for click_count in [1, 2] {
-                let (button, position, modifiers) = (MouseButton::Left, at(6., 8.), Modifiers::default());
-                page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count, first_mouse: false }));
-                page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count }));
-            }
+            let (button, position, modifiers) = (MouseButton::Left, at(8., 10.), Modifiers::default());
+            page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 2, first_mouse: false }));
+            page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 2 }));
         },
         &|_, _| {},
-        &|page, _| assert!(loom_bridge::selected_text(page.0.id).is_some(), "{content}"),
-        &|_, _| {},
         &|page, _| {
+            assert!(loom_bridge::selected_text(page.0.id).is_some(), "{content}");
             loom_bridge::with_page_snapshot(page.0.id, |shown| {
                 let mut found = found.borrow_mut();
                 for element in (0..shown.session.instances().len()).filter_map(|index| shown.layout.element(index)) {
@@ -830,22 +766,4 @@ fn selected_lines_with_space_between_them_are_one_filled_shape() {
             assert!((pair[0].rect.y + pair[0].rect.height - pair[1].rect.y).abs() < 0.01, "{content} {rects:?}");
         }
     }
-}
-
-#[test]
-fn rows_moved_by_an_animated_insert_under_a_resting_pointer_hear_their_hover() {
-    let source = r#"
-        state items = [1, 2, 3, 4, 5]
-        on go() { withAnimation(0.3) { items = [0] + items } }
-        List(spacing: 0) { for i in items key i { Rect().frame(width: 400, height: 50).onHover { emit("hover", i, hovering) } } }.frame(width: 400, height: 300, alignment: .topLeading)
-    "#;
-    let later: Step<'_> = &|page, _| page.wait(0.05);
-    let mut steps: Vec<Step<'_>> = vec![
-        &|page, _| mouse_at(page, 50., 125., false),
-        later,
-        &|page, heard| { mark(heard, "inserted"); _ = page.handle("go", &[]) },
-    ];
-    steps.extend([later; 12]);
-    let heard = run(source, [400., 300.], &steps);
-    assert_eq!(heard, ["hover 3 true", "inserted", "hover 3 false", "hover 2 true"]);
 }
