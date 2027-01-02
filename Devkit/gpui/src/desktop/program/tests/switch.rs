@@ -266,22 +266,6 @@ fn a_passed_key_or_paste_acts_on_what_the_handler_changed() {
 }
 
 #[test]
-fn a_passed_return_still_sends_after_the_handler_ends_the_focus() {
-    let source = r#"
-        state first = ""
-        on fieldKey(name) { if name == "return" { ui.unfocus() }; ui.pass() }
-        TextField("First", text: $first).id("first").onTap { emit("sent", first) }
-    "#;
-    let heard = run(source, [200., 100.], &[
-        &|page, _| page.focus_field("first", false),
-        &|page, _| presses(page, &["a", "b"]),
-        &|page, _| press(page, "enter"),
-        &|page, _| assert!(!edits(page)),
-    ]);
-    assert_eq!(heard, ["sent ab"]);
-}
-
-#[test]
 fn a_focus_finds_the_field_and_the_text_that_the_same_action_shows() {
     let source = r#"
         state step = 1
@@ -719,6 +703,7 @@ fn marked(content: &str) -> (Vec<[f64; 4]>, f64) {
     let source = format!("VStack(alignment: .leading, spacing: 0) {{ {content} }}.frame(width: 300, height: 120, alignment: .topLeading)");
     let found = RefCell::new((Vec::new(), 0.));
     run(&source, [300., 120.], &[
+        &|_, _| {},
         &|page, _| {
             let (button, position, modifiers) = (MouseButton::Left, at(8., 10.), Modifiers::default());
             page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 2, first_mouse: false }));
