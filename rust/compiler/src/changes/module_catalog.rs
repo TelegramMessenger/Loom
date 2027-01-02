@@ -1,12 +1,13 @@
-//! Port of `Sources/LoomUI/Portable/ModuleCatalog.swift`: which screens and shared modules a source folder
-//! holds, what each one imports, and which modules are locked because a locked or sensitive screen uses them.
+//! Which screens and shared modules a source folder holds, what each one imports, and which modules are locked
+//! because a locked or sensitive screen uses them. `LoomSourceCatalog` asks these questions for the app.
 //!
-//! The catalog never holds its lock while it reads a file or calls the validator, as in Swift, so a callback
-//! may call back into the catalog. Answers computed from an older generation are not kept.
+//! The catalog never holds its lock while it reads a file or asks its host, so a callback may ask the catalog
+//! itself. Answers computed from an older generation are not kept.
 
 use super::{decoders::is_valid_screen_id, paths::resolved_file};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    convert::Infallible,
     fs,
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -25,13 +26,52 @@ pub struct ServedSource {
     pub path: PathBuf,
 }
 
+/// Who reads a file of the catalog and knows the locked screens: the app, or the catalog itself.
+pub trait Host {
+    /// A host that doesn't answer leaves the whole question without an answer, and nothing of it is kept.
+    type Silence;
+
+    /// The text of a file, or `None` when it can't be read or isn't allowed.
+    fn text(&self, path: &Path) -> Result<Option<String>, Self::Silence>;
+    fn is_locked(&self, screen: &str) -> Result<bool, Self::Silence>;
+}
+
+struct Files {
+    validate: Option<Validate>,
+    locked: Option<LockedScreen>,
+}
+
+impl Host for Files {
+    type Silence = Infallible;
+
+    fn text(&self, path: &Path) -> Result<Option<String>, Infallible> {
+        let read = || {
+            let file = resolved_file(path);
+            fs::metadata(&file).ok().filter(|info| info.is_file() && info.len() <= SOURCE_BYTES)?;
+            let data = fs::read(&file).ok()?;
+            if let Some(validate) = &self.validate {
+                validate(&file, &data).ok()?;
+            }
+            String::from_utf8(data).ok()
+        };
+        Ok(read())
+    }
+
+    fn is_locked(&self, screen: &str) -> Result<bool, Infallible> {
+        Ok(self.locked.as_ref().is_some_and(|locked| locked(screen)))
+    }
+}
+
+pub type Table<T> = Arc<BTreeMap<String, T>>;
+
 #[derive(Default)]
 struct State {
     screens: BTreeMap<String, PathBuf>,
     modules: BTreeMap<String, PathBuf>,
     imports: BTreeMap<String, Vec<String>>,
-    reverse: Option<BTreeMap<String, Vec<String>>>,
-    lock_reasons: Option<BTreeMap<String, String>>,
+    arrived: BTreeMap<String, bool>,
+    reverse: Option<Table<Vec<String>>>,
+    lock_reasons: Option<Table<String>>,
     unread: BTreeSet<String>,
     check: Option<Validate>,
     version: u64,
@@ -140,6 +180,7 @@ impl SourceCatalog {
             state.screens = next;
             state.modules = found;
             state.imports.clear();
+            state.arrived.clear();
             state.reverse = None;
             state.lock_reasons = None;
             state.unread.clear();
@@ -169,46 +210,69 @@ impl SourceCatalog {
         self.lock().check.clone()
     }
 
-    pub fn source_of(&self, id: &str) -> Option<ServedSource> {
-        let file = resolved_file(&self.path_of(id)?);
-        let info = fs::metadata(&file).ok().filter(|info| info.is_file() && info.len() <= SOURCE_BYTES)?;
-        let _ = info;
-        let data = fs::read(&file).ok()?;
-        if let Some(validate) = self.validate() {
-            validate(&file, &data).ok()?;
-        }
-        let text = String::from_utf8(data).ok()?;
-        Some(ServedSource { id: id.to_owned(), text, path: file })
+    fn files(&self) -> Files {
+        Files { validate: self.validate(), locked: locked_screen() }
     }
 
-    pub fn direct_imports(&self, id: &str) -> Vec<String> {
-        let started;
-        {
-            let state = self.lock();
-            started = state.version;
-            if let Some(cached) = state.imports.get(id) {
-                return cached.clone();
-            }
-        }
-        let Some(served) = self.source_of(id) else {
-            let mut state = self.lock();
-            if state.version == started && (state.screens.contains_key(id) || state.modules.contains_key(id)) {
-                state.unread.insert(id.to_owned());
-            }
-            return Vec::new();
-        };
-        let known: Vec<String> =
-            local_imports(&served.text).into_iter().filter(|found| self.is_module(found)).collect();
-        let mut state = self.lock();
-        if state.version == started {
-            state.imports.insert(id.to_owned(), known.clone());
-        }
-        known
+    pub fn source_of(&self, id: &str) -> Option<ServedSource> {
+        let path = self.path_of(id)?;
+        let Ok(text) = self.files().text(&path);
+        Some(ServedSource { id: id.to_owned(), text: text?, path: resolved_file(&path) })
     }
 
     pub fn closure(&self, id: &str) -> BTreeSet<String> {
+        let Ok(found) = self.closure_for(id, &self.files());
+        found
+    }
+
+    pub fn importers_of(&self, module: &str) -> Vec<String> {
+        let Ok(table) = self.importers_for(&self.files());
+        table.get(module).cloned().unwrap_or_default()
+    }
+
+    pub fn lock_reason(&self, module: &str) -> Option<String> {
+        let Ok(reasons) = self.lock_reasons_for(&self.files());
+        reasons.get(module).cloned()
+    }
+
+    fn read<H: Host>(&self, id: &str, host: &H) -> Result<Option<String>, H::Silence> {
+        self.path_of(id).map_or(Ok(None), |path| host.text(&path))
+    }
+
+    /// Reads a source and keeps what it imports. One that could not be read before ends the answers without it.
+    fn learn<H: Host>(&self, id: &str, host: &H) -> Result<Vec<String>, H::Silence> {
+        let started = self.generation();
+        let text = self.read(id, host)?;
+        let listed = text.as_deref().map(local_imports);
+        let mut state = self.lock();
+        let is_current = state.version == started;
+        let (Some(text), Some(mut found)) = (text, listed) else {
+            if is_current && (state.screens.contains_key(id) || state.modules.contains_key(id)) {
+                state.unread.insert(id.to_owned());
+            }
+            return Ok(Vec::new());
+        };
+        found.retain(|found| state.modules.contains_key(found));
+        if is_current {
+            state.imports.insert(id.to_owned(), found.clone());
+            if state.unread.remove(id) {
+                state.arrived.insert(id.to_owned(), is_sensitive(&text));
+                state.reverse = None;
+                state.lock_reasons = None;
+                state.version += 1;
+            }
+        }
+        Ok(found)
+    }
+
+    fn direct_imports<H: Host>(&self, id: &str, host: &H) -> Result<Vec<String>, H::Silence> {
+        let cached = self.lock().imports.get(id).cloned();
+        cached.map_or_else(|| self.learn(id, host), Ok)
+    }
+
+    pub fn closure_for<H: Host>(&self, id: &str, host: &H) -> Result<BTreeSet<String>, H::Silence> {
         let mut seen = BTreeSet::new();
-        let mut queue: std::collections::VecDeque<String> = self.direct_imports(id).into();
+        let mut queue: std::collections::VecDeque<String> = self.direct_imports(id, host)?.into();
         let mut steps = 0;
         while steps < MAX_DEPTH * 8 {
             let Some(next) = queue.pop_front() else { break };
@@ -216,89 +280,94 @@ impl SourceCatalog {
             if !seen.insert(next.clone()) {
                 continue;
             }
-            queue.extend(self.direct_imports(&next));
+            queue.extend(self.direct_imports(&next, host)?);
         }
-        seen
+        Ok(seen)
     }
 
-    pub fn importers(&self) -> BTreeMap<String, Vec<String>> {
-        let missing = self.lock().unread.clone();
-        let arrived = missing.iter().any(|id| self.source_of(id).is_some());
+    /// Every module with the screens that import it.
+    pub fn importers_for<H: Host>(&self, host: &H) -> Result<Table<Vec<String>>, H::Silence> {
+        let unread = self.lock().unread.clone();
+        for id in unread {
+            self.learn(&id, host)?;
+        }
         let (ids, started);
         {
-            let mut state = self.lock();
-            if arrived {
-                state.reverse = None;
-                state.lock_reasons = None;
-                state.unread.clear();
-                state.version += 1;
-            }
+            let state = self.lock();
             if let Some(reverse) = &state.reverse {
-                return reverse.clone();
+                return Ok(reverse.clone());
             }
             ids = state.screens.keys().cloned().collect::<Vec<_>>();
             started = state.version;
         }
         let mut built: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for screen in ids {
-            for module in self.closure(&screen) {
+            for module in self.closure_for(&screen, host)? {
                 built.entry(module).or_default().push(screen.clone());
             }
         }
+        let built = Arc::new(built);
         let mut state = self.lock();
         if state.version == started {
             state.reverse = Some(built.clone());
         }
-        built
+        Ok(built)
     }
 
-    pub fn importers_of(&self, module: &str) -> Vec<String> {
-        self.importers().remove(module).unwrap_or_default()
-    }
-
-    pub fn lock_reason(&self, module: &str) -> Option<String> {
-        let table = self.importers();
-        let started;
+    /// Every locked module with the reason.
+    pub fn lock_reasons_for<H: Host>(&self, host: &H) -> Result<Table<String>, H::Silence> {
+        let table = self.importers_for(host)?;
+        let mut sensitive;
         {
             let state = self.lock();
-            started = state.version;
-            if let Some(cached) = &state.lock_reasons {
-                return cached.get(module).cloned();
+            if let Some(reasons) = &state.lock_reasons {
+                return Ok(reasons.clone());
             }
+            sensitive = state.arrived.clone();
         }
-        let locked = locked_screen();
-        let mut reasons: BTreeMap<String, String> = BTreeMap::new();
-        let mut sensitive: BTreeMap<String, bool> = BTreeMap::new();
         let mut missing: BTreeSet<String> = BTreeSet::new();
-        for (id, screens) in &table {
+        let mut kind_of = |screen: &str| {
+            if host.is_locked(screen)? {
+                return Ok(Some("a locked screen"));
+            }
+            if !sensitive.contains_key(screen) {
+                let Some(text) = self.read(screen, host)? else {
+                    missing.insert(screen.to_owned());
+                    return Ok(None);
+                };
+                sensitive.insert(screen.to_owned(), is_sensitive(&text));
+            }
+            Ok(sensitive[screen].then_some("a sensitive screen"))
+        };
+        let mut kinds: BTreeMap<&str, Option<&str>> = BTreeMap::new();
+        let mut reasons: BTreeMap<String, String> = BTreeMap::new();
+        for (id, screens) in table.iter() {
             for screen in screens {
-                if locked.as_ref().is_some_and(|locked| locked(screen)) {
-                    reasons
-                        .insert(id.clone(), format!("{id} is part of {screen}, a locked screen, and can't be changed"));
-                    break;
-                }
-                if !sensitive.contains_key(screen) {
-                    let served = self.source_of(screen);
-                    if served.is_none() {
-                        missing.insert(screen.clone());
-                    }
-                    sensitive.insert(screen.clone(), served.is_some_and(|served| is_sensitive(&served.text)));
-                }
-                if sensitive[screen] {
-                    reasons.insert(
-                        id.clone(),
-                        format!("{id} is part of {screen}, a sensitive screen, and can't be changed"),
-                    );
+                let kind = match kinds.get(screen.as_str()) {
+                    Some(kind) => *kind,
+                    None => kind_of(screen)?,
+                };
+                kinds.insert(screen, kind);
+                if let Some(kind) = kind {
+                    reasons.insert(id.clone(), format!("{id} is part of {screen}, {kind}, and can't be changed"));
                     break;
                 }
             }
         }
+        let reasons = Arc::new(reasons);
         let mut state = self.lock();
-        if state.reverse.as_ref() == Some(&table) && state.version == started {
+        if state.reverse.as_ref().is_some_and(|reverse| Arc::ptr_eq(reverse, &table)) {
             state.lock_reasons = Some(reasons.clone());
+            state.arrived.clear();
             state.unread.extend(missing);
         }
-        reasons.remove(module)
+        Ok(reasons)
+    }
+
+    /// Whether an answer since this generation holds until the next update: no source is missing in it.
+    pub fn is_settled(&self, started: u64) -> bool {
+        let state = self.lock();
+        state.version == started && state.unread.is_empty()
     }
 
     /// `moduleDependents`: the screens among `screens` whose imports reach one of the modules in `ids`.
@@ -415,10 +484,147 @@ pub fn source_text(data: &[u8], file_name: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SourceCatalog, is_sensitive, local_imports, standardized};
+    use super::{Host, SourceCatalog, State, is_sensitive, local_imports, standardized};
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    /// An app with its sources in memory: `None` can't be read, and a source that isn't there gets no answer.
+    #[derive(Default)]
+    struct App {
+        sources: RefCell<BTreeMap<String, Option<String>>>,
+        locked: Cell<Option<&'static str>>,
+        is_silent: Cell<bool>,
+        reads: RefCell<Vec<String>>,
+        asked: RefCell<Vec<String>>,
+        while_reading: RefCell<Option<Box<dyn Fn()>>>,
+    }
+
+    impl App {
+        fn new(sources: &[(&str, Option<&str>)]) -> Self {
+            let app = Self::default();
+            sources.iter().for_each(|(id, text)| app.says(id, *text));
+            app
+        }
+
+        fn says(&self, id: &str, text: Option<&str>) {
+            self.sources.borrow_mut().insert(id.to_owned(), text.map(str::to_owned));
+        }
+    }
+
+    impl Host for App {
+        type Silence = ();
+
+        fn text(&self, path: &Path) -> Result<Option<String>, ()> {
+            let id = path.file_stem().unwrap().to_str().unwrap();
+            self.reads.borrow_mut().push(id.to_owned());
+            if let Some(change) = self.while_reading.take() {
+                change();
+            }
+            self.sources.borrow().get(id).cloned().ok_or(())
+        }
+
+        fn is_locked(&self, screen: &str) -> Result<bool, ()> {
+            self.asked.borrow_mut().push(screen.to_owned());
+            if self.is_silent.get() { Err(()) } else { Ok(self.locked.get() == Some(screen)) }
+        }
+    }
+
+    fn catalog(screens: &[&str], modules: &[&str]) -> SourceCatalog {
+        let listed =
+            |ids: &[&str]| ids.iter().map(|id| (id.to_string(), PathBuf::from(format!("{id}.loom")))).collect();
+        let state = State { screens: listed(screens), modules: listed(modules), ..State::default() };
+        SourceCatalog { state: Mutex::new(state) }
+    }
+
+    #[test]
+    fn a_question_without_an_answer_is_asked_again() {
+        let catalog = catalog(&["news", "vault"], &["row", "safe"]);
+        let app = App::new(&[("news", Some("import \"./row.loom\"")), ("row", Some("")), ("safe", Some(""))]);
+        for _ in 0..3 {
+            assert!(catalog.closure_for("vault", &app).is_err());
+            assert!(catalog.importers_for(&app).is_err());
+            assert!(catalog.lock_reasons_for(&app).is_err());
+        }
+        assert_eq!(catalog.generation(), 0);
+        let count = |id: &str| app.reads.take().iter().filter(|read| *read == id).count();
+        assert_eq!(count("vault"), 9);
+        app.says("vault", Some("import \"./safe.loom\"\nmeta sensitive = true"));
+        assert_eq!(catalog.importers_for(&app).unwrap()["safe"], ["vault"]);
+        app.is_silent.set(true);
+        for _ in 0..3 {
+            assert!(catalog.lock_reasons_for(&app).is_err());
+        }
+        app.is_silent.set(false);
+        assert_eq!(
+            catalog.lock_reasons_for(&app).unwrap()["safe"],
+            "safe is part of vault, a sensitive screen, and can't be changed"
+        );
+        assert!(catalog.is_settled(0));
+        app.reads.take();
+        assert_eq!(catalog.lock_reasons_for(&app).unwrap().len(), 1);
+        assert!(app.reads.take().is_empty());
+    }
+
+    #[test]
+    fn a_source_that_arrives_is_read_once() {
+        let catalog = catalog(&["late", "news"], &["row"]);
+        let app = App::new(&[("late", None), ("news", Some("import \"./row.loom\"")), ("row", Some(""))]);
+        for _ in 0..3 {
+            assert!(catalog.lock_reasons_for(&app).unwrap().is_empty());
+        }
+        assert_eq!(app.reads.take(), ["late", "news", "row", "news", "late", "late"]);
+        assert!(!catalog.is_settled(0) && catalog.generation() == 0);
+        app.says("late", Some("import \"./row.loom\"\nmeta sensitive = true"));
+        assert!(catalog.lock_reasons_for(&app).unwrap()["row"].contains("late, a sensitive screen"));
+        assert_eq!(catalog.importers_for(&app).unwrap()["row"], ["late", "news"]);
+        assert_eq!(catalog.closure_for("late", &app).unwrap(), ["row".to_owned()].into());
+        assert_eq!(app.reads.take(), ["late"]);
+        assert!(catalog.is_settled(1));
+    }
+
+    #[test]
+    fn a_closure_that_reads_a_source_again_ends_the_answers_without_it() {
+        let catalog = catalog(&["late", "news"], &["row"]);
+        let app = App::new(&[("late", None), ("news", Some("import \"./row.loom\"")), ("row", Some(""))]);
+        assert_eq!(catalog.importers_for(&app).unwrap()["row"], ["news"]);
+        app.says("late", Some("import \"./row.loom\""));
+        app.reads.take();
+        assert_eq!(catalog.closure_for("late", &app).unwrap(), ["row".to_owned()].into());
+        assert_eq!(catalog.importers_for(&app).unwrap()["row"], ["late", "news"]);
+        assert_eq!(app.reads.take(), ["late"]);
+        assert!(catalog.is_settled(1));
+    }
+
+    #[test]
+    fn the_app_says_once_for_each_screen_whether_it_is_locked() {
+        let catalog = catalog(&["login", "news"], &["cell", "row"]);
+        let both = Some("import \"./row.loom\"\nimport \"./cell.loom\"");
+        let app = App::new(&[("login", both), ("news", both), ("row", Some("")), ("cell", Some(""))]);
+        app.locked.set(Some("news"));
+        let reasons = catalog.lock_reasons_for(&app).unwrap();
+        for id in ["cell", "row"] {
+            assert_eq!(reasons[id], format!("{id} is part of news, a locked screen, and can't be changed"));
+        }
+        assert_eq!(app.asked.take(), ["login", "news"]);
+    }
+
+    #[test]
+    fn the_catalog_answers_others_while_the_app_reads() {
+        let sources = [("news", Some("import \"./row.loom\"")), ("row", Some(""))];
+        let catalog = std::sync::Arc::new(catalog(&["news"], &["row"]));
+        let app = App::new(&sources);
+        let asked = catalog.clone();
+        app.while_reading.replace(Some(Box::new(move || {
+            let (catalog, other) = (asked.clone(), App::new(&sources));
+            assert_eq!(catalog.importers_for(&other).unwrap()["row"], ["news"]);
+            let thread = std::thread::spawn(move || catalog.importers_for(&App::new(&sources)).unwrap()["row"].clone());
+            assert_eq!(thread.join().unwrap(), ["news"]);
+        })));
+        assert_eq!(catalog.importers_for(&app).unwrap()["row"], ["news"]);
+    }
 
     #[test]
     fn standardized_preserves_root_and_leading_parent_components() {
@@ -459,6 +665,12 @@ mod tests {
         let ids = catalog.module_ids();
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(ids, vec!["shared".to_owned()]);
+    }
+
+    #[test]
+    fn only_an_import_of_a_file_names_a_module() {
+        assert_eq!(local_imports("import \"./a.loom\"\r\nimport ui\r\nimport \"./b.loom\""), ["a", "b"]);
+        assert!(local_imports("meta sensitive = false\nText(1)").is_empty());
     }
 
     #[test]

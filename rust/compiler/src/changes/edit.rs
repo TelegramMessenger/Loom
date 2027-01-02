@@ -353,10 +353,6 @@ impl<'a> Edit<'a> {
                 let constants = components::constants(source).map(|(name, _)| Value::string(name)).collect();
                 Ok(object(vec![("components", Value::list(names)), ("constants", Value::list(constants))]))
             }
-            "imports" => {
-                let imports = module_catalog::local_imports(self.need("source")?);
-                Ok(object(vec![("imports", Value::list(imports.iter().map(|id| Value::string(id)).collect()))]))
-            }
             "sensitive" => {
                 let is_sensitive = module_catalog::is_sensitive(self.need("source")?);
                 Ok(object(vec![("sensitive", Value::Bool(is_sensitive))]))

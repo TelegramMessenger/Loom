@@ -220,18 +220,10 @@ fn a_draft_moves_on_only_when_it_was_stored() {
 }
 
 #[test]
-fn a_source_names_the_files_it_imports_and_whether_it_is_sensitive() {
-    let asked = |op: &str, source: &str| {
-        let answer = change(&object(vec![("op", text(op)), ("source", text(source))])).unwrap();
-        answer.get(op).unwrap().clone()
-    };
-    let source = "import \"./a.loom\"\r\nimport ui\r\nimport \"./b.loom\"\r\nmeta sensitive = true";
-    assert_eq!(asked("imports", source), Value::list(vec![text("a"), text("b")]));
-    assert_eq!(asked("sensitive", source), Value::Bool(true));
-    let plain = "meta sensitive = false\nText(1)";
-    assert_eq!(asked("imports", plain), Value::list(Vec::new()));
-    assert_eq!(asked("sensitive", plain), Value::Bool(false));
-    for op in ["imports", "sensitive"] {
-        assert!(change(&object(vec![("op", text(op))])).is_err());
-    }
+fn a_source_says_whether_it_is_sensitive() {
+    let asked = |source: &str| change(&object(vec![("op", text("sensitive")), ("source", text(source))])).unwrap();
+    let sensitive = asked("import \"./a.loom\"\r\nmeta sensitive = true");
+    assert_eq!(sensitive.get("sensitive"), Some(&Value::Bool(true)));
+    assert_eq!(asked("meta sensitive = false\nText(1)").get("sensitive"), Some(&Value::Bool(false)));
+    assert!(change(&object(vec![("op", text("sensitive"))])).is_err());
 }

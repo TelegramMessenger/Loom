@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod browser;
+mod catalog;
 pub(crate) mod screens;
 pub(crate) mod documentation;
 pub(crate) mod editor;
@@ -69,6 +70,7 @@ pub(crate) fn request(input: &[u8], ask: Ask<'_>) -> LoomBridgeAnswer {
     {
         match config.get("operation").and_then(Value::as_str) {
             Some("build") => return bytes(|| screens::build(config, ask)),
+            Some("catalog") => return catalog::request(config, ask),
             Some("completionIndex") => return editor::index(ask),
             Some("editorColors") => {
                 return crate::code_editor::chrome(config.get("dark") == Some(&Value::Bool(true)));

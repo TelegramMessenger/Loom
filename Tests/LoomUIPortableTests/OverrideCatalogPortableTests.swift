@@ -87,6 +87,36 @@ final class OverrideCatalogPortableTests: XCTestCase {
         XCTAssertEqual(catalog.importers(of: "safe"), ["news"])
     }
 
+    func testAFileThatComesBackWithOtherImportsEndsTheAnswersBeforeIt() throws {
+        let files = try write(["news": "import \"./row.loom\"", "row": "", "safe": ""])
+        let catalog = LoomSourceCatalog()
+        var reads = 0
+        catalog.update(screens: files.filter { $0.key == "news" }) { url, _ in
+            guard url.lastPathComponent == "news.loom" else { return }
+            reads += 1
+            if reads == 2 { throw LoomOverrideError("not now") }
+        }
+        XCTAssertEqual(catalog.importers(of: "row"), ["news"])
+        XCTAssertNil(catalog.lockReason(of: "row"))
+        try Data("import \"./safe.loom\"\nmeta sensitive = true".utf8).write(to: XCTUnwrap(files["news"]))
+        XCTAssertNotNil(catalog.lockReason(of: "safe"))
+        XCTAssertEqual(catalog.importers(of: "row"), [])
+        XCTAssertEqual(catalog.importers(of: "safe"), ["news"])
+    }
+
+    func testAListThatRustRefusesEndsTheOneBeforeIt() throws {
+        let news = try XCTUnwrap(write(["news": "import \"./row.loom\"", "row": ""])["news"])
+        let catalog = LoomSourceCatalog()
+        catalog.update(screens: ["news": news])
+        XCTAssertEqual(catalog.importers(of: "row"), ["news"])
+        catalog.update(screens: ["a\0b": news])
+        XCTAssertEqual(catalog.importers(of: "row"), ["a\0b"])
+        XCTAssertEqual(catalog.moduleIDs, [])
+        XCTAssertNil(catalog.url(of: "news"))
+        catalog.update(screens: ["news": news])
+        XCTAssertEqual(catalog.importers(of: "row"), ["news"])
+    }
+
     func testASourceThatArrivesDuringTheFirstPassIsNotLost() throws {
         let screens = try write(["late": "import \"./row.loom\"\nmeta sensitive = true", "news": "import \"./row.loom\"", "row": ""]).filter { $0.key != "row" }
         let catalog = LoomSourceCatalog()
