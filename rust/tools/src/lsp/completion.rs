@@ -37,6 +37,7 @@ const COLOR_CALLS: &[&str] = &[
     "disabledTint",
     "caretColor",
 ];
+const LOCALIZATION_CALLS: &[&str] = &["l10n", "tr", "l10nPlural"];
 const IMAGE_CALLS: &[&str] = &[
     "Image",
     "RowIcon",
@@ -409,7 +410,7 @@ impl Data<'_> {
             values(&names, detail, partial)
         };
         match callee {
-            "l10n" | "tr" | "l10nPlural" => {
+            _ if call.argument == 0 && LOCALIZATION_CALLS.contains(&callee) => {
                 let found = ranked((self.localized_keys)(), partial, LIMIT, |s| s);
                 let items = found.into_iter().map(|search| {
                     let name = &search.name;
@@ -1625,8 +1626,9 @@ impl Data<'_> {
             .unwrap_or(units.len());
         let range = start + 1..end.max(start + 1);
         let key = units.text(range.clone());
-        let call = enclosing_call(units, start, false)?.callee;
-        let entry = if matches!(&*call, "l10n" | "tr" | "l10nPlural") {
+        let call = enclosing_call(units, start, false)?;
+        let callee = call.callee.as_str();
+        let entry = if call.argument == 0 && LOCALIZATION_CALLS.contains(&callee) {
             Entry {
                 returns: Some("string".into()),
                 ..Entry::new(
@@ -1637,7 +1639,7 @@ impl Data<'_> {
                     format!("Localized string key \"{key}\"."),
                 )
             }
-        } else if IMAGE_CALLS.contains(&&*call) {
+        } else if IMAGE_CALLS.contains(&callee) {
             Entry::new(
                 &key,
                 "string",
