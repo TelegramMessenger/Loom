@@ -4574,6 +4574,189 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_left_field_keeps_what_escape_and_a_leaving_handler_did_not_take() {
+        use Input::{Int, List, Null, Text};
+
+        install_field_host();
+        let id = open(r#"state log = ""
+            VStack { TextField("Name").frame(width: 200, height: 30).onChange { log = "\(log)\(newValue)|" } }"#);
+        type_field(id, Typed::Focus(Some(0), None));
+        type_field(id, Typed::Text("a"));
+        type_field(id, Typed::Text(" "));
+        type_field(id, Typed::Key { code: 53, letter: None, flags: 0 });
+        assert_eq!(slot(id, 0), "a|a |");
+        crate::with_page_snapshot(id, |s| assert!(s.layout.focused_field().is_none())).unwrap();
+        assert!(crate::free(id));
+
+        let mut page = TypedSearch::open(", text: $find", r#".onFocus { log = "\(log)(\(focused) \(responder))" }"#);
+        requested(page.id, &[Text("send"), Int(2), List(&[Int(0), Int(1), Text("cat")])]);
+        page.told(&[Int(16), Text("find"), Int(0)]);
+        requested(page.id, &[Text("send"), Int(2), List(&[Int(0), Int(1), Text("")])]);
+        let surface = [Int(200), Int(160), Int(3), Int(1), Int(1), Int(8), Null, Int(1)];
+        hosted_input(page.id, &surface, 0., 0., &[List(&[Int(16), Int(-1)])]).unwrap();
+        page.draw();
+        assert_eq!(page.state(0), "(true true)(false false)");
+        assert_eq!(page.state(1), "");
+        assert_eq!(page.field(), None);
+        assert_eq!(told(page.id, false).unwrap()[0][13], format!("{:?}", Text("")));
+    }
+
+    #[test]
+    fn a_left_search_keeps_its_text_in_its_own_row_and_a_secure_one_keeps_no_space() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+
+        install_field_host();
+        let id = test_page(r#"ScrollView { List(spacing: 0) { for row in range(200) key row { SearchField("Search").frame(height: 30).accessibilityLabel(str(row)).onChange { emit("change", row, newValue) } } } }"#);
+        let mut now = 0.;
+        let mut send = |event: &[Input<'_>]| {
+            now += 1.;
+            let surface = [Int(300), Int(30), Double(now), Int(1), Int(1), Int(8), Null, Int(1)];
+            hosted_input(id, &surface, 100., 15., &[List(event)]).unwrap();
+            hosted_input(id, &surface, 100., 15., &[List(&[Int(10)])]).unwrap();
+        };
+        let wheel = |dy| [Int(3), Int(100), Int(15), Int(0), Double(dy), Int(0), Int(0), Bool(true), Int(0), Bool(true)];
+        let found = || told(id, false).unwrap().into_iter()
+            .filter(|row| row[13] != "Text(\"\")" && row[12].starts_with("Text("))
+            .map(|row| (row[12].clone(), row[13].clone())).collect::<Vec<_>>();
+        let typed = [("Text(\"0\")".to_owned(), "Text(\"cat\")".to_owned())];
+        send(&[Int(5), Bool(true)]);
+        send(&[Int(12), Text("cat")]);
+        send(&[Int(16), Int(-1)]);
+        assert_eq!(found(), typed);
+        for _ in 0..150 {
+            send(&wheel(-20.));
+            assert!(found().iter().all(|row| *row == typed[0]), "{:?}", found());
+        }
+        assert_eq!(wheel_scrolls(id)[0][1], 3000.);
+        assert!(crate::free(id));
+
+        let id = test_page(r#"state query = ""
+            state log = ""
+            VStack { SearchField("Search", text: $query).secure().id("search").frame(width: 300, height: 30).onFocus { log = "\(log)(\(focused) \(responder))" } }"#);
+        let surface = [Int(300), Int(30), Int(0), Int(1), Int(1), Int(8), Null, Int(1)];
+        let send = |event: &[Input<'_>]| { hosted_input(id, &surface, 100., 15., &[List(event)]).unwrap(); };
+        send(&[Int(16), Text("search"), Int(0)]);
+        for letter in ["p", "i", "n", " "] { send(&[Int(12), Text(letter)]); }
+        send(&[Int(16), Int(-1)]);
+        send(&[Int(10)]);
+        crate::with_page_snapshot(id, |s| {
+            let at = s.layout.unique_instance(s.session, "search", None).unwrap()[0].unwrap();
+            assert_eq!(s.layout.content(s.session, at).unwrap().0, "pin");
+        }).unwrap();
+        assert!(slot(id, 1).ends_with("(true false)"), "{}", slot(id, 1));
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_bare_search_clears_in_its_trailing_padding() {
+        use Input::{Bool, Int, List, Null};
+
+        install_field_host();
+        let surface = [Int(300), Int(30), Int(0), Int(1), Int(1), Int(8), Null, Int(1)];
+        let id = test_page(r#"state query = "cat"
+            VStack { SearchField("Search", text: $query, chrome: false).padding(trailing: 50).frame(width: 300, height: 30) }"#);
+        hosted_input(id, &surface, 0., 0., &[List(&[Int(10)])]).unwrap();
+        hosted_input(id, &surface, 260., 15., &[List(&[Int(0), Int(260), Int(15), Int(1)])]).unwrap();
+        hosted_input(id, &surface, 260., 15., &[List(&[Int(1), Int(260), Int(15), Null, Bool(false)])]).unwrap();
+        assert_eq!(slot(id, 0), "");
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn the_spinner_cancels_a_search_and_the_cross_of_a_left_loading_one_clears_then_closes() {
+        use Input::{Bool, Int, List, Null, Text};
+
+        install_field_host();
+        let surface = [Int(300), Int(30), Int(0), Int(1), Int(1), Int(8), Null, Int(1)];
+        for loading in [false, true] {
+            let id = hosted(&format!(r#"state query = "cat"
+                state log = ""
+                VStack {{ SearchField("Search", text: $query).id("search").loading({loading}).frame(width: 300, height: 30)
+                    .onFocus {{ log = "\(log)(\(focused) \(responder))" }} }}"#));
+            let send = |x: i64, y: i64, event: &[Input<'_>]| {
+                hosted_input(id, &surface, x as f64, y as f64, &[List(event)]).unwrap();
+                requested(id, &[Text("render"), List(&surface), List(&[])]);
+            };
+            send(0, 0, &[Int(10)]);
+            let click = |x: i64, y: i64| {
+                send(x, y, &[Int(0), Int(x), Int(y), Int(1)]);
+                send(x, y, &[Int(1), Int(x), Int(y), Null, Bool(false)]);
+            };
+            let leave = || send(0, 0, &[Int(16), Int(-1)]);
+            let open = || crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap();
+            send(0, 0, &[Int(16), Text("search"), Int(0)]);
+            leave();
+            if loading {
+                click(271, 4);
+                assert_eq!(slot(id, 0), "cat");
+                leave();
+            }
+            let told = slot(id, 1);
+            click(282, 15);
+            assert_eq!((slot(id, 0), slot(id, 1), open()), (String::new(), told.clone(), false), "{loading}");
+            click(282, 15);
+            assert_eq!((slot(id, 1), open()), (format!("{told}(false false)"), false), "{loading}");
+            assert!(crate::free(id));
+        }
+        let id = test_page(r#"state query = "cat" VStack { SearchField("Search", text: $query).loading(true).frame(width: 300, height: 30) }"#);
+        let click = || for event in [&[Int(0), Int(282), Int(15), Int(1)][..], &[Int(1), Int(282), Int(15), Null, Bool(false)]] {
+            hosted_input(id, &surface, 282., 15., &[List(event)]).unwrap();
+        };
+        let open = || crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap();
+        hosted_input(id, &surface, 0., 0., &[List(&[Int(5), Bool(true)])]).unwrap();
+        assert!(open());
+        click();
+        assert_eq!((slot(id, 0), open()), (String::new(), true));
+        click();
+        assert!(!open());
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_spoken_press_opens_a_search_and_spoken_and_pasted_line_breaks_leave_one_space_each() {
+        use Input::{Bool, Int, List, Null, Text};
+
+        install_field_host();
+        let act = |id, request, given| {
+            let rows = told(id, false).unwrap();
+            let revision = crate::with_page_snapshot(id, |s| s.revision).unwrap();
+            let identity: i64 = rows[0][0].strip_prefix("Int(").unwrap().strip_suffix(')').unwrap().parse().unwrap();
+            let data = written(&[Int(identity), Bool(false), Int(request), Null, Text(given), Int(0), Int(0), Int(200), Int(100), Int(0)]);
+            let answer = accessibility_action(id, revision, 0, 14, Some(&[b"LPI1", data.as_slice()].concat()));
+            if answer.state == crate::DONE { assert!(crate::free(answer.id)); }
+            answer.state == crate::DONE
+        };
+        let presses = |id| told(id, false).unwrap()[0][3].strip_prefix("Int(").unwrap().strip_suffix(')').unwrap().parse::<u32>().unwrap() & 1 << 5 != 0;
+        let value = |id| crate::with_page_snapshot(id, |s| s.layout.focused_field().map(|(_, field)| field.edit.text().to_owned())).unwrap();
+
+        let id = open(r#"state query = ""
+            state log = ""
+            VStack { SearchField("Search", text: $query).frame(width: 200, height: 30).onTap { log = "\(log)submit" } }"#);
+        assert!(presses(id));
+        assert!(act(id, 0, ""));
+        assert_eq!(value(id).as_deref(), Some(""));
+        assert!(!presses(id));
+        assert_eq!(slot(id, 1), "");
+        type_field(id, Typed::Key { code: 36, letter: None, flags: 0 });
+        assert_eq!(slot(id, 1), "submit");
+        assert!(crate::free(id));
+
+        let id = open(r#"state query = "old" VStack { SearchField("Search", text: $query).frame(width: 200, height: 30) }"#);
+        assert!(act(id, 5, "pass\r\ncode\n"));
+        assert_eq!((value(id).as_deref(), slot(id, 0).as_str()), (Some("pass code "), "pass code"));
+        assert!(crate::free(id));
+
+        let mut page = TypedSearch::open(", text: $find", "");
+        page.told(&[Int(16), Text("find"), Int(0)]);
+        page.told(&[Int(13), Text("one\r\ntwo\n\nthree\n")]);
+        assert_eq!(page.field(), shown("one two  three ", 15, 15));
+        page.told(&[Int(18), Int(0), Int(15)]);
+        page.told(&[Int(13), Text("four\n\nfive\n")]);
+        assert_eq!(page.field(), shown("four  five ", 11, 11));
+        assert_eq!(page.state(1), "four  five");
+    }
+
+    #[test]
     fn hosted_field_limits_paste_at_a_character_boundary() {
         let id = open(r#"state name = ""
             TextField("Name", text: $name).limit(7)"#);
@@ -7978,6 +8161,48 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert!(crate::free(id));
     }
 
+    #[test]
+    fn a_dragged_text_lands_in_the_middle_of_another_field_and_a_limit_cuts_its_end() {
+        use loom_runtime::controls::{caret_places::{CaretPlaces, Letter}, keyboard::COMMAND, typing::Row};
+        for (limit, landed) in [("", "abc two def"), (".limit(9)", "abc two d")] {
+            let id = open(&format!(r#"
+                state note = "one two three"
+                state other = "abc def"
+                VStack(spacing: 0) {{
+                    TextField("Note", text: $note).frame(width: 200, height: 50)
+                    TextField("Other", text: $other){limit}.frame(width: 200, height: 50)
+                }}
+            "#));
+            type_field(id, Typed::Focus(Some(0), None));
+            type_field(id, Typed::Select([4, 8]));
+            {
+                let handle = find::<PageHandle>(id).unwrap();
+                let mut guard = handle.lock().unwrap();
+                let live = guard.as_mut().unwrap();
+                let area = Frame { x: 0., y: 0., width: 200., height: 50. };
+                let letters = [Letter { start: 4, end: 8, leading: 40., trailing: 80., rtl: false }];
+                let row = Row { units: 4..8, height: 50., places: CaretPlaces::new(&letters, false, false), ..Row::default() };
+                let press = Press { point: Point { x: 50., y: 25. }, clicks: 1, extends: false };
+                let field = live.page.typing().unwrap();
+                assert!(field.hold_selection(press, 5, &Rows { rows: vec![row], area }));
+                let point = Point { x: 40., y: 75. };
+                assert!(field.lift_text(point));
+                let surface = live.surface;
+                live.page.drop_field(point, 0, &field_rules(None), SYSTEM, surface, &mut live.metrics, |_, _| Some(4)).unwrap();
+            }
+            type_field(id, Typed::Drop { point: Point { x: 40., y: 75. }, offset: None, flags: 0 });
+            let check = |other: &str, selected: &str| crate::with_page_snapshot(id, |s| {
+                let edit = &s.layout.focused_field().unwrap().1.edit;
+                assert_eq!((edit.text(), edit.selected()), (other, selected), "{limit}");
+                assert_eq!(s.session.values().text(s.session.state()[0]).unwrap(), "one two three", "{limit}");
+            }).unwrap();
+            check(landed, "two ");
+            type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND });
+            check("abc def", "");
+            assert!(crate::free(id));
+        }
+    }
+
     fn ask_editor(id: u64, question: &str) -> Option<Vec<u8>> {
         let editor = super::super::queries::query(id, &[Input::Text("editing")])?;
         let [lease, field] = [&editor[..8], &editor[12..20]].map(|part| Input::Int(i64::from_le_bytes(part.try_into().unwrap())));
@@ -8121,6 +8346,25 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         }
         assert!(drop_text(id, "text", 0., 10.));
         assert_eq!(edited(id).unwrap().0, "textopen");
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn text_from_outside_fills_a_token_field_and_is_refused_by_allow() {
+        use loom_runtime::controls::keyboard::COMMAND;
+        install_field_host();
+        let id = open(&format!("state note = \"one two three\"\nVStack(spacing: 0) {{ TokenField(\"To\", text: $note, tokens: []).frame(width: 200, height: 40); Rect().frame(width: 200, height: 60) }}"));
+        let dropped = "big ";
+        assert!(drop_text(id, dropped, 40., 20.));
+        let whole = format!("one {dropped}two three");
+        assert_eq!(slot_text(id, 0), whole);
+        assert_eq!(edited(id), Some((whole, 4..4 + dropped.len())));
+        type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND });
+        assert_eq!(slot_text(id, 0), "one two three");
+        assert!(crate::free(id));
+        let id = open("state other = \"abc def\"\nVStack(spacing: 0) { TextField(\"Other\", text: $other).allow(\"[a-c]\").frame(width: 200, height: 40); Rect().frame(width: 200, height: 60) }");
+        assert!(!drop_text(id, "xyz", 40., 20.));
+        assert_eq!(slot_text(id, 0), "abc def");
         assert!(crate::free(id));
     }
 
