@@ -44,10 +44,9 @@ fn a_right_click_above_natives_does_not_open_the_menu_of_the_field_under_it() {
                 let (button, position, modifiers) = (MouseButton::Right, at(100., 50.), Modifiers::default());
                 page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false }));
                 page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }));
-            } else {
-                shown = page.with(|page| (page.edit_menus().open().is_some(), page.focused_identity().is_some()));
             }
-            index == 0
+            shown = page.with(|page| (page.edit_menus().open().is_some(), page.focused_identity().is_some()));
+            index < 3
         });
         assert_eq!(shown, Some((opens, opens)), "{cover}");
     }
