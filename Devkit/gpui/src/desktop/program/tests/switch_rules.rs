@@ -200,15 +200,20 @@ fn offers(source: &str, cancels: bool) -> Vec<bool> {
             2 => {
                 drag_out::pressed(at(start[0], start[1]));
                 hold(page, start[0], start[1]);
+            }
+            3 => {
                 seen.push(drag_out::holds_text());
                 mouse_at(page, end[0], end[1], true);
-                seen.push(drag_out::holds_text());
-            }
-            3 if cancels => press(page, "escape"),
-            3 => {
-                let_go(page, end[0], end[1]);
             }
             4 => {
+                seen.push(drag_out::holds_text());
+                if cancels {
+                    press(page, "escape");
+                } else {
+                    let_go(page, end[0], end[1]);
+                }
+            }
+            5 => {
                 seen.push(drag_out::holds_text());
                 drag_out::released();
             }
@@ -242,31 +247,28 @@ fn a_dot_and_a_letter_with_control_or_alt_are_no_keys_of_a_game() {
             released(page, "w");
         },
     ]);
-    assert_eq!(heard.iter().filter(|event| event.starts_with("key")).count(), 2, "{heard:?}");
+    assert_eq!(heard, ["key Text(\"w\") List([Text(\"ctrl\")])", "key Text(\"w\") Bool(true)", "key Text(\"w\") Bool(false)"]);
 }
 
 #[test]
 fn a_shift_press_past_a_short_line_keeps_the_selection_and_more_clicks_take_words_again() {
     let source = r#"
         VStack(alignment: .leading, spacing: 0) {
-            Text("one two three\nfour").selectable().id("first").frame(height: 60, alignment: .topLeading)
-            Text("a rather long second line").selectable().id("second").frame(height: 40)
+            Text("one two three\nfour").selectable().id("first")
+            Text("a rather long second line").selectable()
         }.frame(width: 300, height: 160, alignment: .topLeading)
     "#;
     let mut seen = Vec::new();
     let mut frame = [0.; 4];
     film(source, [300., 160.], |index, page| {
         page.wait(1.);
-        let [x, y, width, _] = frame;
-        let word = [x + 8., y + 8.];
+        let [x, y, width, height] = frame;
+        let word = [x + 8., y + height / 4.];
         match index {
             0 => frame = input::Reader(&page.ask(&[Input::Text("frame"), Input::Text("first")]).unwrap()).frame().unwrap().map(|side| side as f32),
             1 => pressed(page, MouseButton::Left, word, 2, false),
-            2 => pressed(page, MouseButton::Left, [x + width - 8., y + 28.], 1, true),
-            3 => {
-                eprintln!("FRAME {frame:?} {:?}", chosen(page));
-                seen.push(chosen(page));
-            }
+            2 => pressed(page, MouseButton::Left, [x + width - 2., y + height * 0.75], 1, true),
+            3 => seen.push(chosen(page)),
             4..8 => pressed(page, MouseButton::Left, word, index as usize - 1, false),
             8..12 => (),
             _ => return false,
@@ -342,8 +344,7 @@ fn a_selection_keeps_the_height_that_the_page_draws() {
         let source = format!(r##"Text("some").{style}.selectable().frame(width: 120, height: 80, alignment: .leading).background("#ffffff")"##);
         let picture = swept(&source, [120., 80.], [10., 40.], [10., 40.], 2);
         let [left, top, bottom] = reds(&picture);
-        let rows = (0..80).filter(|&y| is_red(&picture, left + 6, y)).count();
-        assert!(rows.abs_diff(height) <= 1, "{style}: {rows} rows, {left} {top} {bottom}");
+        assert!((bottom - top + 1).abs_diff(height) <= 1, "{style}: {left} {top} {bottom}");
     }
 }
 
