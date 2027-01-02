@@ -255,6 +255,10 @@ fn lay<'a>(
 }
 
 #[cfg(all(test, feature = "capture"))]
+#[path = "desktop_quote_block_tests.rs"]
+mod quote_block_tests;
+
+#[cfg(all(test, feature = "capture"))]
 #[path = "desktop_typeset_block_tests.rs"]
 mod block_tests;
 

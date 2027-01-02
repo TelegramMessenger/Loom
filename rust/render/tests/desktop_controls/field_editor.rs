@@ -752,3 +752,60 @@ fn tab_scrolls_the_focused_field_into_view() {
     assert_eq!(screen.offset("page").y, 0.);
     assert!(screen.edits() && screen.page.focused_identity() != last);
 }
+
+const KINDS: [&str; 3] = [
+    r#"TextField("Note", text: $note)"#,
+    r#"TextField("Note", text: $note).lineLimit(4)"#,
+    r#"SearchField("Find", text: $note)"#,
+];
+
+#[test]
+fn a_field_focused_before_the_first_picture_is_edited_by_the_page() {
+    for kind in KINDS {
+        let mut screen = Screen::initial(
+            &format!(
+                r#"state note = "one"
+                VStack {{ TextField("First").id("first"); {kind}.id("note").fillWidth() }}"#
+            ),
+            surface(300., 400.),
+        );
+        focus(&mut screen, "note", Found::Caret);
+        for _ in 0..2 {
+            frame(&mut screen);
+        }
+        assert!(screen.edits(), "{kind}");
+        screen.enter("x");
+        frame(&mut screen);
+        assert_eq!(text(&mut screen), "onex", "{kind}");
+        assert_eq!(value(&screen, "note"), "onex", "{kind}");
+    }
+}
+
+#[test]
+fn every_kind_of_field_is_typed_in_the_page() {
+    type Holds = fn(&mut Screen) -> bool;
+    let cases: [(&str, Holds); 4] = [
+        (r#"TextField("Key", text: $note).secure()"#, |screen| value(screen, "note").ends_with('7')),
+        (r#"TextField("Key").secretField("kept")"#, |screen| {
+            screen.page.secret_text("kept").is_some_and(|secret| secret.ends_with('7'))
+        }),
+        (r#"CodeField(count: 5, code: $code)"#, |screen| value(screen, "code") == "7"),
+        (r#"TokenField("To", text: $note, tokens: [])"#, |screen| text(screen).ends_with('7')),
+    ];
+    for (body, holds) in cases {
+        let mut screen = show(&format!(
+            r#"state note = "one two three"
+            state other = "abc def"
+            state code = ""
+            VStack {{ {body}.id("key").fillWidth() }}"#
+        ));
+        focus(&mut screen, "key", Found::Caret);
+        frame(&mut screen);
+        let key = screen.page.named_instance("key").unwrap() as usize;
+        let identity = screen.page.session().instances()[key].identity;
+        assert_eq!(screen.page.focused_identity(), Some(identity), "{body}");
+        screen.enter("7");
+        frame(&mut screen);
+        assert!(holds(&mut screen), "{body}");
+    }
+}
