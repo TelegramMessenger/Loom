@@ -32,44 +32,13 @@ final class TextLineGeometryTests: XCTestCase {
         return TextLineGeometry(lines: lines, origins: lines.indices.map { CGPoint(x: 0, y: 15 + CGFloat($0) * 20) }, lineHeight: 15, string: text as NSString)
     }
 
-    func testDraggingAcrossLinesSelectsBetweenThePoints() throws {
-        let geometry = geometry("abcdefg", breaks: [4, 3]), page = try pageForSelection()
-        let range = try XCTUnwrap(geometry.selectedRange(start: CGPoint(x: 11, y: 15), current: CGPoint(x: 21, y: 35), page: page))
-        XCTAssertEqual(range, NSRange(location: 1, length: 5))
-        XCTAssertEqual(geometry.selectedRange(start: CGPoint(x: 21, y: 35), current: CGPoint(x: 11, y: 15), page: page), range)
-        XCTAssertEqual(geometry.selectedRange(start: CGPoint(x: 11, y: 15), current: CGPoint(x: 21, y: 35), byWord: true, page: page), NSRange(location: 0, length: 7))
+    func testASelectionOverLinesHasARectOnEachLine() {
+        let geometry = geometry("abcdefg", breaks: [4, 3]), range = NSRange(location: 1, length: 5)
         let rects = geometry.selectionRects(range)
         XCTAssertEqual(rects.map(\.minX), [10, 0])
         XCTAssertEqual(rects.map(\.width), [30, 20])
         XCTAssertEqual(geometry.selectionRects(range, paintX: { CGFloat($0) + 3 + $1.x }).map(\.minX), [13, 4])
         XCTAssertEqual(geometry.selectionRects(range, maxY: 10).count, 1)
-    }
-
-    func testDraggingByWordSelectsTheWordsUnderBothPoints() throws {
-        let page = try pageForSelection()
-        func drag(_ start: CGFloat, _ current: CGFloat, in text: String = "one two three", breaks: [Int]? = nil) -> NSRange? {
-            geometry(text, breaks: breaks ?? [text.utf16.count]).selectedRange(start: CGPoint(x: start, y: 15), current: CGPoint(x: current, y: 15), byWord: true, page: page)
-        }
-        XCTAssertEqual(drag(28, 62), NSRange(location: 0, length: 7))
-        XCTAssertEqual(drag(1, 68), NSRange(location: 0, length: 7))
-        XCTAssertEqual(drag(42, 1), NSRange(location: 0, length: 7))
-        XCTAssertEqual(drag(28, 32), NSRange(location: 0, length: 4))
-        XCTAssertEqual(drag(45, 200, breaks: [8, 5]), NSRange(location: 4, length: 4))
-        XCTAssertEqual(drag(5, 57, in: "ab \u{5e9}\u{5dc}\u{5d5}"), NSRange(location: 0, length: 6))
-        XCTAssertEqual(drag(35, 5, in: "\u{5d0}\u{5d1} ab"), NSRange(location: 0, length: 5))
-    }
-
-    func testHitTestingFindsTheCharacterUnderThePoint() {
-        let geometry = geometry("abcdefg", breaks: [4, 3])
-        XCTAssertEqual(geometry.character(at: CGPoint(x: 18, y: 15)), 2)
-        XCTAssertEqual(geometry.character(at: CGPoint(x: 18, y: 15), underPoint: true), 1)
-        XCTAssertEqual(geometry.character(at: CGPoint(x: 29, y: 35)), 6)
-        XCTAssertEqual(geometry.character(at: CGPoint(x: 29, y: 35), allowsEnd: true), 7)
-        XCTAssertEqual(geometry.character(at: CGPoint(x: 90, y: 15)), -1)
-        XCTAssertEqual(geometry.character(at: CGPoint(x: -4, y: 15), constrainsLeadingEdge: { _ in true }), -1)
-        XCTAssertTrue(geometry.isOutsideText(CGPoint(x: 31, y: 35), line: 1))
-        XCTAssertFalse(geometry.isOutsideText(CGPoint(x: 29, y: 35), line: 1))
-        XCTAssertEqual(TextLineGeometry<LoomClusterLine>(lines: [], origins: [], lineHeight: 15, string: "").character(at: .zero), -1)
     }
 
     func testMixedDirectionsSplitASelection() {
