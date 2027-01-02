@@ -83,11 +83,8 @@ pub(crate) fn open(input: &[u8], limits: Limits) -> Result<Sound, Error> {
         }
         b"aac " => {
             let version = cookie.len() > 4 && cookie[0] == 0;
-            Codec::Aac(Config::descriptor(if version {
-                &cookie[4..]
-            } else {
-                cookie
-            })?)
+            let setup = if version { &cookie[4..] } else { cookie };
+            Codec::Aac(Config::descriptor(setup, limits.marked_high_efficiency)?)
         }
         _ => return Err(Error::BadFormat),
     };

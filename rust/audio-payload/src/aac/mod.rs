@@ -43,7 +43,7 @@ fn layout(bits: &mut Bits<'_>) -> Result<Vec<(usize, bool)>, Error> {
     Ok(result)
 }
 impl Config {
-    pub(crate) fn from_bits(bits: &mut Bits<'_>) -> Result<Self, Error> {
+    pub(crate) fn from_bits(bits: &mut Bits<'_>, marked: bool) -> Result<Self, Error> {
         fn kind(bits: &mut Bits<'_>) -> u64 {
             match bits.read(5) {
                 31 => 32 + bits.read(6),
@@ -65,7 +65,7 @@ impl Config {
             *RATES.get(index).ok_or(Error::BadFormat)?
         };
         let mut channels = bits.read(4) as usize;
-        let core = if matches!(object, 5 | 29) {
+        let core = if marked && matches!(object, 5 | 29) {
             if bits.read(4) == 15 {
                 bits.skip(24);
             }
@@ -88,6 +88,14 @@ impl Config {
         if bits.require(0).is_err() || !(1..=2).contains(&channels) {
             return Err(Error::BadFormat);
         }
+        if !marked
+            && bits.require(17).is_ok()
+            && bits.read(11) == 0x2b7
+            && kind(bits) == 5
+            && bits.read(1) != 0
+        {
+            return Err(Error::BadFormat);
+        }
         Ok(Self {
             rate,
             index,
@@ -95,7 +103,7 @@ impl Config {
             layout: elements,
         })
     }
-    pub(crate) fn descriptor(data: &[u8]) -> Result<Self, Error> {
+    pub(crate) fn descriptor(data: &[u8], marked: bool) -> Result<Self, Error> {
         fn enter(bits: &mut Bits<'_>, tag: u64) -> Result<usize, Error> {
             if bits.read(8) != tag {
                 return Err(Error::BadFormat);
@@ -135,9 +143,8 @@ impl Config {
         bits.skip(96);
         let n = enter(&mut bits, 5)?;
         let start = bits.position / 8;
-        Self::from_bits(&mut Bits::new(
-            data.get(start..start + n).ok_or(Error::Truncated)?,
-        )?)
+        let setup = data.get(start..start + n).ok_or(Error::Truncated)?;
+        Self::from_bits(&mut Bits::new(setup)?, marked)
     }
 }
 

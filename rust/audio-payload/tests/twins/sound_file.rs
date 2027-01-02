@@ -1198,6 +1198,12 @@ fn marked(object: i64, core: i64, extension: &[(i64, usize)]) -> Vec<u8> {
 fn marked_high_efficiency_sound_gives_its_core_at_the_core_rate() {
     let packets = twice(lined(&[(8, 1)]));
     let file = |tables: &[u8]| aac(tables, &packets, 2048, 1);
+    let asked = Limits {
+        marked_high_efficiency: true,
+        ..Limits::PLUGIN
+    };
+    let decode = |file: &[u8]| decode_with(file, asked);
+    let reject = |file: &[u8], error| reject_with(file, error, asked);
     let plain = decode(&file(&setup(1)));
     assert_eq!(shape(&plain), [44100, 1, 2048]);
     let later = setup_with(2, 4, 1, |bits| {
@@ -1205,6 +1211,13 @@ fn marked_high_efficiency_sound_gives_its_core_at_the_core_rate() {
         bits.put(&[(0x548, 11), (1, 1)]);
     });
     assert_eq!(decode(&file(&later)), plain);
+    for limits in [Limits::STANDARD, Limits::PLUGIN, Limits::UNTRUSTED] {
+        reject_with(&file(&later), Error::BadFormat, limits);
+        for object in [5, 29] {
+            let first = marked(object, 2, &[(3, 4)]);
+            reject_with(&file(&first), Error::BadFormat, limits);
+        }
+    }
     for object in [5, 29] {
         assert_eq!(decode(&file(&marked(object, 2, &[(3, 4)]))), plain);
         let written = marked(object, 2, &[(15, 4), (88200, 24)]);
