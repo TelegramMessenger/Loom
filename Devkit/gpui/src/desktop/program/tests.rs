@@ -1196,6 +1196,7 @@ fn a_page_gives_its_pointer_to_the_inner_page_under_it() {
 mod gestures;
 mod hosted_page;
 mod inner_hover;
+mod wheel_in_rows;
 
 const TYPES: &str = r#"
     state text = ""
@@ -1215,6 +1216,10 @@ const HOLDS_TWO: &str = r#"
         Media("two").frame(width: 200, height: 40)
     }.frame(width: 200, height: 120, alignment: .top)
 "#;
+
+mod field_menu;
+mod page_clock;
+mod row_wheel;
 
 fn put_inside(page: &Page, slot: &str, source: &str, heard: &Heard, name: &'static str) -> Page {
     let bytes = loom_compiler::compile(source, &Options {
