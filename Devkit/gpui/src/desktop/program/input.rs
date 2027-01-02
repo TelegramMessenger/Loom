@@ -533,8 +533,8 @@ impl Page {
             };
             let [x, y] = at;
             let places = || loom_bridge::scroll_places(self.0.id, Point { x, y });
-            let before = places();
-            if !self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [phase, PHASE_NONE], None, modifiers) && !is_precise && places() == before {
+            let before = (!is_precise && self.is_led()).then(places);
+            if !self.roll(if is_precise { Roll::Finger } else { Roll::Notch }, at, by, [phase, PHASE_NONE], None, modifiers) && before.is_some_and(|before| places() == before) {
                 self.host_takes_wheel(Turn::Left, at, by, is_precise, modifiers);
             }
         }
