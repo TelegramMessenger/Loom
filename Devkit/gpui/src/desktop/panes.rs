@@ -1358,21 +1358,23 @@ mod tests {
             let window = handle(7).unwrap();
             draw(cx, window);
             VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(PLAIN_GROUND)), MouseButton::Left, Default::default());
-            let mut kinds = |held: Option<MouseButton>| {
+            let mut kinds = |text: Option<&'static std::ffi::CStr>, held: Option<MouseButton>| {
                 ABOUT.take();
-                VisualTestContext::from_window(window, cx).simulate_mouse_move(point(px(100.), px(PLAIN_GROUND)), held, Default::default());
-                cx.run_until_parked();
+                let event = MouseMoveEvent { position: point(px(100.), px(PLAIN_GROUND)), pressed_button: held, modifiers: Default::default() };
+                cx.update_window(window, |_, window, cx| {
+                    if let Some(text) = text {
+                        loom_host_select_window(7);
+                        super::super::drag_out::loom_host_drag_text(text.into());
+                        loom_host_select_window(0);
+                    }
+                    window.dispatch_event(PlatformInput::MouseMove(event), cx);
+                })
+                .unwrap();
                 ABOUT.take().into_iter().filter(|about| about.starts_with(&[5, 0])).map(|about| about[2]).collect::<Vec<_>>()
             };
-            assert_eq!(kinds(Some(MouseButton::Left)), [0]);
-            loom_host_select_window(7);
-            super::super::drag_out::loom_host_drag_text(c"word".into());
-            loom_host_select_window(0);
-            assert_eq!(kinds(Some(MouseButton::Left)), [3]);
-            loom_host_select_window(7);
-            super::super::drag_out::loom_host_drag_text(c"".into());
-            loom_host_select_window(0);
-            assert_eq!(kinds(None), [0]);
+            assert_eq!(kinds(None, Some(MouseButton::Left)), [0]);
+            assert_eq!(kinds(Some(c"word"), Some(MouseButton::Left)), [3]);
+            assert_eq!(kinds(Some(c""), None), [0]);
             VIEWS.take();
             assert!(loom_bridge::loom_bridge_free(page));
         });
