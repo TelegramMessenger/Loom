@@ -728,7 +728,7 @@ fn a_pager_turns_once_when_the_fingers_lift_after_a_flick() {
     for (dx, turned) in [(-30., 1), (-3., 0), (30., 0)] {
         let mut screen = open(source);
         use loom_runtime::controls::{batch::Input as Touch, wheel::Phase};
-        let turn = |dx, phase| Touch::Wheel { point: POINT, dx, dy: 0., phase, momentum: Phase::None, precise: true, modifiers: 0 };
+        let turn = |dx, phase| Touch::Wheel { point: POINT, dx, dy: 0., phase, momentum: Phase::None, precise: true, modifiers: 0, inverted: false };
         for phase in [Phase::Began, Phase::Changed, Phase::Changed, Phase::Changed] {
             screen.now += 0.01;
             screen.input(&[turn(dx / 4., phase)]);
