@@ -302,6 +302,11 @@ fn reads_overrides_but_preserves_bundled_state_contracts() {
         home.field("contract"),
         &json::parse(r#"[{"name":"count","initial":1}]"#).unwrap()
     );
+    let edited = "state count = 2\nText(count)\n";
+    fs::write(repo.0.join("overrides/shop.home.loom"), edited).unwrap();
+    let changed = repo.tool("read_screen", r#"{"id":"shop.home"}"#);
+    assert_eq!(changed.string("source"), Some(edited));
+    assert_eq!(changed.field("contract"), home.field("contract"));
     assert_eq!(
         repo.tool("read_screen", r#"{"id":"shop.empty"}"#)
             .string("source"),
@@ -326,6 +331,34 @@ fn reads_overrides_but_preserves_bundled_state_contracts() {
             .unwrap()
             .starts_with("unknown tool loom_unknown; tools: loom_docs")
     );
+}
+
+#[test]
+fn single_screen_tools_keep_modules_out_of_the_screen_list() {
+    let repo = Repo::new("one-screen");
+    let folder = repo.0.join("packages/Shop/Sources/ShopUI/Loom");
+    fs::write(
+        folder.join("shop.parts.loom"),
+        "component Tag() { Text(\"Tag\") }",
+    )
+    .unwrap();
+    for (name, args) in [
+        ("read_screen", r#"{"id":"shop.parts"}"#),
+        ("tree", r#"{"screen":"shop.parts"}"#),
+        ("query", r#"{"screen":"shop.parts","selector":"kind=text"}"#),
+        (
+            "why",
+            r#"{"screen":"shop.parts","element":"@0","question":"position"}"#,
+        ),
+        ("budget", r#"{"screen":"shop.parts"}"#),
+    ] {
+        let reply = repo.tool(name, args);
+        assert_eq!(
+            reply.string("error"),
+            Some("unknown screen shop.parts; see loom_list_screens"),
+            "{name}"
+        );
+    }
 }
 
 #[test]
