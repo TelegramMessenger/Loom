@@ -236,7 +236,7 @@ fn offers(source: &str, end_of_drag: End) -> Vec<bool> {
 fn dragged_field_text_is_offered_to_other_programs_until_the_drag_ends() {
     let source = format!("state hidden = false\n{}", NOTE.replace(".frame(", ".secure(hidden).frame("));
     let secret = source.replace("hidden = false", "hidden = true");
-    for end in [End::Release, End::Escape, End::TurnsSecret] {
+    for end in [End::TurnsSecret, End::Release, End::Escape] {
         assert_eq!(offers(&source, end), [false, true, false], "{end:?}");
         assert_eq!(offers(&secret, end), [false; 3], "{end:?}");
     }
