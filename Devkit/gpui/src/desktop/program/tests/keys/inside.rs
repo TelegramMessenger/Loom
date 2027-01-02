@@ -175,8 +175,8 @@ fn a_field_of_an_inner_page_asks_its_own_document() {
 
 #[test]
 fn a_field_inside_a_game_keeps_its_letters() {
-    let source = format!("{HEARS_KEYS}state name = \"\"\nTextField(\"Name\", text: $name).frame(width: 200, height: 40).onChange {{ emit(\"name\", newValue) }}");
-    let heard = run_sized(&source, 40., &[
+    let source = format!("{HEARS_KEYS}state name = \"\"\nVStack(spacing: 0) {{ TextField(\"Name\", text: $name).frame(width: 200, height: 40).onChange {{ emit(\"name\", newValue) }}\n {GAME} }}");
+    let heard = run_sized(&source, 140., &[
         &|page, _| click(page, 100., 20.),
         &|page, _| {
             press(page, "w");
