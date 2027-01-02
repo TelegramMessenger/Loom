@@ -101,6 +101,10 @@ fn held(row: Input<'_>) -> Option<(f64, Option<Input<'_>>)> {
 }
 
 pub(super) fn fly(id: u64, page: &mut Page<'_>, owner: InstanceId, jump: &[Input<'_>]) -> Option<Vec<u8>> {
+    Some(vec![u8::from(start_jump(id, page, owner, jump)? != 0)])
+}
+
+pub(super) fn start_jump(id: u64, page: &mut Page<'_>, owner: InstanceId, jump: &[Input<'_>]) -> Option<u64> {
     let &[target, duration, scale, timing, row] = jump else { return None };
     let (timed, points) = bezier(timing)?;
     let (row_offset, key) = held(row)?;
@@ -127,7 +131,7 @@ pub(super) fn fly(id: u64, page: &mut Page<'_>, owner: InstanceId, jump: &[Input
     if decision.ticket.number != 0 && !decision.join {
         page.place_navigation(decision.ticket, shown, decision.target, limit, number(scale)?, 0.);
     }
-    Some(vec![u8::from(decision.ticket.number != 0)])
+    Some(decision.ticket.number)
 }
 
 #[cfg(test)]
@@ -1286,6 +1290,24 @@ ScrollView {
             Text("tick \(tick)").id("tick")
         }.fillWidth().fillHeight()
     "##;
+
+    #[test]
+    fn a_mac_jump_can_land_on_the_display_link_before_the_next_render() {
+        use crate::page::queries::query;
+        use Input::{Bool, Double, Int, List, Null, Text};
+        let mut stage = Stage::ready_raw(r#"ScrollView { Rect().frame(width: 200, height: 2400) }.id("list")"#);
+        stage.on_mac = true;
+        stage.draw(1., &[]);
+        let jump = [Int(400), Double(0.4), Int(1), Null, Null];
+        assert_eq!(query(stage.id, &[Text("scrollFlight"), Text("list"), List(&jump), Bool(true), Bool(false)]).unwrap(), [1]);
+        stage.draw(2., &[]);
+        assert_eq!(crate::page::advance_display(stage.id, 2.5), Some(true));
+        assert_eq!(stage.offset("list"), 400.);
+        let reply = query(stage.id, &[Text("scrollView"), Null, Bool(true)]).unwrap();
+        assert_eq!(reply[0] & 6, 6);
+        assert_eq!(frame(&mut stage, 2.6), [(1, true)]);
+        assert!(frame(&mut stage, 2.7).is_empty());
+    }
 
     #[test]
     fn mac_page_jump_targets_a_scroll_that_just_appeared() {

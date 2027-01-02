@@ -1,7 +1,7 @@
 #[cfg(test)]
 use super::{PageHandle, find};
 use super::projection::{Projection, shared_key};
-use super::{LivePage, Reason, flight_deck::{self, FlightDeck}, frame::Writer, host, input::integer, number, row_ways};
+use super::{AwaitedScroll, LivePage, Reason, flight_deck::{self, FlightDeck}, frame::Writer, host, input::integer, number, row_ways};
 use loom_runtime::{controls::Point, display::{EmitterBudget, FoundMark}, layout::{drafts::{Draft, DraftField}, tree::Kind}, model::Frame, page::effects::{Flight, Options, Place, Plan}, session::Input};
 
 use loom_motion::element_transition::Pose;
@@ -548,7 +548,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
     if let [Input::Text("scrollFlight"), Input::Int(owner), Input::List(jump)] = *request {
         let owner = loom_runtime::identity::InstanceId(owner as u64);
         let motion = super::navigation::fly(id, &mut live.page, owner, jump)?;
-        live.awaited_scroll = live.page.scroll_landing(owner).map(|(goal, _)| goal);
+        live.awaited_scroll = live.page.scroll_landing(owner).map(|(goal, _)| AwaitedScroll::Offset(goal));
         return Some(motion);
     }
     if let [Input::Text("scrollFlight"), Input::Null, target, Input::Bool(glides)] = *request {
@@ -559,7 +559,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         let rest = snap.layout.scroll_goal(element).or_else(|| Some(live.page.scroll_landing(owner)?.0))
             .unwrap_or_else(|| snap.layout.layout.tree.offset(element).y);
         live.page.scroll_by_key(owner, number(target)? - rest, glides)?;
-        live.awaited_scroll = live.page.snapshot().ok()?.layout.scroll_goal(element);
+        live.awaited_scroll = live.page.snapshot().ok()?.layout.scroll_goal(element).map(AwaitedScroll::Offset);
         return Some(Vec::new());
     }
     if let [Input::Text("scrollFlight"), Input::Text(name), ref action @ ..] = *request {
@@ -572,7 +572,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         match *action {
             [Input::List(jump @ [target, duration, _, _, row]), Input::Bool(visible), Input::Bool(reduced)] => {
                 let result = if visible && !reduced && number(*duration)? > 0. {
-                    super::navigation::fly(id, &mut live.page, owner, jump)?
+                    let ticket = super::navigation::start_jump(id, &mut live.page, owner, jump)?;
+                    live.awaited_scroll = (ticket != 0).then_some(AwaitedScroll::Jump(ticket));
+                    vec![u8::from(ticket != 0)]
                 } else {
                     match *row {
                         Input::Null => {
@@ -588,9 +590,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                         }
                         _ => return None,
                     }
+                    live.awaited_scroll = None;
                     vec![2]
                 };
-                live.awaited_scroll = live.page.scroll_landing(owner).map(|(goal, _)| goal);
                 return Some(result);
             }
             [Input::Bool(keyed)] => live.page.interrupt_scroll(owner, keyed)?,
@@ -3347,11 +3349,13 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     let moved = live.reported_scroll.replace(offset).is_some_and(|old| old != offset);
                     let mut flags = u8::from(moved);
                     if *waiting {
-                        if let Some(y) = goal {
-                            live.awaited_scroll = Some(y);
-                        } else {
-                            let landed = live.awaited_scroll.take().is_none_or(|y| (y - offset.y).abs() < 0.5);
-                            flags |= if landed { 6 } else { 2 };
+                        match (live.awaited_scroll.take(), goal) {
+                            (Some(AwaitedScroll::Finished(landed)), _) => flags |= if landed { 6 } else { 2 },
+                            (Some(jump @ AwaitedScroll::Jump(_)), Some(_)) => live.awaited_scroll = Some(jump),
+                            (Some(AwaitedScroll::Jump(_)), None) => flags |= 2,
+                            (_, Some(y)) => live.awaited_scroll = Some(AwaitedScroll::Offset(y)),
+                            (Some(AwaitedScroll::Offset(y)), None) if (y - offset.y).abs() >= 0.5 => flags |= 2,
+                            _ => flags |= 6,
                         }
                     }
                     if flags == 0 { return Some(Vec::new()); }
@@ -6877,6 +6881,34 @@ fn a_wheel_before_the_first_scroll_report_does_not_count_as_landing() {
         query(stage.id, &[Text("scrollFlight"), Null, Int(400), Bool(true)]).unwrap();
         query(stage.id, &[Text("scrollFlight"), Null, Int(100), Bool(false)]).unwrap();
         assert_eq!(query(stage.id, &report).unwrap()[0] & 6, 6);
+    }
+}
+
+#[test]
+fn a_mac_jump_reports_the_destination_of_its_last_frame() {
+    use super::stage::{Stage, numbers};
+    use Input::{Bool, Double, Int, List, Null, Text};
+    for removed in [false, true] {
+        let mut stage = Stage::ready_raw(r#"
+            state rows = []
+            ScrollView { List(spacing: 0) { for row in rows key row {
+                Rect().fillWidth().frame(height: 40).id("row" + str(row))
+            } } }.id("list")
+        "#);
+        stage.on_mac = true;
+        stage.size = [420., 400.];
+        stage.draw(1., &[("rows", List(&numbers(0..30)))]);
+        let jump = [Int(450), Double(0.4), Int(1), Null, List(&[Int(12), Int(30)])];
+        assert_eq!(query(stage.id, &[Text("scrollFlight"), Text("list"), List(&jump), Bool(true), Bool(false)]).unwrap(), [1]);
+        let report = [Text("scrollView"), Null, Bool(true)];
+        stage.draw(2., &[]);
+        assert!(query(stage.id, &report).unwrap().first().is_none_or(|flags| flags & 2 == 0));
+        let rows = numbers((100..103).chain(0..30).filter(|&row| !removed || row != 12));
+        stage.draw(2.5, &[("rows", List(&rows))]);
+        if !removed { assert_eq!(stage.offset("list"), 570.); }
+        let reply = query(stage.id, &report).unwrap();
+        assert_eq!(reply[0] & 6, if removed { 2 } else { 6 });
+        assert!(query(stage.id, &[Text("scrollView"), Null, Bool(false)]).unwrap().is_empty());
     }
 }
 
