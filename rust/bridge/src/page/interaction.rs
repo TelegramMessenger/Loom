@@ -8140,17 +8140,15 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
     fn text_from_outside_fills_a_token_field_and_is_refused_by_allow() {
         use loom_runtime::controls::keyboard::COMMAND;
         install_field_host();
-        for field in ["TokenField(\"To\", text: $note, tokens: [])"] {
-            let id = open(&format!("state note = \"one two three\"\nVStack(spacing: 0) {{ {field}.frame(width: 200, height: 40); Rect().frame(width: 200, height: 60) }}"));
-            let dropped = "big ";
-            assert!(drop_text(id, dropped, 40., 20.), "{field}");
-            let whole = format!("one {dropped}two three");
-            assert_eq!(slot_text(id, 0), whole, "{field}");
-            assert_eq!(edited(id), Some((whole, 4..4 + dropped.len())), "{field}");
-            type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND });
-            assert_eq!(slot_text(id, 0), "one two three", "{field}");
-            assert!(crate::free(id));
-        }
+        let id = open(&format!("state note = \"one two three\"\nVStack(spacing: 0) {{ TokenField(\"To\", text: $note, tokens: []).frame(width: 200, height: 40); Rect().frame(width: 200, height: 60) }}"));
+        let dropped = "big ";
+        assert!(drop_text(id, dropped, 40., 20.));
+        let whole = format!("one {dropped}two three");
+        assert_eq!(slot_text(id, 0), whole);
+        assert_eq!(edited(id), Some((whole, 4..4 + dropped.len())));
+        type_field(id, Typed::Key { code: 6, letter: Some("z"), flags: COMMAND });
+        assert_eq!(slot_text(id, 0), "one two three");
+        assert!(crate::free(id));
         let id = open("state other = \"abc def\"\nVStack(spacing: 0) { TextField(\"Other\", text: $other).allow(\"[a-c]\").frame(width: 200, height: 40); Rect().frame(width: 200, height: 60) }");
         assert!(!drop_text(id, "xyz", 40., 20.));
         assert_eq!(slot_text(id, 0), "abc def");

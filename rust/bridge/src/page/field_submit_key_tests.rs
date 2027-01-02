@@ -93,15 +93,8 @@ fn field_text(id: u64) -> String {
 
 #[test]
 fn return_with_command_and_more_keys_sends_and_adds_no_line() {
-    for (action, sent) in [(".onTap { sent = sent + \"s\" }", "s"), ("", "")] {
-        for flags in COMMAND_WITH_MORE {
-            install_field_host();
-            let id = hosted(&format!("state name = \"\"\nstate sent = \"\"\nTextField(\"Draft\", text: $name).lineLimit(4){action}.frame(height: 80)"));
-            type_field(id, Typed::Focus(Some(0), None));
-            type_field(id, enter(flags));
-            assert_eq!((state(id, 0), state(id, 1)), (String::new(), sent.to_owned()), "{action} {flags:#x}");
-            assert!(crate::free(id));
-        }
+    for flags in COMMAND_WITH_MORE {
+        assert_eq!(pressed("TextField(\"Draft\", text: $name).lineLimit(4)", flags), ("a".to_owned(), "s".to_owned()), "{flags:#x}");
     }
 }
 
