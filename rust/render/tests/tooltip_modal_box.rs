@@ -131,7 +131,7 @@ VStack(spacing: 0) {
 }
 
 #[test]
-fn a_tooltip_asks_for_a_frame_when_it_starts_to_wait_and_when_it_leaves() {
+fn a_tooltip_starts_to_wait_once_and_moves_over_its_view_change_nothing() {
     let mut screen = open_tip(r#"VStack(spacing: 0) { Rect().frame(width: 200, height: 100).tooltip("Tip"); Rect().frame(width: 200, height: 100) }"#, 200., 200.);
     move_to(&mut screen, 20., 150., false);
     assert_eq!(screen.page.tooltip_due(), None);
@@ -151,8 +151,7 @@ fn a_tooltip_asks_for_a_frame_when_it_starts_to_wait_and_when_it_leaves() {
     assert_eq!(screen.page.revision().unwrap(), shown);
     screen.frame_at(1.6);
     move_to(&mut screen, 30., 150., false);
-    assert_eq!(tip_text(&screen), None);
-    assert_ne!(screen.page.revision().unwrap(), shown);
+    assert_eq!((tip_text(&screen), screen.page.tooltip_due()), (None, None));
     let gone = screen.page.revision().unwrap();
     screen.frame_at(1.7);
     move_to(&mut screen, 40., 150., false);

@@ -8691,7 +8691,8 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             send_to_field(id, &[Int(3), Double(160.), Double(120.), Int(0), Int(-40), Int(0), Int(0), Bool(false), Int(0), Bool(false)]);
         };
         let escape = || {
-            let is_taken = press_in_field(id, "escape", 0) & 1 != 0;
+            let answer = field_list_input(id, 0., 0., &[Input::List(&[Int(11), Input::Text("escape"), Input::Null, Int(0)])]).unwrap();
+            let is_taken = answer.get(4).is_some_and(|flags| flags & 1 != 0);
             (is_taken, crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap())
         };
         let before = top();
@@ -8705,8 +8706,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         assert_eq!(escape(), (true, true));
         assert!(!is_open(id));
         assert_eq!(escape(), (true, false));
-        let left = field_list_input(id, 0., 0., &[Input::List(&[Int(11), Input::Text("escape"), Input::Null, Int(0)])]).unwrap();
-        assert_eq!(left.len(), 1);
+        assert_eq!(escape(), (false, false));
         wheel();
         assert!(top() < before);
         assert!(crate::free(id));
