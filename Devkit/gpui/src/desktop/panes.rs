@@ -2837,6 +2837,219 @@ mod tests {
         });
     }
 
+    #[test]
+    fn a_change_of_modifiers_is_told_to_the_host_and_asks_for_no_release() {
+        two(|cx, _, _| {
+            let page = page_of(7, TAPS);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            offers();
+            VisualTestContext::from_window(window, cx).simulate_modifiers_change(gpui::Modifiers::control());
+            cx.run_until_parked();
+            let told = offers().into_iter().filter(|told| told[1] == 2).map(|told| (told[2] & 15, told[7..].len())).collect::<Vec<_>>();
+            assert_eq!(told, [(2, 0)]);
+            let_go(cx, window, "ctrl");
+            assert!(asked_keys().is_empty());
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn shortcuts_and_releases_of_them_do_not_wait() {
+        two(|cx, _, _| {
+            let page = page_of(7, TAPS);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            OFFERS.set(Some(vec![1]));
+            told_to_wait(cx, page, window);
+            press_key(cx, window, "ctrl-a");
+            let_go(cx, window, "a");
+            assert_eq!(asked_keys(), ["a", "up:a"], "a shortcut and its release are heard at once");
+            press_key(cx, window, "cmd-enter");
+            assert!(asked_keys().is_empty(), "a Return waits with a modifier too");
+            ends_waiting(cx, page, window, 8);
+            assert_eq!(asked_keys(), ["enter"]);
+            SHIELD.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_text_typed_into_a_composition_does_not_wait() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state draft = \"\"\nTextField(\"Draft\", text: $draft).frame(width: 200, height: 100)");
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            OFFERS.set(Some(vec![1]));
+            click(cx, window);
+            cx.update_window(window, |_, window, cx| {
+                enter(window);
+                field::replay(1, "ni", Some(0..2), window, cx);
+            }).unwrap();
+            told_to_wait(cx, page, window);
+            type_letter(cx, window, "a");
+            assert!(typed_in(7).is_some_and(|(_, text)| text.ends_with('a')), "{:?}", typed_in(7));
+            SHIELD.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn only_the_host_of_the_window_can_make_typing_wait() {
+        two(|cx, _, _| {
+            let [outer, inner] = [page_of(7, OUTER), page_of(8, TAPS)];
+            HELD.set(vec![(7, "inner", inner)]);
+            open_pages(cx, &[(7, outer)]);
+            let window = handle(7).unwrap();
+            OFFERS.set(Some(vec![1]));
+            draw(cx, window);
+            offers();
+            SHIELD.set(vec![(8, Some(4))]);
+            stir_host(inner);
+            draw(cx, window);
+            press_key(cx, window, "a->a");
+            assert_eq!(asked_keys(), ["text:a"]);
+            HELD.take();
+            SHIELD.take();
+            OFFERS.take();
+            assert!([outer, inner].into_iter().all(|page| loom_bridge::loom_bridge_free(page)));
+        });
+    }
+
+    #[test]
+    fn a_space_that_is_a_key_is_typed_into_the_field() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state draft = \"\"\nTextField(\"Draft\", text: $draft).frame(width: 200, height: 100).onChange { emit(\"changed\", \"draft is[\\(newValue)]\") }");
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            click(cx, window);
+            TOLD.take();
+            press_key(cx, window, "space");
+            draw(cx, window);
+            assert!(heard(&["draft is[ ]"]));
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_gesture_of_the_trackpad_is_offered_to_its_end_only_when_the_host_took_it() {
+        two(|cx, _, _| {
+            let page = page_of(7, TAPS);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            VIEWS.set(vec![(7, views(1011))]);
+            stir_host(page);
+            draw(cx, window);
+            let gesture = |cx: &mut TestAppContext, answer: u8| {
+                OFFERS.set(Some(vec![answer]));
+                offers();
+                for (touch_phase, y) in [(gpui::TouchPhase::Started, -10.), (gpui::TouchPhase::Moved, -10.), (gpui::TouchPhase::Ended, 0.)] {
+                    let delta = gpui::ScrollDelta::Pixels(point(px(0.), px(y)));
+                    VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent { position: point(px(100.), px(50.)), delta, touch_phase, ..Default::default() });
+                }
+                offers().into_iter().filter(|told| told[1] == 1).map(|told| told[2]).collect::<Vec<_>>()
+            };
+            assert_eq!(gesture(cx, 1), [0, 0, 2]);
+            assert_eq!(gesture(cx, 0), [0, 0]);
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_notch_that_the_page_scrolls_by_is_not_offered_again() {
+        two(|cx, _, _| {
+            let page = page_of(7, "Rect().frame(width: 200, height: 100).onScroll { emit(\"turned\") }");
+            VIEWS.set(vec![(7, views(1011))]);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            OFFERS.set(Some(vec![0]));
+            offers();
+            let delta = gpui::ScrollDelta::Lines(point(0., -1.));
+            VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent { position: point(px(100.), px(50.)), delta, ..Default::default() });
+            assert_eq!(offers().into_iter().filter(|told| told[1] == 1).map(|told| told[2]).collect::<Vec<_>>(), [0]);
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_pointer_over_an_open_menu_is_the_page_s_unless_the_host_keeps_it() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state draft = \"word\"\nTextField(\"Draft\", text: $draft).frame(width: 200, height: 100)");
+            VIEWS.set(vec![(7, Vec::new())]);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            let press = |cx: &mut TestAppContext, button| {
+                offers();
+                VisualTestContext::from_window(window, cx).simulate_mouse_down(point(px(100.), px(50.)), button, Default::default());
+                VisualTestContext::from_window(window, cx).simulate_mouse_up(point(px(100.), px(50.)), button, Default::default());
+                cx.run_until_parked();
+                draw(cx, window);
+                offers().into_iter().filter(|told| told[1] == 0 && told[2] == 1).count()
+            };
+            let notch = |cx: &mut TestAppContext| {
+                offers();
+                let delta = gpui::ScrollDelta::Lines(point(0., -1.));
+                VisualTestContext::from_window(window, cx).simulate_event(gpui::ScrollWheelEvent { position: point(px(100.), px(50.)), delta, ..Default::default() });
+                offers().into_iter().filter(|told| told[1] == 1).count()
+            };
+            OFFERS.set(Some(vec![0]));
+            assert_eq!(press(cx, MouseButton::Left), 1);
+            assert_eq!(press(cx, MouseButton::Right), 1);
+            assert_eq!(notch(cx), 0, "nor a wheel");
+            assert_eq!(press(cx, MouseButton::Left), 0);
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_page_lets_go_of_the_pointer_that_its_host_takes() {
+        two(|cx, _, _| {
+            let page = page_of(7, "Rect().frame(width: 200, height: 100).onHover { emit(\"hover\", \"over \\(hovering)\") }");
+            VIEWS.set(vec![(7, Vec::new())]);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            let move_to = |cx: &mut TestAppContext, answer: u8, x: f32| {
+                OFFERS.set(Some(vec![answer]));
+                VisualTestContext::from_window(window, cx).simulate_mouse_move(point(px(x), px(50.)), None, Default::default());
+                cx.run_until_parked();
+                draw(cx, window);
+            };
+            TOLD.take();
+            move_to(cx, 0, 90.);
+            assert!(heard(&["over true"]));
+            move_to(cx, 1, 100.);
+            assert!(heard(&["over false"]));
+            VIEWS.take();
+            OFFERS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_shortcut_reaches_the_host_while_a_field_has_the_focus() {
+        two(|cx, _, _| {
+            let page = page_of(7, "state draft = \"\"\nTextField(\"Draft\", text: $draft).frame(width: 200, height: 100)");
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            click(cx, window);
+            offers();
+            press_key(cx, window, "ctrl-k");
+            assert!(asked_keys().iter().any(|key| key == "k"));
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
     fn type_letter(cx: &mut TestAppContext, window: AnyWindowHandle, letter: &str) {
         cx.update_window(window, |_, window, cx| {
             enter(window);
