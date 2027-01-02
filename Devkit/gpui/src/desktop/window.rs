@@ -1561,6 +1561,7 @@ pub fn forget() {
     TRACKPAD_FLING.take();
     #[cfg(test)]
     GLIDES_AFTER_LIFT.set(None);
+    #[cfg(test)]
     ENDS_SCROLL_AT_REST.set(None);
     #[cfg(test)]
     KEYBOARD_REQUESTS.set(0);
