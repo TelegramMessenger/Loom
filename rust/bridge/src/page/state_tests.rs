@@ -6291,6 +6291,38 @@ fn a_frame_clock_counts_the_frames_its_page_draws() {
 }
 
 #[test]
+fn a_rate_limited_frame_clock_keeps_its_visible_time_across_short_pauses() {
+    let page = motion_tests::test_page(r#"
+        import time
+        state started = false
+        state ms = 0 from time.frame(10, 0, true, true)
+        state fresh = 0 from time.frame(0, 0, started)
+        Rect()
+    "#);
+    let draw = |now: f64, paused: f64, expected: [f64; 2]| {
+        if paused > 0. { ask(page, &[text("pauseFrames"), num(paused)]).unwrap(); }
+        let surface = list(&[int(200), int(100), num(now), int(1), int(1), int(0), int(0), int(0)]);
+        ask(page, &[text("render"), surface, list(&[])]).unwrap();
+        for (slot, expected) in [(1, expected[0]), (2, expected[1])] {
+            let value = ask(page, &[text("read"), int(slot)]).unwrap();
+            let bytes = value[1..].try_into().unwrap();
+            let shown = if value[0] == 4 { f64::from_le_bytes(bytes) } else { i64::from_le_bytes(bytes) as f64 };
+            assert!((shown - expected).abs() <= 1e-8, "slot {slot} at {now}: {shown}");
+        }
+    };
+    draw(0., 0., [0., 0.]);
+    draw(0.1, 0., [100., 0.]);
+    draw(0.15, 0., [100., 0.]);
+    ask(page, &[text("send"), num(0.15), list(&[int(0), int(0), vec![2]])]).unwrap();
+    draw(0.17, 0.02, [100., 0.]);
+    draw(0.2, 0., [180., 30.]);
+    draw(0.24, 0., [180., 70.]);
+    draw(0.27, 0.03, [180., 70.]);
+    draw(0.3, 0., [250., 100.]);
+    assert!(crate::free(page));
+}
+
+#[test]
 fn a_frame_clock_goes_on_from_any_value_of_its_page() {
     let page = motion_tests::test_page(r#"
         import time

@@ -88,9 +88,11 @@ class ScreenTestCase: XCTestCase {
 
     func open(_ source: String, _ state: [String: Value] = [:], size: CGSize? = nil, rightToLeft: Bool = false, trust: LoomTrust = .app, held: Bool = false) throws -> Screen {
         let screen = try make(source, state, size: size, rightToLeft: rightToLeft, trust: trust, held: held)
-        screen.frame(size ?? self.size, scale: 1, time: 0)
+        draw(screen, at: 0, size: size)
         return screen
     }
+
+    func draw(_ screen: Screen, at time: Double, size: CGSize? = nil) { screen.frame(size ?? self.size, scale: 1, time: time) }
 }
 
 private var scenePage: UInt64 = 0
@@ -142,7 +144,7 @@ class DesktopTextTestCase: ScreenTestCase {
         let other = screen.rustFieldElement?.style.id
         if other != id {
             XCTAssertTrue(screen.focus(on: id))
-            screen.frame(size, scale: 1, time: 0)
+            draw(screen, at: 0)
         }
         let caret = try XCTUnwrap(screen.typing.flatMap { screen.caret($0.session, offset..<offset) })
         if let other, other != id { XCTAssertTrue(screen.focus(on: other)) } else if other == nil { screen.unfocus() }
@@ -195,13 +197,13 @@ class SteppedScreenTestCase: ScreenTestCase {
     func run(_ screen: Screen, _ seconds: Double) {
         for _ in 0..<Int((seconds * 60).rounded()) {
             time += 1.0 / 60
-            screen.frame(size, scale: 1, time: time)
+            draw(screen, at: time)
         }
     }
 
     func set(_ screen: Screen, _ name: String, _ value: Value) {
         screen.runtime.set(name, value)
-        screen.frame(size, scale: 1, time: time)
+        draw(screen, at: time)
     }
 }
 
