@@ -630,17 +630,20 @@ impl Scan {
         if self.word(at).is_some_and(|w| aliases.contains(canonical(w).as_ref())) {
             return false;
         }
-        while self.symbol(at) == Some(")") {
-            let Some(open) = self.partners[at] else {
-                return false;
-            };
-            if self.word(open.wrapping_sub(1)).is_some() {
-                return true;
+        loop {
+            if self.symbol(at) == Some(")") {
+                let Some(open) = self.partners[at] else {
+                    return false;
+                };
+                if self.word(open.wrapping_sub(1)).is_some() && !self.starts_expression(open) {
+                    return true;
+                }
+                at -= 1;
+            } else if at >= 2 && self.symbol(at - 1) == Some(".") {
+                at -= 2;
+            } else {
+                break;
             }
-            at -= 1;
-        }
-        while at >= 2 && self.symbol(at - 1) == Some(".") {
-            at -= 2;
         }
         match self.pieces[at].kind {
             TokenKind::Ident(_) => self
@@ -648,14 +651,12 @@ impl Scan {
                 .call_at(self.pieces[at].range.start)
                 .and_then(|r| self.names.resolve(r))
                 .is_some_and(|d| d.kind.is_value()),
-            TokenKind::String(_) | TokenKind::Symbol("]" | ")") => true,
+            TokenKind::String(_) | TokenKind::Symbol("]") => true,
             _ => false,
         }
     }
     fn decode_type(&mut self, open: usize, method: bool) {
-        let Some(close) = self.partners[open] else {
-            return;
-        };
+        let close = self.close(open);
         let mut start = open + 1;
         if !method {
             let comma = self.ends[start];
@@ -699,6 +700,12 @@ impl Scan {
             self.declare(i, kind, self.pieces[i].range.clone(), Some(scope.clone()))
         }
     }
+    fn starts_expression(&self, i: usize) -> bool {
+        matches!(
+            self.word(i.wrapping_sub(1)),
+            Some("return" | "if" | "in" | "key" | "id" | "await")
+        ) && self.symbol(i.wrapping_sub(2)) != Some(".")
+    }
     fn qualification(&self, i: usize, type_annotation: bool) -> Qualification {
         match self.symbol(i + 1) {
             Some(".") if self.word(i + 2).is_some() => {}
@@ -710,12 +717,7 @@ impl Scan {
         }
         let view = match self.symbol(i.wrapping_sub(1)) {
             Some("{" | "}" | ")" | "]") => true,
-            None if i > 0 => {
-                !matches!(
-                    self.word(i - 1),
-                    Some("return" | "if" | "in" | "key" | "id" | "await")
-                ) || self.symbol(i.wrapping_sub(2)) == Some(".")
-            }
+            None if i > 0 => !self.starts_expression(i),
             _ => false,
         };
         if type_annotation || view {

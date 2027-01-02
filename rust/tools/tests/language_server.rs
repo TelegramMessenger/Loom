@@ -1388,8 +1388,25 @@ Text("{}".jsonDecode(Item))"#,
 }
 
 #[test]
+fn json_decode_finds_the_type_before_the_closing_parenthesis_is_typed() {
+    let mut c = Client::new();
+    let page = "untitled:unfinished";
+    c.open(
+        page,
+        r#"type Item { count: int }
+state Item = "value"
+Text(jsonDecode("{}", Item"#,
+    );
+    let reply = c.ask("textDocument/definition", &at(page, 2, 23));
+    assert_eq!(span(reply.field("result").field("range")), [0, 5, 0, 9]);
+}
+
+#[test]
 fn a_json_decode_case_takes_a_value() {
-    let root = Folder::new(&[("kinds.loom", "enum Act { jsonDecode(string) }")]);
+    let root = Folder::new(&[
+        ("kinds.loom", "enum Act { jsonDecode(string) }"),
+        ("parts.loom", "enum Act { jsonDecode(string) }"),
+    ]);
     let page = root.uri("page.loom");
     let mut c = Client::new();
     c.open(
@@ -1399,12 +1416,21 @@ type Item { count: int }
 state Item = "value"
 Text(jsonEncode(.jsonDecode(Item)))
 Text(str(Act.jsonDecode(Item)))
-Text(str((Act).jsonDecode(Item)))"#,
+Text(str((Act).jsonDecode(Item)))
+func build() { return (Act).jsonDecode(Item) }
+import parts from "./parts.loom"
+Text(str((parts).Act.jsonDecode(Item)))"#,
     );
     assert!(c.issues()[&page].is_empty());
     assert_eq!(
         local_references(&mut c, &page, 2, 7, false),
-        [[3, 28, 3, 32], [4, 24, 4, 28], [5, 26, 5, 30]]
+        [
+            [3, 28, 3, 32],
+            [4, 24, 4, 28],
+            [5, 26, 5, 30],
+            [6, 39, 6, 43],
+            [8, 32, 8, 36]
+        ]
     );
 }
 
