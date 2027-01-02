@@ -541,8 +541,9 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         return Some(vec![u8::from(moves), u8::from(jumped)]);
     }
     if let [Input::Text("scrollFlight"), Input::Int(owner), Input::List(jump)] = *request {
-        let motion = super::navigation::fly(id, &mut live.page, loom_runtime::identity::InstanceId(owner as u64), jump)?;
-        live.awaited_scroll = None;
+        let owner = loom_runtime::identity::InstanceId(owner as u64);
+        let motion = super::navigation::fly(id, &mut live.page, owner, jump)?;
+        live.awaited_scroll = live.page.scroll_landing(owner).map(|(goal, _)| goal);
         return Some(motion);
     }
     if let [Input::Text("scrollFlight"), Input::Null, target, Input::Bool(glides)] = *request {
@@ -553,7 +554,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
         let rest = snap.layout.scroll_goal(element).or_else(|| Some(live.page.scroll_landing(owner)?.0))
             .unwrap_or_else(|| snap.layout.layout.tree.offset(element).y);
         live.page.scroll_by_key(owner, number(target)? - rest, glides)?;
-        live.awaited_scroll = None;
+        live.awaited_scroll = live.page.snapshot().ok()?.layout.scroll_goal(element);
         return Some(Vec::new());
     }
     if let [Input::Text("scrollFlight"), Input::Text(name), ref action @ ..] = *request {
@@ -584,7 +585,7 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                     }
                     vec![2]
                 };
-                live.awaited_scroll = None;
+                live.awaited_scroll = live.page.scroll_landing(owner).map(|(goal, _)| goal);
                 return Some(result);
             }
             [Input::Bool(keyed)] => live.page.interrupt_scroll(owner, keyed)?,
@@ -6758,6 +6759,33 @@ fn scroll_reports_skip_resting_frames_and_distinguish_interruption_from_landing(
     assert_eq!(jump(Int(1), false, false), [2]);
     assert!(query(id, &[Text("scrollFlight"), Text("missing"), Bool(false)]).is_none());
     assert!(crate::free(id));
+}
+
+#[test]
+fn a_wheel_before_the_first_scroll_report_does_not_count_as_landing() {
+    use super::stage::Stage;
+    use Input::{Bool, Int, List, Null, Text};
+    for named in [false, true] {
+        let mut stage = Stage::ready_raw(r#"ScrollView { Rect().frame(width: 200, height: 2400) }.id("feed")"#);
+        stage.on_mac = true;
+        stage.draw(0., &[]);
+        let report = [Text("scrollView"), Null, Bool(true)];
+        if named {
+            let jump = [Int(400), Int(1), Int(1), Null, Null];
+            assert_eq!(query(stage.id, &[Text("scrollFlight"), Text("feed"), List(&jump), Bool(true), Bool(false)]).unwrap(), [1]);
+        } else {
+            query(stage.id, &[Text("scrollFlight"), Null, Int(400), Bool(true)]).unwrap();
+        }
+        super::drawn_press_tests::pointer(&stage, 3, [100., 100.], &[Int(0), Int(-25), Int(0), Int(0), Bool(true), Int(0), Bool(true)], 0);
+        stage.draw(0.01, &[]);
+        let stopped = query(stage.id, &report).unwrap();
+        let y = f64::from_le_bytes(stopped[17..25].try_into().unwrap());
+        assert_eq!(y, 25.);
+        assert_eq!(stopped[0] & 6, 2, "named={named}");
+        query(stage.id, &[Text("scrollFlight"), Null, Int(400), Bool(true)]).unwrap();
+        query(stage.id, &[Text("scrollFlight"), Null, Int(100), Bool(false)]).unwrap();
+        assert_eq!(query(stage.id, &report).unwrap()[0] & 6, 6);
+    }
 }
 
 #[test]
