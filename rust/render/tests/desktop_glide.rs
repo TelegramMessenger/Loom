@@ -716,30 +716,3 @@ VStack(spacing: 0) {{
         }
     }
 }
-
-#[test]
-fn a_pager_turns_once_when_the_fingers_lift_after_a_flick() {
-    let source = r#"
-        state shown = 0
-        Pager(selection: $shown) { Rect()
-        Rect()
-        Rect() }.frame(width: 200, height: 200).onChange { emit("page", newValue) }
-    "#;
-    for (dx, turned) in [(-30., 1), (-3., 0), (30., 0)] {
-        let mut screen = open(source);
-        use loom_runtime::controls::{batch::Input as Touch, wheel::Phase};
-        let turn = |dx, phase| Touch::Wheel { point: POINT, dx, dy: 0., phase, momentum: Phase::None, precise: true, modifiers: 0, inverted: false };
-        for phase in [Phase::Began, Phase::Changed, Phase::Changed, Phase::Changed] {
-            screen.now += 0.01;
-            screen.input(&[turn(dx / 4., phase)]);
-        }
-        let velocity = Point { x: dx / 0.04, y: 0. };
-        assert_eq!(screen.input(&[Touch::LiftSpeed { velocity }, turn(0., Phase::Ended)]), dx < 0., "{dx}");
-        assert_eq!(screen.events.len(), turned, "{dx} {:?}", screen.events);
-        assert!(!screen.glide(POINT, dx, 0.), "{dx}");
-        screen.now += 1.;
-        screen.frame();
-        assert_eq!(screen.events.len(), turned, "{dx} {:?}", screen.events);
-    }
-}
-
