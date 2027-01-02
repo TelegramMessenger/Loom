@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use super::{super::{access as screen_access, field, media::tests::exclusive}, *};
 use gpui::{KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, Pixels, Point, point, px};
 use loom_compiler::{Options, libraries::{Libraries, Library}};
@@ -1208,6 +1209,8 @@ fn a_page_gives_its_pointer_to_the_inner_page_under_it() {
 
 mod gestures;
 mod hosted_page;
+mod inner_hover;
+mod wheel_in_rows;
 
 const TYPES: &str = r#"
     state text = ""
@@ -1227,6 +1230,11 @@ const HOLDS_TWO: &str = r#"
         Media("two").frame(width: 200, height: 40)
     }.frame(width: 200, height: 120, alignment: .top)
 "#;
+
+mod field_menu;
+mod inner_menus;
+mod page_clock;
+mod row_wheel;
 
 fn put_inside(page: &Page, slot: &str, source: &str, heard: &Heard, name: &'static str) -> Page {
     let bytes = loom_compiler::compile(source, &Options {
@@ -1978,22 +1986,26 @@ fn the_right_press_goes_to_the_inner_page_under_it() {
 }
 
 #[test]
-fn a_right_press_on_a_field_of_an_inner_page_takes_the_keys_there_and_opens_no_menu() {
+fn a_right_press_on_a_field_of_an_inner_page_takes_the_keys_there_and_opens_its_menu_outside() {
     let heard = Heard::default();
     let mut inside = None;
     let mut is_open = None;
-    let (outer, _) = film(HOLDS_TWO, [200., 120.], |index, page| {
+    let (outer, _) = film(HOLDS_TWO, [200., 300.], |index, page| {
         match index {
             0 => inside = Some(put_inside(page, "one", TYPES, &heard, "one")),
-            1 => click(page, 20., 20.),
-            2 => page.click([20., 55.], true),
-            3 => is_open = loom_bridge::with_page(inside.as_ref().unwrap().0.id, |page| page.edit_menus().open().is_some()),
+            1 => click(page, 20., 110.),
+            2 => page.click([20., 145.], true),
+            3 => {
+                let inner = loom_bridge::with_page(inside.as_ref().unwrap().0.id, |page| page.edit_menus().open().is_some());
+                is_open = Some((page.shows_menu(), inner));
+                press(page, "escape");
+            }
             4 => press(page, "a"),
             _ => return false,
         }
         true
     });
-    assert_eq!((outer, heard.take(), is_open), (Vec::new(), vec![r#"one typed Text("a")"#.to_owned()], Some(false)));
+    assert_eq!((outer, heard.take(), is_open), (Vec::new(), vec![r#"one typed Text("a")"#.to_owned()], Some((true, Some(false)))));
 }
 
 #[test]
@@ -2383,3 +2395,4 @@ fn only_an_app_document_turns_full_screen() {
 
 #[cfg(test)]
 mod keys;
+mod rules;

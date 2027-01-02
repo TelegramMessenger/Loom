@@ -1425,7 +1425,7 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
             };
             let window = point(wx, wy)?;
             let modifiers = integer(mods)?;
-            let surface = surface(*settings)?;
+            let mut surface = surface(*settings)?;
             let pause = super::loop_pause(*settings)?;
             let rows = list(*inputs)?;
             if rows.is_empty() || rows.len() > 32 {
@@ -1505,7 +1505,13 @@ pub(super) fn receive(id: u64, asked: Asked<'_>) -> super::LoomBridgeAnswer {
                     }
                     continue;
                 }
-                let mut event = control(row)?;
+                let mut event = match list(row) {
+                    Some(&[Input::Int(control::CHECK_HOLD), x, y, Input::Bool(shown), Input::Bool(true)]) => {
+                        surface.now = guard.as_ref()?.page.row_hold().map_or(surface.now, |(due, _)| surface.now.max(due));
+                        Control::CheckHold { point: point(x, y)?, window_hit: shown, shown }
+                    }
+                    _ => control(row)?,
+                };
                 clicked |= matches!(event, Control::ClickPress { .. });
                 if program && matches!(event, Control::Release { .. } | Control::CheckHold { .. }) {
                     let page = &mut guard.as_mut()?.page;
@@ -1917,7 +1923,7 @@ fn act_spoken(live: &mut super::LivePage, part: u32, mode: u32, args: &[Input<'_
                 },
                 6 if token && item.allowed.has(Allowed::REVEAL) => Some(Act::Reveal(Some(token_index()?))),
                 6 if item.allowed.has(Allowed::REVEAL) => {
-                    let linked = part > 0 && !loom_runtime::access::text_links(snapshot.session, snapshot.layout, &nodes[row]).ok()?.is_empty();
+                    let linked = part > 0 && item.link.is_some();
                     Some(Act::Reveal(if linked { Some(part - 1) } else { segment.then_some(part) }))
                 }
                 7 => {
@@ -3631,6 +3637,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_press_that_leaves_a_composing_field_names_its_text_to_the_host_once() {
+        use Input::{Bool, Double, Int, List, Null, Text};
+        install_field_host();
+        let id = hosted(r#"VStack(spacing: 0) { TextField("Note").limit(3).id("note").frame(height: 30); Text("Next").frame(width: 200, height: 60) }"#);
+        let send = |event: &[Input<'_>]| reported(id, 0., &[List(event)]);
+        send(&[Int(16), Text("note"), Int(0)]);
+        send(&[Int(14), Text("abcdef"), Int(6), Int(6)]);
+        let (x, y) = (Double(60.), Double(60.));
+        let replies = [
+            send(&[Int(0), x, y, Int(1)]),
+            send(&[Int(16), Null, x, y, Int(1), Bool(false)]),
+            send(&[Int(1), x, y, Null, Bool(false), Int(1)]),
+        ];
+        assert_eq!(replies.iter().map(|reply| says(reply, "abc")).collect::<Vec<_>>().iter().sum::<usize>(), 1, "{replies:?}");
+        assert_eq!(replies.iter().map(|reply| says(reply, "note")).sum::<usize>(), 1, "{replies:?}");
+        assert!(crate::free(id));
+    }
+
+    #[test]
     fn token_release_returns_the_named_commit_to_the_host() {
         let id = token_page(1, "", "", r#"TextField("Digits").id("other").allow("[0-9]")"#);
         let reply = release_token_after_composition(id);
@@ -3954,6 +3979,36 @@ pub(crate) mod tests {
         assert_eq!(field_state(id), (log.into(), "b".into(), Some((1..1, None))));
         assert!(crate::free(id));
         assert!(handled);
+    }
+
+    #[test]
+    fn a_click_between_letters_of_a_token_query_places_the_caret() {
+        use Input::{Int, Text};
+        for (people, query, x, at) in [("", "al", 15, 1), (r#"["id": 1, "title": "P1"]"#, "abcdefghijklmnopqrst", 150, 15)] {
+            install_field_host();
+            let id = hosted(&format!(r#"
+                state log = ""
+                state query = "{query}"
+                state people = [{people}]
+                ZStack(alignment: .topLeading) {{
+                    TokenField("Find", text: $query, tokens: people).id("find").frame(width: 180, height: 60).onChange {{ log = newValue }}
+                }}.fillWidth().fillHeight()
+            "#));
+            let chosen = !people.is_empty();
+            send_to_field(id, &[Int(16), Text("find"), Int(0)]);
+            if chosen {
+                press_in_field(id, "home", 0);
+                let (x, y) = token_point(id);
+                click_token_field(id, x, y);
+                assert_eq!(field_state(id).2, Some((0..0, Some(1))));
+            }
+            click_token_field(id, Int(x), Int(20));
+            assert_eq!(field_state(id).2, Some((at..at, None)));
+            send_to_field(id, &[Int(12), Text("b")]);
+            let typed = format!("{}b{}", &query[..at], &query[at..]);
+            assert_eq!(field_state(id), (typed.clone(), typed, Some((at + 1..at + 1, None))));
+            assert!(crate::free(id));
+        }
     }
 
     #[test]
@@ -8842,6 +8897,12 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         press_at(id, outside);
         release_at(id, outside);
         assert_eq!(field_state(id).1, "t");
+        show_menu(id);
+        press_at(id, outside);
+        assert!(!is_open(id));
+        press_at(id, outside);
+        release_at(id, outside);
+        assert_eq!(field_state(id).1, "tt");
         assert!(crate::free(id));
     }
 
@@ -8876,6 +8937,111 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         type_field(id, Typed::Text("s"));
         assert_eq!(field_state(id).0, "Annas");
         assert!(crate::free(id));
+    }
+
+    #[test]
+    fn a_word_marked_again_leaves_the_edit_menu_open() {
+        let id = field_under_a_menu("TextField(\"Name\", text: $name)");
+        show_menu(id);
+        type_field(id, Typed::Unmark);
+        assert!(is_open(id));
+        type_field(id, Typed::Replace { range: [0, 4], text: "word", marked: Some([4, 4]) });
+        assert!(is_open(id));
+        type_field(id, Typed::Replace { range: [0, 4], text: "words", marked: Some([5, 5]) });
+        assert!(!is_open(id));
+        assert_eq!(field_state(id).0, "words");
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn the_open_edit_menu_keeps_letters_wheels_and_escape_from_the_page() {
+        use Input::{Bool, Double, Int};
+        install_field_host();
+        let id = open(r#"
+            state name = "word"
+            state other = ""
+            ScrollView { VStack(spacing: 0) { TextField("Name", text: $name).id("name").frame(width: 100, height: 30); Rect().frame(width: 100, height: 600) } }.fillWidth().fillHeight()
+        "#);
+        type_field(id, Typed::Focus(Some(0), None));
+        let top = || crate::scroll_places(id, loom_runtime::controls::Point { x: 50., y: 60. }).first().map_or(0., |offset| offset[1]);
+        let wheel = || {
+            field_list_input(id, 50., 60., &[Input::List(&[Int(3), Double(50.), Double(60.), Double(0.), Double(-40.), Int(0), Int(0), Bool(true), Int(0), Bool(false)])]).unwrap();
+        };
+        let escape = || {
+            let answer = field_list_input(id, 0., 0., &[Input::List(&[Int(11), Input::Text("escape"), Input::Null, Int(0)])]).unwrap();
+            let is_taken = answer.get(4).is_some_and(|flags| flags & 1 != 0);
+            (is_taken, crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap())
+        };
+        let before = top();
+        tell_menu(id, &[Int(30), Input::Null, Double(160.), Double(10.), Input::Null]);
+        assert!(is_open(id));
+        type_field(id, Typed::Text("s"));
+        assert_eq!(field_state(id).0, "word");
+        wheel();
+        assert_eq!(top(), before);
+        assert!(is_open(id));
+        assert_eq!(escape(), (true, true));
+        assert!(!is_open(id));
+        assert_eq!(escape(), (true, false));
+        assert_eq!(escape(), (false, false));
+        wheel();
+        assert!(top() > before);
+        assert!(crate::free(id));
+    }
+
+    #[test]
+    fn the_edit_menu_closes_when_its_field_or_the_page_that_holds_it_goes() {
+        use Input::{Double, Int, List, Null};
+        install_field_host();
+        let id = open("state shown = true\nZStack { if shown { TextField(\"Name\").frame(width: 100, height: 30) } }");
+        type_field(id, Typed::Focus(Some(0), None));
+        show_menu(id);
+        assert!(is_open(id));
+        write_state(id, 0, Input::Bool(false));
+        tell_menu(id, &[Int(2), Double(5.), Double(230.), Null, Input::Bool(false)]);
+        assert!(!is_open(id));
+        assert!(crate::free(id));
+
+        for key in ["return", "escape", "down"] {
+            let child = field_under_a_menu("TextField(\"Name\", text: $name)");
+            install_field_host();
+            let root = open("Rect().frame(width: 320, height: 240)");
+            tell_menu(root, &[Int(30), List(&[Int(child as i64), Null]), Double(40.), Double(20.), Null]);
+            type_reply(root, Typed::Key { code: 125, letter: None, flags: 0 });
+            assert!(!rows_told(root).is_empty());
+            assert!(crate::free(child));
+            press_in_field(root, key, 0);
+            assert!(!is_open(root));
+            assert_eq!(rows_told(root), []);
+            assert_eq!(command(&tell_menu(root, &[Int(11), Input::Text(key), Null, Int(0)])), None);
+            assert_eq!(command(&tell_menu(root, &[Int(12), Input::Text("a")])), None);
+            assert!(crate::free(root));
+        }
+    }
+
+    #[test]
+    fn the_edit_menu_wears_the_colours_of_the_page_that_holds_its_field() {
+        use Input::{Double, Int, List, Null};
+        let child = field_under_a_menu("TextField(\"Name\", text: $name)");
+        install_field_host();
+        let root = open("Rect().frame(width: 320, height: 240)");
+        let turn = |dark: i64| {
+            let surface = [Int(320), Int(240), Int(0), Int(1), Int(1), Int(8 + dark), Null, Int(1)];
+            hosted_input(child, &surface, 0., 0., &[List(&[Int(2), Double(5.), Double(230.), Null, Input::Bool(false)])]).unwrap();
+        };
+        let card = || find::<PageHandle>(root).unwrap().lock().unwrap().as_mut().unwrap().page.edit_menus().open().unwrap().tokens.unwrap()[1];
+        let own = |page: u64| find::<PageHandle>(page).unwrap().lock().unwrap().as_mut().unwrap().page.menu_tokens()[1];
+        turn(1);
+        let night = own(child);
+        assert_ne!(night, own(root));
+        tell_menu(root, &[Int(30), List(&[Int(child as i64), Null]), Double(40.), Double(20.), Null]);
+        assert_eq!(card(), night);
+        turn(0);
+        tell_menu(root, &[Int(2), Double(5.), Double(230.), Null, Input::Bool(false)]);
+        assert_eq!(card(), own(child));
+        assert_ne!(card(), night);
+        assert!(crate::free(child));
+        assert!(crate::free(root));
     }
 
     #[test]

@@ -1172,6 +1172,27 @@ fn a_reader_shows_a_link_inside_the_content_insets() {
 }
 
 #[test]
+fn a_reader_shows_a_hosted_link_below_the_fold_of_a_caption() {
+    let mut page = Reader::open(r#"
+        ScrollView { VStack(spacing: 0) {
+            Text(spans: [["host": "caption", "gen": 1, "text": "Read the rules"]]).frame(width: 300, height: 600)
+            Text("End").frame(width: 300, height: 60)
+        } }.fillWidth().fillHeight()
+    "#);
+    assert_eq!(page.row("rules").frame, Frame::default());
+    for _ in 0..2 {
+        assert!(page.act("rules", REVEAL));
+        let link = page.row("rules").frame;
+        assert_eq!(link.height, 16., "{link:?}");
+        assert!(link.y >= 0. && link.y + link.height <= 200.);
+    }
+    assert!(page.act("End", REVEAL));
+    assert_eq!(page.row("rules").frame, Frame::default());
+    assert!(page.act("rules", REVEAL));
+    assert_eq!(page.row("rules").frame.height, 16.);
+}
+
+#[test]
 fn a_secret_field_keeps_its_text() {
     let mut page = Reader::with(r#"VStack { TextField("Password").secretField("password").frame(width: 200, height: 40) }"#, [200., 100.], SPOKEN);
     assert_eq!(query(page.id, &[Words("secretField"), Words("password"), Words("hunter")]).unwrap(), [1]);
@@ -1249,6 +1270,32 @@ fn focus_does_not_expose_a_sensitive_button() {
     assert_eq!(id, "copy");
     assert_eq!(page.labels(), ["Phrase", "amber leaf"]);
     assert_eq!(page.values(), ["amber leaf", ""]);
+}
+
+#[test]
+fn a_reader_can_tell_the_two_ends_of_a_time_range_apart() {
+    let mut page = Reader::open(r#"
+        state both = true
+        state start = ["hours": 9, "minutes": 5]
+        state end = ["hours": 9, "minutes": 5]
+        HStack {
+            TimePicker(time: start).frame(width: 115, height: 30).accessibility("From").onChange { start = newValue }
+            if both {
+                TimePicker(time: end).frame(width: 115, height: 30).accessibility("To").onChange { end = newValue }
+            }
+        }
+    "#);
+    let fields = |page: &Reader| page.rows().into_iter().filter(|row| row.role == Slider as u32).map(|row| row.label).collect::<Vec<_>>();
+    for _ in 0..2 {
+        assert_eq!(fields(&page), ["From, Hours", "From, Minutes", "To, Hours", "To, Minutes"]);
+        assert!(page.act("To, Minutes", MORE));
+    }
+    assert_eq!(page.row("To, Minutes").value, "7");
+    assert_eq!(page.row("From, Minutes").value, "5");
+    page.set("both", Bool(false));
+    assert_eq!(fields(&page), ["Hours", "Minutes"]);
+    page.set("both", Bool(true));
+    assert_eq!(page.row("To, Minutes").value, "7");
 }
 
 #[test]

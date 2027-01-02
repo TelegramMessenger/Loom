@@ -14,7 +14,7 @@ mod steps;
 pub(super) mod tests;
 
 use super::{text::private, field, media::named_pictures::set_own, pinch, stage, window};
-use loom_bridge::{CallKind, Held, Holder, Opening, PageCall, Point, Slot, View, commands::{self, typing}, Sign, Theme};
+use loom_bridge::{CallKind, Held, Holder, Opening, PageCall, Point, Pointer, Slot, Step, View, commands::{self, typing}, Sign, Theme};
 pub use super::place::LoomWindowPlace as Place;
 pub use loom_bridge::{open_sounds, Environment, FunctionKind, Input, NamedBinding, Snapshot, Trust};
 pub use loom_render::text::{NamedPicture, PictureSource, TextStyles};
@@ -148,6 +148,7 @@ struct Embedded {
     slot: String,
     passes_through: bool,
     closes_with_slot: bool,
+    is_read_by_host: bool,
     page: Page,
 }
 
@@ -332,7 +333,7 @@ impl Page {
         }
         let mut inner = self.0.inner.borrow_mut();
         inner.retain(|held| held.slot != slot);
-        inner.push(Embedded { slot: slot.to_owned(), passes_through, closes_with_slot: false, page: page.clone() });
+        inner.push(Embedded { slot: slot.to_owned(), passes_through, closes_with_slot: false, is_read_by_host: false, page: page.clone() });
         window::loom_host_redraw();
         Ok(page)
     }
@@ -349,10 +350,19 @@ impl Page {
         inner.iter().find(|held| held.slot == slot).map(|held| Held { page: held.page.0.id, passes_through: held.passes_through })
     }
 
+    fn is_read_by_host(&self, slot: &str) -> bool {
+        self.0.inner.borrow().iter().any(|held| held.slot == slot && held.is_read_by_host)
+    }
+
     fn held_at(&self, slot: &str, at: Point) -> Option<Held> {
         let held = self.held_in(slot)?;
         let passes_through = held.passes_through && !self.held(held.page)?.takes_within(at);
         Some(Held { passes_through, ..held })
+    }
+
+    fn rests_at(&self, step: &Step) -> bool {
+        let at = step.at.map(|at| [at.x, at.y]);
+        self.held(step.page).is_some_and(|page| page.0.hands.pointer.get() == at)
     }
 
     fn takes_within(&self, at: Point) -> bool {
@@ -423,7 +433,11 @@ impl Page {
             let name = if self.0.is_inner { format!("\u{1f}{}:{}", self.0.id, slot.name) } else { slot.name.clone() };
             shown.push((name, page));
         }
-        let steps = self.0.holder.borrow_mut().settle(|slot, at| self.held_at(slot, at));
+        let under = self.0.holder.borrow().under();
+        let mut steps = self.0.holder.borrow_mut().settle(|slot, at| self.held_at(slot, at));
+        let stays = under == self.0.holder.borrow().under();
+        let is_covered = self.has_popup() || self.shows_menu();
+        steps.retain(|step| step.pointer != Pointer::Move { held: false } || !is_covered && !(stays && self.rests_at(step)));
         self.give_steps(steps, 0, 0);
         let mut told = Vec::new();
         self.leave_lost_drag(&mut told);
@@ -586,6 +600,11 @@ impl Page {
         if is_forbidden {
             self.0.hands.copied.take();
             loom_bridge::with_page(self.0.id, |page| page.close_edit_menu());
+            if self.0.is_inner && let Some(host) = running() && host.0.hands.copied.borrow().as_ref().is_some_and(|copied| copied.0 == self.0.id) {
+                host.0.hands.copied.take();
+                loom_bridge::with_page(host.0.id, |page| page.close_edit_menu());
+                host.changed();
+            }
         }
         self.render();
         self.changed();
@@ -721,6 +740,9 @@ impl Page {
         self.render();
         self.gather();
         let inner = self.render_inner();
+        if self.0.hands.is_uncovered.take() && !self.has_popup() {
+            self.hover_again();
+        }
         let typist = self.hand_keys().0;
         self.keep_look();
         let pointed = self.pointed().collect::<Vec<_>>();

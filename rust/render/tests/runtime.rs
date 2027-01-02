@@ -7394,6 +7394,49 @@ LOOM_INSTANCE(letters) { return half4(inputs.sample0(instance.uv).a * u.args[0].
 }
 
 #[test]
+fn the_shader_modifiers_make_one_paint_property_per_view() {
+    use loom_compiler::{Options, PropKey, compile, libraries::Libraries};
+    use loom_runtime::{model::Value, page::{Page, Surface}};
+    let options = Options {
+        trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(),
+        resolver: None, source_id: None, lints: false, pixels: false,
+    };
+    let source = r#"state amp = 4
+VStack {
+    Text("a").shader("wave", amp, 40, [1, 2], .accent, animated: true)
+    Text("b").colorEffect("grayscale", 1)
+    MetalView("aurora", animated: true).frame(width: 40, height: 40)
+}"#;
+    let bytes = compile(source, &options).unwrap().document.encoded().unwrap();
+    let surface = Surface { viewport: Size { width: 200., height: 120. }, ..Surface::default() };
+    let page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+    let shot = page.snapshot().unwrap();
+    let (session, values) = (shot.session, shot.session.values());
+    let records: Vec<_> = session.instances().iter().filter_map(|item| {
+        let props = item.properties.slice(session.properties()).unwrap();
+        props.iter().find(|p| p.key == PropKey::Shader as u16 && p.value != Value::Null).map(|p| p.value)
+    }).collect();
+    assert_eq!(records.len(), 3);
+    let field = |record, name: &str| {
+        let Value::Record(id) = record else { panic!("expected shader record") };
+        let (keys, fields) = values.record(id).unwrap();
+        fields[keys.iter().position(|&k| values.string(k).unwrap() == name).unwrap()]
+    };
+    let Value::String(name) = field(records[0], "value") else { panic!("expected shader name") };
+    assert_eq!(values.string(name).unwrap(), "wave");
+    assert_eq!(field(records[0], "animated"), Value::Bool(true));
+    let Value::List(args) = field(records[0], "args") else { panic!("expected shader arguments") };
+    assert_eq!(values.list(args).unwrap().len(), 4);
+    assert_eq!(field(records[2], "fill"), Value::Bool(true));
+    assert!(!PropKey::Shader.affects_layout());
+    assert!(shot.display.drawing().unwrap().shaders.iter().any(|s| s.name.as_ref() == "wave"));
+    for (bad, expected) in [(r#"Text("a").shader()"#, "shader needs a function name"),
+        (r#"Text("a").shader("x", speed: 2)"#, "unknown shader argument speed")] {
+        assert_eq!(compile(bad, &options).err().unwrap().message, expected);
+    }
+}
+
+#[test]
 fn a_shader_mounted_later_joins_the_running_named_clock() {
     use loom_compiler::{Options, libraries::Libraries};
     use loom_runtime::{model::SlotId, page::{Page, Surface}, session::{Event, Input}};
@@ -15418,6 +15461,27 @@ fn a_field_whose_frame_the_app_draws_has_no_plate_and_its_text_starts_at_the_edg
             };
             assert_eq!((label.frame.x, label.frame.width), place, "{look} {rtl} {bare}");
         }
+    }
+}
+
+#[test]
+fn a_disabled_field_draws_its_text_at_half_strength_and_its_hint_as_it_is() {
+    use loom_runtime::{controls::field_label::FieldLabel, layout::tree::Kind, page::{Page, Surface}};
+    let drawn = |text: &str, modifiers: &str, dark: bool| {
+        let bytes = compiled(&format!("state text = \"{text}\"\nTextField(\"Name\", text: $text){modifiers}.frame(width: 200)"));
+        let surface = Surface { viewport: Size { width: 200., height: 80. }, dark, grid: loom_runtime::display::Grid { factor: 1., backing: 1. }, ..Surface::default() };
+        let mut page = Page::open_bytes(&bytes, Trust::App, &[], &[], surface, &mut Room).unwrap();
+        let view = page.snapshot().unwrap();
+        let field = view.session.instances().iter().position(|i| Kind::from_code(i.kind) == Some(Kind::TextField)).unwrap() as u32;
+        let layer = view.display.layers.iter().find(|layer| layer.instance == field).unwrap();
+        FieldLabel::read(view.layout, view.session, layer).unwrap().unwrap().color
+    };
+    for dark in [false, true] {
+        for modifiers in ["", ".secure()", ".lineLimit(3)", ".font(size: 17)"] {
+            let [red, green, blue, alpha] = drawn("Hello", modifiers, dark);
+            assert_eq!(drawn("Hello", &format!("{modifiers}.disabled(true)"), dark), [red, green, blue, alpha * 0.5], "{dark} {modifiers}");
+        }
+        assert_eq!(drawn("", ".disabled(true)", dark), drawn("", "", dark), "{dark}");
     }
 }
 
