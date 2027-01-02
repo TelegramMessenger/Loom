@@ -727,12 +727,14 @@ fn a_pager_turns_once_when_the_fingers_lift_after_a_flick() {
     "#;
     for (dx, turned) in [(-30., 1), (-3., 0), (30., 0)] {
         let mut screen = open(source);
-        for _ in 0..4 {
+        use loom_runtime::controls::{batch::Input as Touch, wheel::Phase};
+        let turn = |dx, phase| Touch::Wheel { point: POINT, dx, dy: 0., phase, momentum: Phase::None, precise: true, modifiers: 0 };
+        for phase in [Phase::Began, Phase::Changed, Phase::Changed, Phase::Changed] {
             screen.now += 0.01;
-            screen.scroll(POINT, dx / 4., 0., true);
+            screen.input(&[turn(dx / 4., phase)]);
         }
-        screen.input(&[loom_runtime::controls::batch::Input::LiftSpeed { velocity: Point { x: dx / 0.04, y: 0. } }]);
-        assert_eq!(screen.lift(), dx < 0., "{dx}");
+        let velocity = Point { x: dx / 0.04, y: 0. };
+        assert_eq!(screen.input(&[Touch::LiftSpeed { velocity }, turn(0., Phase::Ended)]), dx < 0., "{dx}");
         assert_eq!(screen.events.len(), turned, "{dx} {:?}", screen.events);
         assert!(!screen.glide(POINT, dx, 0.), "{dx}");
         screen.now += 1.;
