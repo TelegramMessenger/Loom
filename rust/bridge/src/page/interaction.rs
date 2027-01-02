@@ -8680,6 +8680,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         install_field_host();
         let id = open(r#"
             state name = "word"
+            state other = ""
             ScrollView { VStack(spacing: 0) { TextField("Name", text: $name).id("name").frame(width: 100, height: 30); Rect().frame(width: 100, height: 600) } }.fillWidth().fillHeight()
         "#);
         type_field(id, Typed::Focus(Some(0), None));
