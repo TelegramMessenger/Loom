@@ -102,11 +102,9 @@ pub fn recycle() {
     window::forget();
 }
 
-pub fn set_visible(visible: bool) {
+pub fn set_visible(visible: bool) -> bool {
     VISIBLE.set(visible);
-    if visible {
-        HOLD.set(false);
-    }
+    visible && HOLD.replace(false)
 }
 
 pub fn visible() -> bool {

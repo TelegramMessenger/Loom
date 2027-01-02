@@ -2788,7 +2788,10 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     window.focus(&focus, cx);
     let visibility = window.observe_window_visibility(|visibility, window, _| {
         panes::enter(window);
-        surface::set_visible(visibility.is_visible());
+        if surface::set_visible(visibility.is_visible()) {
+            PENDING.with_borrow_mut(|p| p.redraw = true);
+            loom_host_signal();
+        }
         #[cfg(target_os = "windows")]
         super::web::seen(super::window_handle::loom_window_handle(panes::current()), visibility.is_visible());
         report_presence(window);

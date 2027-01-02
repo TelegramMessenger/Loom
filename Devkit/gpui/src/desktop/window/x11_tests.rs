@@ -525,3 +525,55 @@ fn a_video_picture_shows_without_any_input() {
     });
     assert_eq!(shown, shades);
 }
+
+#[cfg(feature = "capture")]
+#[test]
+#[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+fn a_draw_asked_while_the_window_is_hidden_shows_when_it_returns() {
+    use super::{super::media, loom_host_page_begin, loom_host_page_place, loom_host_redraw, tests::open_page};
+    use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64};
+    static PAGE: AtomicU64 = AtomicU64::new(0);
+    static PICTURE: AtomicU32 = AtomicU32::new(0);
+    static SHADE: AtomicU8 = AtomicU8::new(0);
+    extern "C" fn moving(_: f32, _: f32, scale: f32, time: f64) {
+        loom_host_page_begin();
+        assert!(loom_host_page_place(PAGE.load(Ordering::Relaxed), 120., 90., scale, 0., 0., 1., 1., false, 0, c"".into(), 0., 0., 0, 0, 0).success);
+        assert!(media::loom_image_paint(PICTURE.load(Ordering::Relaxed), time, 200., 100., 100., 100., 200., 100., 100., 100., 0., 0., 0., 0., 0, 1., 1., None));
+    }
+    extern "C" fn push() {
+        let shade = SHADE.swap(0, Ordering::Relaxed);
+        if shade > 0 {
+            let pixels = [shade, shade, shade, 255].repeat(16);
+            if !media::push_rows(PICTURE.load(Ordering::Relaxed), 4, 4, 16, Some(pixels.as_slice().into()), true, 0., 0., 0., 0.) {
+                loom_host_redraw();
+            }
+        }
+    }
+    let handle = media::loom_image_create();
+    assert!(media::show_snapshot(handle, 4, 4, [240, 240, 240, 255].repeat(16)));
+    PICTURE.store(handle, Ordering::Relaxed);
+    PAGE.store(open_page("4c4f4f4d040001000000000000011500020a0003500b000350000000000700", 1., true, false), Ordering::Relaxed);
+    loom_host_attend(push);
+    let shown = run_with("Videos", moving, mouse, |desktop, window| {
+        let blue = |shade: u8| {
+            let end = Instant::now() + PATIENCE;
+            loop {
+                let pixel = desktop.connection.get_image(x11rb::protocol::xproto::ImageFormat::Z_PIXMAP, window, 250, 150, 1, 1, !0).unwrap().reply();
+                let blue = pixel.map_or(0, |pixel| pixel.data[0]);
+                if blue == shade || Instant::now() > end {
+                    return blue;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let before = blue(240);
+        desktop.connection.unmap_window(window).unwrap().check().unwrap();
+        thread::sleep(Duration::from_millis(500));
+        SHADE.store(90, Ordering::Relaxed);
+        loom_host_signal();
+        thread::sleep(Duration::from_millis(500));
+        desktop.connection.map_window(window).unwrap().check().unwrap();
+        [before, blue(90)]
+    });
+    assert_eq!(shown, [240, 90]);
+}
