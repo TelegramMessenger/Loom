@@ -175,6 +175,92 @@ fn delete_forward_inside_a_multi_unit_letter_deletes_only_that_letter() {
 }
 
 #[test]
+fn deleting_a_selection_with_one_edge_inside_a_combining_letter_removes_the_whole_letter() {
+    let source = "xe\u{301}z";
+    for (low, high, expected, caret) in [(1, 3, "'z'", 1), (3, 5, "'x'", 2)] {
+        for selection in [(low, high), (high, low)] {
+            for command in [Command::DeleteBackward, Command::DeleteForward] {
+                let mut editor = editor(vec![paragraph("p", source)], selection.0, selection.1);
+                editor.execute(command);
+                assert_state(&editor, expected, caret);
+                editor.execute(Command::Undo);
+                assert_eq!(shape(&editor.document().blocks), "'xe\u{301}z'");
+                assert_eq!(editor.selection(), selection);
+                editor.execute(Command::Redo);
+                assert_state(&editor, expected, caret);
+            }
+        }
+    }
+}
+
+#[test]
+fn deleting_a_selection_entirely_inside_a_multi_scalar_symbol_removes_it_once() {
+    for symbol in ["👩\u{200d}💻", "🇺🇳", "👍🏽"] {
+        let source = format!("a{symbol}b");
+        let last_inside = 1 + symbol.encode_utf16().count();
+        for command in [Command::DeleteBackward, Command::DeleteForward] {
+            let mut editor = editor(vec![paragraph("p", &source)], 3, last_inside);
+            assert_ne!(editor.selection().0, editor.selection().1);
+            editor.execute(command);
+            assert_state(&editor, "'ab'", 2);
+        }
+    }
+}
+
+#[test]
+fn deleting_a_selection_that_splits_a_letter_across_runs_keeps_the_other_styles() {
+    let runs = vec![
+        Run { text: "x".into(), number: 0 },
+        Run { text: "e".into(), number: 1 },
+        Run { text: "\u{301}".into(), number: 2 },
+        Run { text: "z".into(), number: 3 },
+    ];
+    let block = block("p", Kind::Paragraph(Paragraph { runs: runs.clone(), ..Paragraph::default() }));
+    let mut editor = editor(vec![block], 3, 4);
+    editor.execute(Command::DeleteForward);
+    assert_state(&editor, "'xz'", 2);
+    let Kind::Paragraph(paragraph) = &editor.document().blocks[0].kind else { panic!("expected a paragraph") };
+    assert_eq!(paragraph.runs, vec![runs[0].clone(), runs[3].clone()]);
+}
+
+#[test]
+fn deleting_a_selection_across_paragraphs_removes_both_partial_letters() {
+    let blocks = vec![paragraph("p", "xe\u{301}"), paragraph("q", "o\u{301}z")];
+    let mut editor = editor(blocks, 7, 3);
+    editor.execute(Command::DeleteBackward);
+    assert_state(&editor, "'xz'", 2);
+    editor.execute(Command::Undo);
+    assert_eq!(shape(&editor.document().blocks), "'xe\u{301}' 'o\u{301}z'");
+    assert_eq!(editor.selection(), (7, 3));
+}
+
+#[test]
+fn deleting_a_selection_across_table_cells_keeps_the_cells_separate() {
+    let mut editor = editor(vec![table(["e\u{301}a", "o\u{301}b"])], 5, 12);
+    editor.execute(Command::DeleteForward);
+    assert_state(&editor, "table(''|'b')", 4);
+    editor.execute(Command::Undo);
+    assert_eq!(shape(&editor.document().blocks), "table('e\u{301}a'|'o\u{301}b')");
+    assert_eq!(editor.selection(), (5, 12));
+}
+
+#[test]
+fn deleting_a_selection_at_a_valid_edge_keeps_the_adjacent_letter() {
+    for (low, high, expected, caret) in [(1, 2, "'e\u{301}z'", 1), (4, 5, "'xe\u{301}'", 4)] {
+        let mut editor = editor(vec![paragraph("p", "xe\u{301}z")], low, high);
+        editor.execute(Command::DeleteBackward);
+        assert_state(&editor, expected, caret);
+    }
+}
+
+#[test]
+fn deleting_to_a_word_with_a_selection_uses_the_selection_edges() {
+    let mut editor = editor(vec![paragraph("p", "xe\u{301}z next")], 3, 4);
+    editor.execute(Command::DeleteTo { movement: Movement::WordRight, forward: true });
+    assert_state(&editor, "'xz next'", 2);
+}
+
+#[test]
 fn delete_forward_at_the_end_joins_the_next_paragraph() {
     let mut top = editor(vec![paragraph("p", "ab"), paragraph("q", "cd")], 3, 3);
     top.execute(Command::DeleteForward);
