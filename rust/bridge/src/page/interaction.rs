@@ -8683,10 +8683,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             ScrollView { VStack(spacing: 0) { TextField("Name", text: $name).id("name").frame(width: 100, height: 30); Rect().frame(width: 100, height: 600) } }.fillWidth().fillHeight()
         "#);
         type_field(id, Typed::Focus(Some(0), None));
-        let top = || crate::with_page_snapshot(id, |s| {
-            let (at, _) = s.layout.focused_field().unwrap();
-            s.layout.shifted_frame(s.layout.element(at as usize).unwrap()).y
-        }).unwrap();
+        let top = || crate::scroll_places(id, loom_runtime::controls::Point { x: 50., y: 60. }).first().map_or(0., |offset| offset[1]);
         let wheel = || {
             send_to_field(id, &[Int(3), Double(50.), Double(60.), Double(0.), Double(-40.), Int(0), Int(0), Bool(true), Int(0), Bool(false)]);
         };
@@ -8698,7 +8695,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         let start = top();
         wheel();
         let before = top();
-        assert!(before < start);
+        assert!(before > start);
         tell_menu(id, &[Int(30), Input::Null, Double(160.), Double(10.), Input::Null]);
         assert!(is_open(id));
         type_field(id, Typed::Text("s"));
