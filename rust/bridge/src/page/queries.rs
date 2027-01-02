@@ -1027,8 +1027,8 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
                 _ => scene.next_wake(),
             };
             let at = scene.frame_time().unwrap_or(live.surface.now);
-            let frame = page.session().next_frame(live.surface.now).map(|due| due - at);
-            let wake = wake.into_iter().chain(frame).reduce(f64::min);
+            let due = page.session().next_frame(live.surface.now).into_iter().chain(scene.shader_due);
+            let wake = wake.into_iter().chain(due.map(|due| due - at)).reduce(f64::min);
             let elapsed = now.zip(scene.frame_time()).map_or(0., |(now, at)| (now - at).max(0.));
             let mut wait = wake.map_or(f64::INFINITY, |wake| wake - elapsed);
             if let Some(flight) = flight { wait = wait.min(flight); }
