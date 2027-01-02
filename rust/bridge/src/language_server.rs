@@ -70,6 +70,13 @@ mod recording;
 #[cfg(feature = "language-server")]
 use loom_tools::recording;
 mod recordings;
+#[cfg(not(feature = "language-server"))]
+#[allow(dead_code, unused_imports)]
+#[path = "../../tools/src/inspector/mod.rs"]
+mod inspector;
+#[cfg(feature = "language-server")]
+use loom_tools::inspector;
+mod inspect_server;
 
 #[cfg(all(test, feature = "page-tests"))]
 #[path = "../../tools/tests/support/mod.rs"]
@@ -170,6 +177,9 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
         if request.as_ref().is_some_and(|r| r.string("action") == Some("mockOpen")) {
             return mocks::open();
         }
+        if request.as_ref().is_some_and(|r| r.string("action") == Some("inspectorOpen")) {
+            return inspect_server::open();
+        }
         #[cfg(feature = "page-tests")]
         if let Some(request) = request.as_ref().filter(|r| r.string("action") == Some("open")) {
             return live::open(request);
@@ -186,7 +196,11 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
     crate::bytes(|| {
         if kind == 6 {
             let (header, body) = input.split_first_chunk()?;
-            let transfer = crate::find::<Mutex<demo::Transfer>>(u64::from_le_bytes(*header))?;
+            let id = u64::from_le_bytes(*header);
+            if let Some(reply) = inspect_server::reply(id, body) {
+                return Some(reply);
+            }
+            let transfer = crate::find::<Mutex<demo::Transfer>>(id)?;
             let (path, bytes) = body.split_at_checked(body.iter().position(|b| *b == 0)?)?;
             return transfer.lock().ok()?.next(std::str::from_utf8(path).ok()?, &bytes[1..]);
         }
@@ -212,6 +226,7 @@ pub(crate) fn request(kind: u64, input: &[u8]) -> crate::LoomBridgeAnswer {
                 #[cfg(feature = "page-tests")]
                 "live" => live::call(&request),
                 "mock" => mocks::call(&request),
+                "inspector" => inspect_server::call(&request),
                 "mockup" => mockups::call(&request),
                 "step" => fixtures::call(&request),
                 "contracts" => contracts::call(&request),
@@ -314,6 +329,19 @@ fn read_bytes_reply(request: &loom_compiler::Value) -> Vec<u8> {
             reply.extend_from_slice(message.as_bytes());
             reply
         }
+    }
+}
+
+#[test]
+fn string_search_clamps_signed_host_limits() {
+    use loom_compiler::{Record, Value};
+    let mut request = Record::empty();
+    request.set("query", Value::string("cHaT"));
+    request.set("strings", Value::Record(Record::from_pairs([("CHAT".into(), Value::string("root"))])));
+    for limit in [i64::MIN, -1, 0, i64::MAX] {
+        request.set("limit", Value::Int(limit));
+        let found = matches(&Value::Record(request.clone())).unwrap();
+        assert_eq!(found, if limit <= 0 { "[]" } else { r#"[["CHAT","root"]]"# });
     }
 }
 

@@ -1165,6 +1165,19 @@ impl<'doc> Page<'doc> {
         }
     }
 
+    pub fn release_native_cube(&mut self, owner: u64) -> bool {
+        self.layout.release_native_cube(owner)
+    }
+
+    pub fn set_host_reduced_motion(&mut self, reduced: bool) {
+        self.surface.reduces_motion = reduced;
+    }
+
+    pub fn native_cube_pose(&mut self, owner: u32, side: usize, bounds: Frame, content: Frame, now: f64) -> Option<crate::display::NativeCubePose> {
+        let container = self.layout.element(owner as usize)?;
+        self.layout.native_cube_pose(container, side, bounds, content, now, self.surface.reduces_motion)
+    }
+
     pub fn set_host_rows(&mut self, rows: Vec<HostRows>) {
         self.host_changed |= self.layout.set_host_rows(rows);
     }
@@ -3375,7 +3388,7 @@ impl<'doc> Page<'doc> {
         let interaction = self.interaction.as_mut().ok_or(Error::PageFault)?;
         let scene = interaction.view.scene().ok_or(Error::PageFault)?;
         let Some(pressed) = interaction.controls.window_press() else { return Ok(None) };
-        Ok(interaction.controls.hit(&scene, point, |id, _| id == pressed).map(|hit| hit.point))
+        Ok(interaction.controls.hit(&scene, point, |id, target| id == pressed && !target.control.disabled).map(|hit| hit.point))
     }
 
     pub fn holding_text(&self) -> bool {
