@@ -149,7 +149,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
     }
     package var reducedMotion = false { didSet { if reducedMotion != oldValue { needsLayout = true } } }
     private var storedFrameClock: LoomFrameClock?
-    private var frameClock: LoomFrameClock {
+    var frameClock: LoomFrameClock {
         if let storedFrameClock { return storedFrameClock }
         let clock = LoomFrameClock(view: self)
         if windowClosed || !isLive { clock.visibilityOverride = false }
@@ -516,7 +516,7 @@ package final class LoomMacPageView: LoomPageHostView, LoomRuntimeDelegate, Loom
 
     func replace(_ document: Document, on next: Page, context: LoomUIContext, values: [String: LoomApp.Value], images: LoomImageSource?) throws {
         guard !session.answering, !presenting else { throw PageFailure(.busy, .update) }
-        guard trust == .app || context.permitsSandbox(sandboxHost?.rawValue ?? "widget", trust: trust) else { throw PageFailure(.refused, .update) }
+        guard trust == .app || context.permitsSandbox(sandboxHost?.rawValue ?? "widget", document: document, trust: trust) else { throw PageFailure(.refused, .update) }
         releasePointerLock()
         let opening = LoomRustSession.holding(document, context, LoomAccessibilityDisplay.seeded(values, for: document), text, trust, replacing: session)
         guard opening.pageSession != nil else { throw PageFailure(opening.failure, operation: .update) }
