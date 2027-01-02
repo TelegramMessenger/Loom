@@ -404,6 +404,11 @@ pub(super) fn answer(id: u64, live: &mut LivePage, request: &[Input<'_>], reason
     if let [Input::Text("focusRoute"), code, letter, flags, Input::Bool(repeat), Input::Bool(focused), Input::Bool(routes), Input::Bool(shortcuts)] = *request {
         use loom_runtime::controls::{input_keys, keyboard::{COMMAND, CONTROL, OPTION, SHIFT}};
         let mut w = Writer(Vec::new());
+        if integer::<u16>(code)? == 53 && live.page.holds_press() && !live.page.typing().is_some_and(|field| field.holds_text()) {
+            w.byte(1 << 6)?;
+            w.string("escape")?;
+            return Some(w.0);
+        }
         if let Some(field) = super::interaction::active_editor(live) {
             w.byte(1)?;
             super::library::input(&mut w, Input::List(&[Input::Int(id as i64), Input::Int(field.0 as i64), Input::Int(live.editing.1 as i64)]))?;
