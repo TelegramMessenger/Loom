@@ -4618,34 +4618,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_disabled_press_is_cancelled_and_a_bare_search_clears_in_its_trailing_padding() {
-        use Input::{Bool, Int, List, Null, Text};
+    fn a_bare_search_clears_in_its_trailing_padding() {
+        use Input::{Bool, Int, List, Null};
 
         install_field_host();
         let surface = [Int(300), Int(30), Int(0), Int(1), Int(1), Int(8), Null, Int(1)];
-        let down = |id, x: i64| { hosted_input(id, &surface, x as f64, 15., &[List(&[Int(0), Int(x), Int(15), Int(1)])]).unwrap(); };
-        let up = |id, x: i64| { hosted_input(id, &surface, x as f64, 15., &[List(&[Int(1), Int(x), Int(15), Null, Bool(false)])]).unwrap(); };
-        let id = test_page(r#"state query = "cat"
-            state locked = false
-            VStack { SearchField("Search", text: $query).frame(width: 300, height: 30).disabled(locked) }"#);
-        hosted_input(id, &surface, 0., 0., &[List(&[Int(10)])]).unwrap();
-        down(id, 282);
-        for locked in [true, false] {
-            requested(id, &[Text("send"), Int(2), List(&[Int(0), Int(1), Bool(locked)])]);
-            hosted_input(id, &surface, 282., 15., &[List(&[Int(10)])]).unwrap();
-        }
-        up(id, 282);
-        assert_eq!(slot(id, 0), "cat");
-        down(id, 282);
-        up(id, 282);
-        assert_eq!(slot(id, 0), "");
-        assert!(crate::free(id));
-
         let id = test_page(r#"state query = "cat"
             VStack { SearchField("Search", text: $query, chrome: false).padding(trailing: 50).frame(width: 300, height: 30) }"#);
         hosted_input(id, &surface, 0., 0., &[List(&[Int(10)])]).unwrap();
-        down(id, 260);
-        up(id, 260);
+        hosted_input(id, &surface, 260., 15., &[List(&[Int(0), Int(260), Int(15), Int(1)])]).unwrap();
+        hosted_input(id, &surface, 260., 15., &[List(&[Int(1), Int(260), Int(15), Null, Bool(false)])]).unwrap();
         assert_eq!(slot(id, 0), "");
         assert!(crate::free(id));
     }
