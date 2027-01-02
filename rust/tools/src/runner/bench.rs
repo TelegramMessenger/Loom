@@ -209,9 +209,8 @@ fn mocked(folder: &Path, found: &mut Vec<PathBuf>) {
         if name.ends_with(".loom")
             && !name.ends_with(".test.loom")
             && !name.ends_with(".mock.loom")
-            && ["mock.json", "mock.loom"]
-                .iter()
-                .any(|kind| path.with_extension(kind).exists())
+            && Scenarios::sidecars(&path).next().is_some()
+            && path.is_file()
         {
             found.push(path)
         }

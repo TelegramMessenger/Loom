@@ -244,3 +244,102 @@ fn bench_reports_errors_from_the_selected_fixture_and_keeps_implicit_conflicts()
     fs::remove_file(bench.0.join("page.mock.json")).unwrap();
     assert_eq!(bench.run(&["page.loom"], None), "1 screens, 0 failed");
 }
+
+#[test]
+fn bench_folder_selects_screens_with_mock_files_in_either_format() {
+    let bench = FixtureBench::new("folder-mock-files");
+    fs::create_dir(bench.0.join("nested")).unwrap();
+    bench.write("page.mock.json", "{}");
+    bench.write("nested/child.loom", "Text(\"Child\")");
+    bench.write("nested/child.mock.loom", r#"scenario "default" {}"#);
+    for (name, mock_directory) in [
+        ("ghost.loom", "ghost.mock.json"),
+        ("nested/other.loom", "nested/other.mock.loom"),
+    ] {
+        bench.write(name, "Text(unrecognizedName)");
+        fs::create_dir(bench.0.join(mock_directory)).unwrap();
+    }
+    bench.write(
+        "lonely.loom",
+        "Text(\"No mock needed when named directly\")",
+    );
+    bench.write("page.test.loom", "Text(unrecognizedName)");
+    bench.write("page.test.mock.json", "{}");
+
+    let output = command(&[
+        bench.0.to_str().unwrap().into(),
+        "--runs".into(),
+        "1".into(),
+        "--json".into(),
+    ])
+    .unwrap();
+    let report = json::parse(&output).unwrap();
+    let screens = report.field("screens").as_record().unwrap();
+    assert_eq!(screens.len(), 2, "{output}");
+    for id in ["page", "child"] {
+        assert_eq!(
+            report.field("screens").field(id).as_list().unwrap().len(),
+            1
+        );
+    }
+    assert!(report.field("failed").as_record().unwrap().is_empty());
+    assert_eq!(bench.run(&["lonely.loom"], None), "1 screens, 0 failed");
+}
+
+#[test]
+fn bench_folder_reports_no_screens_when_there_are_no_mock_files() {
+    let bench = FixtureBench::new("folder-without-mocks");
+    fs::create_dir(bench.0.join("page.mock.json")).unwrap();
+    fs::create_dir(bench.0.join("page.mock.loom")).unwrap();
+    let folder = bench.0.to_str().unwrap();
+    let error = command(&[folder.into(), "--runs".into(), "1".into()]).unwrap_err();
+    assert_eq!(error, format!("no screens with a mock file in {folder}"));
+}
+
+#[test]
+fn bench_folder_still_reports_invalid_and_conflicting_mock_files() {
+    let bench = FixtureBench::new("folder-mock-diagnostics");
+    bench.write("page.mock.json", "{}");
+    bench.write("page.mock.loom", r#"scenario "default" {}"#);
+    bench.write("invalid.loom", "Text(\"Invalid mock\")");
+    bench.write("invalid.mock.json", "{");
+    bench.write("ok.loom", "Text(\"Working mock\")");
+    bench.write("ok.mock.json", "{}");
+
+    let report = bench.run(&["."], None);
+    assert!(report.starts_with("1 screens, 2 failed\n"), "{report}");
+    assert!(
+        report.contains("page: use one mock file for page.loom"),
+        "{report}"
+    );
+    assert!(
+        report.contains("invalid:") && report.contains("Invalid JSON"),
+        "{report}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn bench_folder_accepts_file_links_without_following_directory_links() {
+    use std::os::unix::fs::symlink;
+
+    let bench = FixtureBench::new("folder-mock-links");
+    let linked = FixtureBench::new("folder-mock-links-target");
+    linked.write("page.mock.json", "{}");
+    bench.write("page.mock.json", "{}");
+    symlink(linked.0.join("page.loom"), bench.0.join("valid-link.loom")).unwrap();
+    symlink(
+        linked.0.join("page.mock.json"),
+        bench.0.join("valid-link.mock.json"),
+    )
+    .unwrap();
+    symlink(&linked.0, bench.0.join("directory-link.loom")).unwrap();
+    bench.write("directory-link.mock.json", "{}");
+    bench.write("mock-directory-link.loom", "Text(unrecognizedName)");
+    symlink(&linked.0, bench.0.join("mock-directory-link.mock.json")).unwrap();
+    bench.write("broken-mock-link.loom", "Text(unrecognizedName)");
+    symlink("absent", bench.0.join("broken-mock-link.mock.json")).unwrap();
+
+    let report = bench.run(&["."], None);
+    assert_eq!(report, "2 screens, 0 failed");
+}
