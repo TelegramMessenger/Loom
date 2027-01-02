@@ -102,6 +102,7 @@ pub(super) struct Hands {
     pub(super) pointer: Cell<Option<[f64; 2]>>,
     pub(super) keyed: Cell<Option<[f64; 2]>>,
     pub(super) is_pressed: Cell<bool>,
+    pub(super) is_uncovered: Cell<bool>,
     pub(super) turns: Cell<bool>,
     sweeps: Cell<bool>,
     looked: Cell<Option<[u64; 2]>>,
@@ -512,6 +513,15 @@ impl Page {
         let Some(at) = self.0.hands.pointer.get().or(rolled) else { return false };
         self.roll(Roll::Lift, at, [0.; 2], [PHASE_ENDED, PHASE_NONE], Some(velocity), 0);
         false
+    }
+
+    pub(super) fn hover_again(&self) {
+        let Some(at) = self.0.hands.pointer.get() else { return };
+        if self.is_alone() {
+            self.own_pointer(0, at, 0, 0, 0);
+        } else {
+            self.held_pointer(Pointer::Move { held: false }, at, 0, 0);
+        }
     }
 
     pub(super) fn pointer(&self, kind: u32, at: [f64; 2], button: u32, clicks: u32, modifiers: u32) {
