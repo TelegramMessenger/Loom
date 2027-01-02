@@ -263,7 +263,10 @@ fn a_shift_press_past_a_short_line_keeps_the_selection_and_more_clicks_take_word
             0 => frame = input::Reader(&page.ask(&[Input::Text("frame"), Input::Text("first")]).unwrap()).frame().unwrap().map(|side| side as f32),
             1 => pressed(page, MouseButton::Left, word, 2, false),
             2 => pressed(page, MouseButton::Left, [x + width - 8., y + 28.], 1, true),
-            3 => seen.push(chosen(page)),
+            3 => {
+                eprintln!("FRAME {frame:?} {:?}", chosen(page));
+                seen.push(chosen(page));
+            }
             4..8 => pressed(page, MouseButton::Left, word, index as usize - 1, false),
             8..12 => (),
             _ => return false,
@@ -336,10 +339,10 @@ fn a_selected_blank_line_joins_the_lines_around_it() {
 #[test]
 fn a_selection_keeps_the_height_that_the_page_draws() {
     for (style, height) in [("fontSize(13)", 20), ("fontSize(14)", 20), ("fontSize(16)", 23), ("fontSize(28)", 40), ("fontSize(14).lineHeight(points: 30)", 34)] {
-        let source = format!(r##"Text("some").{style}.selectable().frame(width: 120, height: 80).background("#ffffff")"##);
-        let picture = swept(&source, [120., 80.], [60., 40.], [60., 40.], 2);
+        let source = format!(r##"Text("some").{style}.selectable().frame(width: 120, height: 80, alignment: .leading).background("#ffffff")"##);
+        let picture = swept(&source, [120., 80.], [10., 40.], [10., 40.], 2);
         let [left, top, bottom] = reds(&picture);
-        let rows = (0..80).filter(|&y| is_red(&picture, left + 1, y)).count();
+        let rows = (0..80).filter(|&y| is_red(&picture, left + 6, y)).count();
         assert!(rows.abs_diff(height) <= 1, "{style}: {rows} rows, {left} {top} {bottom}");
     }
 }
