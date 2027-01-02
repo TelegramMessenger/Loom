@@ -116,6 +116,8 @@ thread_local! {
     #[cfg(test)]
     static GLIDES_AFTER_LIFT: Cell<Option<bool>> = const { Cell::new(None) };
     #[cfg(test)]
+    static MOVES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
+    #[cfg(test)]
     static ENDS_SCROLL_AT_REST: Cell<Option<bool>> = const { Cell::new(None) };
     #[cfg(test)]
     static TEST_TIME: Cell<Option<f64>> = const { Cell::new(None) };
@@ -259,6 +261,11 @@ pub(super) fn take_asked() -> Vec<String> {
 #[cfg(test)]
 pub(super) fn set_test_left(left: bool) {
     LEFT.set(left);
+}
+
+#[cfg(test)]
+pub(super) fn asked_wake() -> Option<f64> {
+    PENDING.with_borrow(|p| p.wake)
 }
 
 #[cfg(test)]
@@ -2912,7 +2919,14 @@ pub(super) fn ask_full_screen(wanted: Option<bool>) {
 }
 
 pub(super) fn ask_move(clicks: u32) {
+    #[cfg(test)]
+    MOVES.with_borrow_mut(|moves| moves.push(clicks));
     PENDING.with_borrow_mut(|p| p.moves = Some(clicks));
+}
+
+#[cfg(test)]
+pub(super) fn moves_asked() -> Vec<u32> {
+    MOVES.take()
 }
 
 pub(super) fn ask_background_drag() {

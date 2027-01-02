@@ -544,6 +544,12 @@ impl Page {
         }
     }
 
+    pub(super) fn end_sweep(&self) {
+        if self.0.hands.sweeps.get() {
+            self.wheel([0.; 2], [0.; 2], true, [PHASE_CANCELLED, PHASE_NONE], 0);
+        }
+    }
+
     pub(super) fn cancel_rolling(&self) {
         self.0.holder.borrow_mut().stop_rolling();
         let inner = self.0.inner.borrow().iter().map(|held| held.page.clone()).collect::<Vec<_>>();
@@ -1142,7 +1148,10 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
         };
         let was_looking = page.is_looking();
         let Some(at) = page.lead_pointer(told, [x.into(), y.into()], button) else { return };
-        let drags = told == 1 && button == 0 && super::super::wm::is_bare(super::super::panes::current()) && page.is_background(at);
+        let id = super::super::panes::current();
+        let is_bare = super::super::wm::is_bare(id);
+        let on_ground = told == 1 && button == 0 && (is_bare || super::super::place::covers_title_bar(id)) && page.is_background(at);
+        let drags = on_ground && is_bare;
         if page.host_takes_pointer(told, at, button, clicks, modifiers) {
             return;
         }
@@ -1152,6 +1161,9 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
         }
         if drags && !page.is_looking() {
             window::ask_background_drag();
+        } else if on_ground && !page.is_looking() {
+            page.pointer(2, at, button, clicks, modifiers);
+            window::ask_move(clicks);
         }
     }
     if kind == SHOWN_PRESS && let Some(page) = running() {

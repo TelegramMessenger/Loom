@@ -1331,6 +1331,49 @@ mod tests {
     }
 
     #[test]
+    fn a_window_whose_title_bar_is_covered_is_moved_by_its_background() {
+        two(|cx, _, _| {
+            let page = page_of(8, GROUND);
+            super::super::place::loom_host_cover_title_bar(8, 19., 18.);
+            open_pages(cx, &[(8, page)]);
+            let window = handle(8).unwrap();
+            window::moves_asked();
+            drags_at(cx, window, MouseButton::Left, 12.);
+            assert_eq!(window::moves_asked(), [1]);
+            for y in [37., 62., 87.] {
+                drags_at(cx, window, MouseButton::Left, y);
+            }
+            drags_at(cx, window, MouseButton::Right, 12.);
+            assert_eq!(window::moves_asked(), [0; 0]);
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
+    fn a_view_of_the_app_loses_the_pointer_while_text_is_carried() {
+        two(|cx, _, _| {
+            let page = page_of(7, CURSORS);
+            VIEWS.set(vec![(7, Vec::new())]);
+            open_pages(cx, &[(7, page)]);
+            let window = handle(7).unwrap();
+            draw(cx, window);
+            let mut kinds = |held: Option<MouseButton>| {
+                ABOUT.take();
+                VisualTestContext::from_window(window, cx).simulate_mouse_move(point(px(100.), px(PLAIN_GROUND)), held, Default::default());
+                cx.run_until_parked();
+                ABOUT.take().into_iter().filter(|about| about.starts_with(&[5, 0])).map(|about| about[2]).collect::<Vec<_>>()
+            };
+            assert_eq!(kinds(Some(MouseButton::Left)), [0]);
+            super::super::drag_out::loom_host_drag_text(c"word".into());
+            assert_eq!(kinds(Some(MouseButton::Left)), [3]);
+            super::super::drag_out::loom_host_drag_text(c"".into());
+            assert_eq!(kinds(None), [0]);
+            VIEWS.take();
+            assert!(loom_bridge::loom_bridge_free(page));
+        });
+    }
+
+    #[test]
     fn a_press_that_the_host_takes_drags_no_window() {
         two(|cx, _, _| {
             let page = page_of(7, GROUND);
