@@ -125,6 +125,7 @@ pub(super) struct Hands {
     before_press: RefCell<Option<String>>,
     session: Cell<u32>,
     pub(super) types: Cell<bool>,
+    led: Cell<Option<InstanceId>>,
     pub(super) pinched: Cell<[Option<u64>; 2]>,
     pub(super) stand: Cell<Option<Stand>>,
     cursor: Cell<Option<u32>>,
@@ -294,6 +295,10 @@ impl Page {
         if self.is_alone() {
             return (Some(self.clone()), false);
         }
+        let mine = self.focused();
+        if self.0.hands.led.replace(mine) != mine && mine.is_some() {
+            self.tree().iter().filter(|page| !Rc::ptr_eq(&page.0, &self.0)).for_each(Self::rest_own);
+        }
         let typist = self.typist();
         self.place_inner();
         let mut is_moved = false;
@@ -435,7 +440,7 @@ impl Page {
     }
 
     fn turn(&self, at: [f64; 2], modifiers: u32, rows: &[Input<'_>]) -> bool {
-        let rests = [Input::List(&[Input::Int(control::HOST_BOUNCES), Input::Bool(!self.0.is_inner)]), Input::List(&[Input::Int(control::HOST_RESTS), Input::Bool(false)])];
+        let rests = [Input::List(&[Input::Int(control::HOST_BOUNCES), Input::Bool(true)]), Input::List(&[Input::Int(control::HOST_RESTS), Input::Bool(false)])];
         let reply = self.give(at, flags(modifiers), None, &[&rests[..], rows].concat());
         let is_consumed = reply.is_some_and(|reply| reply[4] & CONSUMED != 0);
         self.0.hands.turns.set(is_consumed);
@@ -487,7 +492,9 @@ impl Page {
             gave_own |= offer.page == self.0.id;
             let places = loom_bridge::scroll_places(page.0.id, offer.at);
             let is_swept_over = roll == Roll::Notch && offer.page != self.0.id && self.0.hands.is_swept.get() && page.0.hands.sweeps.get();
-            if give(&page, [offer.at.x, offer.at.y]) | (loom_bridge::scroll_places(page.0.id, offer.at) != places) || is_swept_over {
+            let keeps = matches!(roll, Roll::Notch | Roll::Finger) && offer.page != self.0.id
+                && loom_bridge::keeps_wheel(page.0.id, offer.at, by[0].abs() > by[1].abs());
+            if give(&page, [offer.at.x, offer.at.y]) | (loom_bridge::scroll_places(page.0.id, offer.at) != places) || is_swept_over || keeps {
                 self.0.holder.borrow_mut().took(offer.page);
                 is_consumed = true;
                 if roll != Roll::Lift {

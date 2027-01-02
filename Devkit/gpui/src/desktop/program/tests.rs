@@ -1219,6 +1219,7 @@ const HOLDS_TWO: &str = r#"
 
 mod field_menu;
 mod page_clock;
+mod row_keeps;
 mod row_wheel;
 
 fn put_inside(page: &Page, slot: &str, source: &str, heard: &Heard, name: &'static str) -> Page {
@@ -1855,7 +1856,7 @@ fn an_inner_pages_tooltip_is_drawn_over_the_window_at_the_pointer() {
 }
 
 #[test]
-fn a_wheel_over_an_inner_page_scrolls_it_and_then_the_outer_one() {
+fn a_wheel_over_an_inner_page_scrolls_it_and_stays_with_it_at_its_end() {
     let source = r##"
         ScrollView {
             VStack(spacing: 0) {
@@ -1876,7 +1877,7 @@ fn a_wheel_over_an_inner_page_scrolls_it_and_then_the_outer_one() {
     let bytes = loom_compiler::compile(inner, &Options {
         trust: loom_compiler::Trust::App, prelude: None, libraries: &Libraries::standard(), resolver: None, source_id: None, lints: false, pixels: false,
     }).unwrap().document.encoded().unwrap();
-    for (wheels, seen) in [(0, ["red", "blue"]), (1, ["green", "blue"]), (2, ["white", "white"])] {
+    for (wheels, seen) in [(0, ["red", "blue"]), (1, ["green", "blue"]), (2, ["green", "blue"])] {
         let (_, picture) = film(source, [100., 100.], |index, page| {
             match index {
                 0 => {
