@@ -7,14 +7,15 @@ import LoomUI
 import XCTest
 
 final class MockupImageAdmissionTests: XCTestCase {
-    func testLocalFileSharesTheBitmapAcrossSizesAndRefreshesOnEachFileChange() throws {
+    func testEditingThePictureChangesTheIdentityAndReloads() throws {
         let directory = try temporaryFolder()
         let fixture = directory.appendingPathComponent("sample.png")
         let images = LoomMockupImages(folder: LoomMockupFolder(directory: directory), fallback: nil)
+        let name = "mockup:sample.png"
 
         func read(side: Int) -> CGImage? {
             var result: CGImage?
-            let request = images.loadImage("mockup:sample.png", size: CGSize(width: side, height: side), scale: 2) { image, animated in
+            let request = images.loadImage(name, size: CGSize(width: side, height: side), scale: 2) { image, animated in
                 result = image
                 XCTAssertFalse(animated)
             }
@@ -29,35 +30,28 @@ final class MockupImageAdmissionTests: XCTestCase {
         replacementPNG.append(Data(repeating: 0, count: byteCount - replacementPNG.count))
 
         let date = Date(timeIntervalSince1970: 1_700_000_000)
-        let keys: Set<URLResourceKey> = [.fileResourceIdentifierKey, .fileSizeKey, .contentModificationDateKey, .generationIdentifierKey]
-        func metadata() throws -> URLResourceValues {
-            try URL(fileURLWithPath: fixture.path).resourceValues(forKeys: keys)
+        func write(_ data: Data) throws {
+            try data.write(to: fixture)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: fixture.path)
         }
-        try firstPNG.write(to: fixture, options: .atomic)
-        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: fixture.path)
-        let before = try metadata()
-        let supportsCache = before.fileResourceIdentifier != nil && before.generationIdentifier != nil
-        let first = try XCTUnwrap(read(side: 16))
-        XCTAssertEqual(first === read(side: 64), supportsCache)
-        XCTAssertEqual(first.width, 8)
 
-        try replacementPNG.write(to: fixture, options: .atomic)
-        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: fixture.path)
-        let replaced = try metadata()
-        let replacement = try XCTUnwrap(read(side: 64))
-        XCTAssertEqual(replacement.width, 12)
-        XCTAssertFalse(first === replacement)
-        XCTAssertEqual(replacement === read(side: 16), supportsCache)
+        try write(firstPNG)
+        let identity = images.contentIdentity(name)
+        XCTAssertNotEqual(identity, name)
+        XCTAssertEqual(try XCTUnwrap(read(side: 16)).width, 8)
 
-        try firstPNG.write(to: fixture)
-        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: fixture.path)
-        let edited = try metadata()
-        XCTAssertEqual(edited.fileResourceIdentifier as? AnyHashable, replaced.fileResourceIdentifier as? AnyHashable)
-        XCTAssertEqual(edited.fileSize, replaced.fileSize)
-        XCTAssertEqual(edited.contentModificationDate, replaced.contentModificationDate)
+        // A rewrite with the same length and modification date must still change what the pipeline
+        // caches the picture by, so an open mockup shows the new picture without a re-open.
+        try write(replacementPNG)
+        XCTAssertNotEqual(images.contentIdentity(name), identity)
+        XCTAssertEqual(try XCTUnwrap(read(side: 64)).width, 12)
+
+        try write(firstPNG)
+        XCTAssertNotEqual(images.contentIdentity(name), identity)
         XCTAssertEqual(read(side: 64)?.width, 8)
 
         try FileManager.default.removeItem(at: fixture)
+        XCTAssertEqual(images.contentIdentity(name), name)
         XCTAssertNil(read(side: 16))
     }
 

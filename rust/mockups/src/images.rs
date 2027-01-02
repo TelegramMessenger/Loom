@@ -24,17 +24,14 @@ pub fn image_handled(name: &str, fallback: Option<&dyn Fn(&str) -> bool>) -> boo
     name.starts_with(IMAGE_PREFIX) || fallback.is_some_and(|handles| handles(name))
 }
 
-/// A fingerprint of the image file: size and modification time. Swift cached mockup images by
-/// APFS generation identifiers; the size-and-mtime pair refreshes an edited file the same way,
-/// with the stamp now built in Rust.
+/// A fingerprint of the image file: its length and a hash of its contents. Swift cached mockup
+/// images by APFS generation identifiers; the content hash refreshes an edited file the same way —
+/// even an in-place write that keeps size and modification time — with the stamp now built in Rust.
 pub fn image_stamp(folder: &MockupFolder, name: &str) -> Option<String> {
-    let path = image_path(folder, name)?;
-    let metadata = fs::metadata(&path).ok()?;
-    let duration = metadata.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let bytes = image_bytes(folder, name)?;
     Some(format!(
-        "{}:{:09}:{}",
-        duration.as_secs(),
-        duration.subsec_nanos(),
-        metadata.len()
+        "{}:{:016x}",
+        bytes.len(),
+        loom_wire_bytes::xxhash64(&bytes)
     ))
 }

@@ -156,26 +156,13 @@ public final class LoomMockupImages: LoomImageSource {
     private let folder: LoomMockupFolder
     public typealias Decode = (URL, @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest
 
-    private final class CachedImage {
-        let stamp: String?
-        let image: CGImage
-
-        init(stamp: String?, image: CGImage) {
-            self.stamp = stamp
-            self.image = image
-        }
-    }
-
     private let fallback: LoomImageSource?
     private let decode: Decode?
-    private let images = NSCache<NSString, CachedImage>()
 
     public init(folder: LoomMockupFolder, fallback: LoomImageSource?, decode: Decode? = nil) {
         self.folder = folder
         self.fallback = fallback
         self.decode = decode
-        images.countLimit = 64
-        images.totalCostLimit = 16 << 20
     }
 
     public func url(_ name: String) -> URL? {
@@ -190,28 +177,20 @@ public final class LoomMockupImages: LoomImageSource {
         !name.hasPrefix(Self.prefix) && fallback?.hasReadyImage(name, size: size, scale: scale, options: options) == true
     }
 
+    /// The name the upstream pipeline caches mockup pictures by, carried with the file stamp so a
+    /// rewritten file gets a fresh pipeline entry instead of the stale picture.
+    public func contentIdentity(_ name: String) -> String {
+        guard name.hasPrefix(Self.prefix) else { return name }
+        guard let stamp = mockupQuery(String.self, "stamp", ["directory": folder.directory.path, "name": name]) else { return name }
+        return "\(name)@\(stamp)"
+    }
+
     public func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (CGImage?, Bool) -> Void) -> LoomImageRequest? {
         guard name.hasPrefix(Self.prefix) else { return fallback?.loadImage(name, size: size, scale: scale, update: update) }
         guard let url = url(name) else { update(nil, false); return nil }
         if let decode { return decode(url, update) }
-        let key = url.path as NSString
-        let stamp = mockupQuery(String.self, "stamp", ["directory": folder.directory.path, "name": name])
-        if let cached = images.object(forKey: key) {
-            if cached.stamp == stamp {
-                update(cached.image, false)
-                return nil
-            }
-            images.removeObject(forKey: key)
-        }
         let data = mockupQuery(String.self, "image-data", ["directory": folder.directory.path, "name": name]).flatMap { Data(base64Encoded: $0) }
-        let image = data.flatMap { LoomImage(data: $0)?.cgImage }
-        if let image, let stamp {
-            let bytes = image.bytesPerRow.multipliedReportingOverflow(by: image.height)
-            if !bytes.overflow, bytes.partialValue <= images.totalCostLimit {
-                images.setObject(CachedImage(stamp: stamp, image: image), forKey: key, cost: bytes.partialValue)
-            }
-        }
-        update(image, false)
+        update(data.flatMap { LoomImage(data: $0)?.cgImage }, false)
         return nil
     }
 }

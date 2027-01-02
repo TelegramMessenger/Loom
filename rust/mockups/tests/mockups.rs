@@ -152,9 +152,13 @@ fn image_names_are_owned_by_the_mockup_prefix() {
     assert_eq!(image_bytes(&folder, "mockup:missing.png"), None);
     assert_eq!(image_bytes(&folder, "mockup:../pic.png"), None);
     assert_eq!(image_bytes(&folder, "pic.png"), None);
-    assert!(image_stamp(&folder, "mockup:pic.png").unwrap().ends_with(&format!(":{}", bytes.len())));
     assert_eq!(image_stamp(&folder, "mockup:missing.png"), None);
     assert_eq!(image_stamp(&folder, "pic.png"), None);
+    let stamp = image_stamp(&folder, "mockup:pic.png").unwrap();
+    assert!(stamp.starts_with(&format!("{}:", bytes.len())));
+    // An in-place rewrite that keeps size and modification time still changes the stamp.
+    fs::write(folder.directory().join("pic.png"), [255, 254, 253, 4, 5, 6, 7, 8, 9]).unwrap();
+    assert_ne!(image_stamp(&folder, "mockup:pic.png").unwrap(), stamp);
     assert!(image_handled("mockup:anything", None));
     assert!(!image_handled("photo", None));
     let fallback: &dyn Fn(&str) -> bool = &|name: &str| name == "photo";
