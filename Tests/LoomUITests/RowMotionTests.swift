@@ -3,7 +3,7 @@ import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
 @testable import LoomCoreAnimationCA
-@testable import LoomUI
+@_spi(LoomTools) @testable import LoomUI
 
 final class RowMotionTests: XCTestCase {
     static let behaviors = [
@@ -48,7 +48,23 @@ final class RowMotionTests: XCTestCase {
     }
 
     private func rows(_ view: LoomMacPageView) -> [AnyHashable: Element] {
-        Dictionary(uniqueKeysWithValues: (0 ... 4).compactMap { id in view.element(id: "r\(id)").map { (AnyHashable(id), $0) } })
+        guard let root = view.automationElements else { return [:] }
+        return Dictionary(uniqueKeysWithValues: (0 ... 4).compactMap { id in
+            view.automationElement("r\(id)", in: root).map { (AnyHashable(id), $0) }
+        })
+    }
+
+    func testPinnedHeaderTracksItsRowInBothDirections() throws {
+        let list = try openPage("ScrollView { List(spacing: 0) { for i in range(40) key i { Rect().frame(height: 50) }.rowHeight(50) } }", width: 200, height: 200, trust: .app)
+        let pins = try makeView("rust-page-row-pins")
+        list.updateNow()
+        pins.pinRows(to: list)
+        let scroll = try XCTUnwrap(list.firstScroll())
+        for (offset, y) in [(400, 100), (550, 8), (400, 100)] {
+            list.scroll(scroll, toOffset: CGFloat(offset))
+            let header = try layer("d1", in: pins)
+            XCTAssertEqual(header.convert(header.bounds, to: pins.layer).minY, CGFloat(y), accuracy: 0.5)
+        }
     }
 
     func testThePolicyIsReadFromTheDocument() throws {

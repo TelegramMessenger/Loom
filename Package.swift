@@ -89,14 +89,14 @@ package.targets = [
                     exclude: [
                         "AccessibilityGroupRefreshTests.swift", "AnimateNextFlushTests.swift", "AnimatedScrollUpdateTests.swift", "AppKitTrackpadPipelineTests.swift",
                         "ChatBubbleSliceMaskTests.swift", "ChatHistoryArrivalSlideTests.swift", "ChatSelectionRenderTests.swift", "CoreTextBackendTests.swift",
-                        "DirectPageAddonLimitsTests.swift", "FlightTests.swift", "HostTextActionTests.swift", "HostTextRichTests.swift", "HostTextTests.swift",
-                        "HostedAccessibilityChildrenTests.swift", "HostedPlaybackTests.swift", "HostedRowMotionTests.swift", "InlineEmojiTests.swift", "InteractionTests.swift",
+                        "FlightTests.swift", "HostTextActionTests.swift", "HostTextRichTests.swift", "HostTextTests.swift",
+                        "HostedPlaybackTests.swift", "HostedRowMotionTests.swift", "InlineEmojiTests.swift", "InteractionTests.swift",
                         "InterfaceScaleTests.swift", "KeyRoutingTests.swift", "LayerScrollTests.swift", "LazyRowResourceTests.swift", "ListMoveAnimationTests.swift",
                         "ListStabilityDebugTests.swift", "ListStabilityFuzzTests.swift", "ListStabilityHarness.swift", "ListStabilityRegressionTests.swift",
                         "LiveResizeTests.swift", "NativeFollowTests.swift", "NativeScrollFollowTests.swift", "NavigationResumeTests.swift", "OffMainLayoutTests.swift",
-                        "PagerTests.swift", "PassThroughTests.swift", "RendererTests.swift", "RestingRowsTests.swift", "RippleTests.swift", "RowPinsTests.swift",
+                        "PagerTests.swift", "PassThroughTests.swift", "RendererTests.swift", "RestingRowsTests.swift", "RippleTests.swift",
                         "RustFirstBounceTests.swift", "RustPageChangeTests.swift", "SceneProjectionTests.swift", "ScrollPathTests.swift", "ScrollTargetsTests.swift",
-                        "SearchTests.swift", "ShapingBatchTests.swift", "SharedTextBoxTests.swift", "SharedTypesetterTests.swift", "SpanSelectionTests.swift",
+                        "SearchTests.swift", "ShapingBatchTests.swift", "SharedTextBoxTests.swift", "SharedTypesetterTests.swift",
                         "SpoilerTests.swift", "SurfaceTests.swift", "ToggleLensTests.swift", "TokenFieldTests.swift", "WindowTransitionTests.swift"
                     ]),
 ]
@@ -116,7 +116,7 @@ if portableOnly {
     package.targets.append(.target(name: "LoomTools", dependencies: ["LoomApp", "CLoomBridge", "LoomBridge", "LoomCore", "LoomCompiler", "LoomUI"], path: "Sources/LoomTools/Portable", swiftSettings: rendererSettings + [.define("LOOM_PORTABLE")]))
     package.targets.append(.target(name: "LoomAudio", dependencies: ["CLoomBridge", "LoomCore", "LoomUI"], path: "Sources/LoomAudio/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
     package.targets.append(.testTarget(name: "LoomTests", dependencies: ["LoomApp", "LoomBridge", "LoomCoreAnimation", "LoomCore", "LoomCompiler", "LoomGeometry"],
-                                       exclude: ["CommandCheckModuleTests.swift", "CommandModuleFolderTests.swift", "CommandShotAllTests.swift", "EmbeddedDocPagesTests.swift", "FixtureLibraryIsolationTests.swift", "LoomMockupsCompileTests.swift", "MockupImageAdmissionTests.swift", "ScenarioExpectationTests.swift", "TextMeasureDocumentTests.swift"]))
+                                       exclude: ["CommandCheckModuleTests.swift", "CommandModuleFolderTests.swift", "CommandShotAllTests.swift", "EmbeddedDocPagesTests.swift", "FixtureLibraryIsolationTests.swift", "LoomMockupsCompileTests.swift", "MockupImageAdmissionTests.swift", "TextMeasureDocumentTests.swift"]))
     package.products = package.products.filter { portableTargets.contains($0.name) || ["LoomAudio", "LoomCoreShared", "LoomTools", "LoomUI", "LoomUIShared", "Loom3D"].contains($0.name) }
     package.targets.append(.target(name: "Loom3D", dependencies: ["CLoomBridge", "LoomBridge", "LoomWireBytes", "LoomCore", "LoomUI", "LoomModelPayload"], path: "Sources/Loom3D/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
     package.targets.append(.target(name: "LoomNavigation", dependencies: ["CLoomBridge", "LoomBridge", "LoomCoreAnimation", "LoomCore", "LoomGeometry"], path: "Sources/LoomNavigation/Portable", swiftSettings: [.define("LOOM_PORTABLE")]))
