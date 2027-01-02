@@ -23,6 +23,7 @@ loom-audio-mixer = { path = "../audio-mixer" }
 loom-audio-payload = { path = "../audio-payload" }
 loom-page-rules = { path = "../page-rules" }
 loom-motion = { path = "../motion" }
+loom-numbers = { path = "../numbers" }
 loom-physics = { path = "../physics" }
 loom-physics-2d = { path = "../physics-2d" }
 loom-pixels = { path = "../pixels" }
