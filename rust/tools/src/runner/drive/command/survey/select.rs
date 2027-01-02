@@ -101,7 +101,11 @@ fn changes(
             continue;
         };
         let source = String::from_utf8_lossy(&bytes);
-        for line in source.lines().filter(|line| line.starts_with("import ")) {
+        let import_lines = source.lines().map(str::trim_start).filter(|line| {
+            line.strip_prefix("import")
+                .is_some_and(|rest| rest.starts_with([' ', '\t']))
+        });
+        for line in import_lines {
             if let Some(name) = line
                 .split('"')
                 .nth(1)
