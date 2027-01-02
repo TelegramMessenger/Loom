@@ -2580,8 +2580,16 @@ impl<'doc> Page<'doc> {
                 slots.and_then(|slots| slots.get(index).copied())
             }
             (_, Some(index)) => {
-                let Some(frame) = self.link_frames(row, host)?.into_iter().nth(index) else { return Ok(false) };
-                frame
+                let frames = self.link_frames(row, host)?;
+                if frames.is_empty() && let Some(target) = self.access[row as usize].link.as_deref() {
+                    let Some(spot) = self.layout.text_spot(&self.session, instance, Point::default())? else { return Ok(false) };
+                    let links = host.hosted_links(&self.session, instance, spot.inner);
+                    let Some((_, _, frame)) = links.get(index).filter(|(_, url, _)| url == target) else { return Ok(false) };
+                    Some(*frame)
+                } else {
+                    let Some(frame) = frames.get(index) else { return Ok(false) };
+                    *frame
+                }
             }
         };
         if self.layout.has_tokens(&self.session, instance) {
@@ -3490,7 +3498,11 @@ impl<'doc> Page<'doc> {
 
     pub fn search_press(&mut self, point: Point, scale: f64) -> Result<Option<(InstanceId, bool)>> {
         let Some((identity, local)) = self.search_control_at(point)? else { return Ok(None) };
-        Ok(Some((identity, self.search_clears(identity, local, scale)?)))
+        let clears = self.search_clears(identity, local, scale)?;
+        if clears {
+            self.layout.searches.held_cross = Some(identity);
+        }
+        Ok(Some((identity, clears)))
     }
 
     pub fn search_clear_press(&mut self, point: Point, scale: f64) -> Result<Option<InstanceId>> {
@@ -3500,6 +3512,9 @@ impl<'doc> Page<'doc> {
     pub fn search_clear_release(&mut self, identity: InstanceId, point: Point, scale: f64) -> Result<Option<(u32, bool)>> {
         let Some((_, local)) = self.search_control_at(point)?.filter(|&(under, _)| under == identity) else { return Ok(None) };
         let Some((instance, search, layout, local)) = self.search_at(identity, local)? else { return Ok(None) };
+        if self.layout.searches.held_cross.take() != Some(identity) {
+            return Ok(None);
+        }
         let release = search.release(local, true, true, layout, scale);
         Ok(matches!(release, crate::controls::search::Release::Cancel).then_some((instance, search.cancellation() == crate::controls::search::Cancellation::Clear)))
     }
