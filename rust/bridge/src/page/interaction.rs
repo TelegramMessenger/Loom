@@ -8688,7 +8688,7 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             s.layout.shifted_frame(s.layout.element(at as usize).unwrap()).y
         }).unwrap();
         let wheel = || {
-            send_to_field(id, &[Int(3), Double(160.), Double(60.), Int(0), Int(-40), Int(0), Int(0), Bool(false), Int(0), Bool(false)]);
+            send_to_field(id, &[Int(3), Double(50.), Double(60.), Double(0.), Double(-40.), Int(0), Int(0), Bool(true), Int(0), Bool(false)]);
         };
         let escape = || {
             let answer = field_list_input(id, 0., 0., &[Input::List(&[Int(11), Input::Text("escape"), Input::Null, Int(0)])]).unwrap();
