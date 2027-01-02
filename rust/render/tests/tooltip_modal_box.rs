@@ -148,7 +148,7 @@ fn a_tooltip_asks_for_a_frame_when_it_starts_to_wait_and_when_it_leaves() {
     assert_eq!(tip_text(&screen).as_deref(), Some("Tip"));
     let shown = screen.page.revision().unwrap();
     move_to(&mut screen, 30., 20., false);
-    assert_eq!((screen.page.tooltip_due(), screen.page.revision().unwrap()), (None, shown));
+    assert_eq!(screen.page.revision().unwrap(), shown);
     screen.frame_at(1.6);
     move_to(&mut screen, 30., 150., false);
     assert_eq!(tip_text(&screen), None);

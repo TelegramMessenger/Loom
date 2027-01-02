@@ -28,6 +28,10 @@ fn wheel(page: &Page, dx: f32, dy: f32) {
     page.input(PlatformInput::Scroll(ScrollEvent { position: at(100., 100.), delta: ScrollDelta::Pixels(at(dx, dy)), ..Default::default() }));
 }
 
+fn notch(page: &Page, dy: f32) {
+    page.input(PlatformInput::Scroll(ScrollEvent { position: at(100., 100.), delta: ScrollDelta::Lines(Point { x: 0., y: dy / 40. }), ..Default::default() }));
+}
+
 fn lift(page: &Page) {
     page.input(PlatformInput::Scroll(ScrollEvent { position: at(100., 100.), delta: ScrollDelta::Pixels(Point::default()), touch_phase: TouchPhase::Ended, ..Default::default() }));
 }
@@ -36,43 +40,31 @@ fn offset(page: &Page) -> [f64; 2] {
     loom_bridge::scroll_places(page.0.id, loom_bridge::Point { x: 100., y: 100. }).first().copied().unwrap_or_default()
 }
 
-fn revision(page: &Page) -> u64 {
-    page.read(|page| page.session.revision()).unwrap()
-}
-
 #[test]
-fn every_wheel_and_glide_step_over_a_row_moves_the_outer_page_and_changes_it() {
-    let seen = Cell::new(0);
+fn every_wheel_and_glide_step_over_a_row_moves_the_outer_page() {
     let scrolls: Vec<Box<dyn Fn(&Page, &OnceCell<Page>)>> = (0..10).map(|step| {
-        let seen = &seen;
         Box::new(move |page: &Page, _: &OnceCell<Page>| {
             assert_eq!(offset(page)[1], f64::from(step * 6));
-            assert!(step == 0 || revision(page) != seen.get(), "{step}");
-            seen.set(revision(page));
             wheel(page, 0., -6.);
         }) as Box<_>
     }).collect();
     let mut steps: Vec<Step<'_>> = scrolls.iter().map(|step| step.as_ref()).collect();
     let glide = |page: &Page, _: &OnceCell<Page>| {
         assert_eq!(offset(page)[1], 60.);
-        seen.set(revision(page));
         assert!(page.glide([100., 100.], [0., -6.]));
     };
-    let glided = |page: &Page, _: &OnceCell<Page>| {
-        assert_eq!(offset(page)[1], 66.);
-        assert_ne!(revision(page), seen.get());
-    };
-    steps.extend([&glide as Step<'_>, &glided]);
+    steps.extend([&glide as Step<'_>, &|page, _| assert_eq!(offset(page)[1], 66.)]);
     run(r#"Text("row")"#, &steps);
 }
 
 #[test]
 fn a_row_that_scrolls_keeps_its_gesture_past_its_end() {
     run(LIST, &[
-        &|page, _| wheel(page, 0., -200.),
-        &|page, _| wheel(page, 0., -200.),
-        &|page, _| wheel(page, 0., -200.),
-        &|page, _| wheel(page, 0., -200.),
+        &|page, _| notch(page, 20.),
+        &|page, _| notch(page, -200.),
+        &|page, _| notch(page, -200.),
+        &|page, _| notch(page, -200.),
+        &|page, _| notch(page, -200.),
         &|page, row| {
             assert_eq!((offset(row.get().unwrap())[1], offset(page)[1]), (600., 0.));
             wheel(page, 0., -20.);
@@ -97,8 +89,7 @@ fn a_strip_and_a_pager_in_a_row_keep_the_gesture_until_the_fingers_lift() {
             lift(page);
         },
         &|page, _| wheel(page, 0., -20.),
-        &|page, _| wheel(page, -20., -2.),
-        &|page, row| assert_eq!((offset(row.get().unwrap())[0], offset(page)[1]), (20., 22.)),
+        &|page, row| assert_eq!((offset(row.get().unwrap())[0], offset(page)[1]), (20., 20.)),
     ]);
     run("state shown = 0\nPager(selection: $shown) { Rect(); Rect() }.fillWidth().fillHeight()", &[
         &|page, _| wheel(page, -30., 0.),

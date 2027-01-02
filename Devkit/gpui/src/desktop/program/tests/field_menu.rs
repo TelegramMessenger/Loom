@@ -33,6 +33,26 @@ fn the_menu_key_and_a_right_click_open_the_edit_menu_and_keep_the_selection() {
     assert_eq!(shown, [(offered.clone(), Some(0..2)), (Vec::new(), Some(0..2)), (offered, Some(0..2))]);
 }
 
+#[test]
+fn a_right_click_above_natives_does_not_open_the_menu_of_the_field_under_it() {
+    for (cover, opens) in [("", true), (".aboveNatives()", false)] {
+        let source = format!(r##"state text = ""
+            ZStack {{ SearchField("Find", text: $text).frame(width: 200, height: 100); Rect().fill("#336699").frame(width: 200, height: 100).onTap {{ emit("button") }}{cover} }}"##);
+        let mut shown = None;
+        film(&source, [200., 100.], |index, page| {
+            if index == 0 {
+                let (button, position, modifiers) = (MouseButton::Right, at(100., 50.), Modifiers::default());
+                page.input(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: 1, first_mouse: false }));
+                page.input(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: 1 }));
+            } else {
+                shown = page.with(|page| (page.edit_menus().open().is_some(), page.focused_identity().is_some()));
+            }
+            index == 0
+        });
+        assert_eq!(shown, Some((opens, opens)), "{cover}");
+    }
+}
+
 fn menu_and_selection(page: &Page) -> (Vec<String>, Option<std::ops::Range<usize>>) {
     page.with(|page| {
         let rows = page.edit_menus().open().map(|menu| menu.rows.iter().filter(|row| row.enabled).map(|row| row.title.clone()).collect());

@@ -12,7 +12,6 @@ use loom_runtime::{
         keyboard::COMMAND,
         typing::{Found, InputTarget, Press, Rows, Typed},
     },
-    layout::tree::Kind,
     session::Input,
 };
 
@@ -418,28 +417,23 @@ fn a_press_moves_the_keys_from_field_to_field_and_each_hears_it_once() {
 }
 
 #[test]
-fn a_field_under_selectable_text_takes_the_press_and_a_cover_above_natives_keeps_the_menu_away() {
-    for (field, focuses) in [(r#"TextField("Name")"#, true), (r#"SearchField("Find")"#, true), (r#"SearchField("Find").disabled(true)"#, false)] {
+fn a_field_under_selectable_text_takes_the_press() {
+    for (field, focuses) in [(r#"SearchField("Find")"#, true), (r#"TextField("Name")"#, true), (r#"SearchField("Find").disabled(true)"#, false)] {
         let mut screen = Screen::open(
             &format!(r#"ZStack {{ Rect().frame(width: 200, height: 100).onTap {{ emit("behind") }}; {field}.id("field").frame(width: 200, height: 100); Text("Readable text").selectable() }}"#),
             surface(200., 100.),
         );
         for clicks in 1..=2 {
             screen.down_again(100., 50., clicks);
-            if !screen.page.declines_focus_at(at(100., 50.)).unwrap() {
+            if let Some((found, false)) = screen.page.search_press(at(100., 50.), 1.).unwrap() {
+                screen.typed(Typed::Find(InputTarget::Mounted(found), Found::Caret));
+            } else if !screen.page.declines_focus_at(at(100., 50.)).unwrap() {
                 screen.typed(Typed::Focus(None, Some(Press { point: at(100., 50.), clicks: clicks.into(), extends: false })));
             }
             screen.up(100., 50.);
         }
         assert_eq!(screen.page.focused_identity().is_some(), focuses, "{field}");
         assert_eq!(screen.take(), Vec::<String>::new(), "{field}");
-    }
-    for (cover, opens) in [("", true), (".aboveNatives()", false)] {
-        let source = format!(r##"state text = ""
-            ZStack {{ SearchField("Find", text: $text).frame(width: 200, height: 100); Rect().fill("#336699").frame(width: 200, height: 100).onTap {{ emit("button") }}{cover} }}"##);
-        let mut screen = Screen::open(&source, surface(200., 100.));
-        let found = screen.page.field_at(Kind::SearchField as u8, at(100., 50.)).unwrap();
-        assert_eq!(found.is_some(), opens, "{cover}");
     }
 }
 

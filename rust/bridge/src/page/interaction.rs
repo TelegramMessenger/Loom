@@ -8680,8 +8680,6 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         install_field_host();
         let id = open(r#"
             state name = "word"
-            state heard = ""
-            on key(name) { heard += name }
             ScrollView { VStack(spacing: 0) { TextField("Name", text: $name).id("name").frame(width: 100, height: 30); Rect().frame(width: 100, height: 600) } }.fillWidth().fillHeight()
         "#);
         type_field(id, Typed::Focus(Some(0), None));
@@ -8693,12 +8691,9 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
             send_to_field(id, &[Int(3), Double(160.), Double(120.), Int(0), Int(-40), Int(0), Int(0), Bool(false), Int(0), Bool(false)]);
         };
         let escape = || {
-            let answer = press_in_field(id, "escape", 0);
-            let is_focused = crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap();
-            eprintln!("PROBE escape {answer} {is_focused}");
-            is_focused
+            let is_taken = press_in_field(id, "escape", 0) & 1 != 0;
+            (is_taken, crate::with_page_snapshot(id, |s| s.layout.focused_field().is_some()).unwrap())
         };
-        let heard = || crate::with_page_snapshot(id, |s| s.session.values().text(s.session.state()[1]).unwrap().to_owned()).unwrap();
         let before = top();
         tell_menu(id, &[Int(30), Input::Null, Double(160.), Double(10.), Input::Null]);
         assert!(is_open(id));
@@ -8707,12 +8702,11 @@ up 210 10 | press(false,210,10) tap(210,10) | - | -";
         wheel();
         assert_eq!(top(), before);
         assert!(is_open(id));
-        assert!(escape());
+        assert_eq!(escape(), (true, true));
         assert!(!is_open(id));
-        assert_eq!(heard(), "");
-        assert!(!escape());
-        escape();
-        assert_eq!(heard(), "escape");
+        assert_eq!(escape(), (true, false));
+        let left = field_list_input(id, 0., 0., &[Input::List(&[Int(11), Input::Text("escape"), Input::Null, Int(0)])]).unwrap();
+        assert_eq!(left.len(), 1);
         wheel();
         assert!(top() < before);
         assert!(crate::free(id));
