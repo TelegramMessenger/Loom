@@ -1,4 +1,5 @@
 use super::*;
+use gpui::{ScrollDelta, ScrollEvent, TouchPhase};
 
 fn run(source: &str, size: [f32; 2], steps: &[&dyn Fn(&Page)]) -> Vec<String> {
     let mut next = 0;
@@ -119,4 +120,47 @@ fn a_screen_reader_hears_the_selected_row_of_the_menu_as_focused() {
             screen_access::set_active_for_test(false);
         },
     ]);
+}
+
+fn swipe(page: &Page, x: f32, y: f32, dx: f32, phase: TouchPhase) {
+    page.input(PlatformInput::Scroll(ScrollEvent { position: at(x, y), delta: ScrollDelta::Pixels(at(dx, 0.)), touch_phase: phase, ..Default::default() }));
+}
+
+const PAGES: &str = r#"
+    state page = 0
+    Pager(selection: $page) {
+        Rect().onHover { emit("first", hovering) }
+        Rect().onHover { emit("second", hovering) }
+    }.frame(width: 200, height: 200).onChange { emit("turned", newValue) }
+"#;
+
+#[test]
+fn a_touchpad_swipe_turns_a_pager_and_the_page_that_came_is_hovered_once() {
+    let mut steps: Vec<&dyn Fn(&Page)> = vec![
+        &|page| swipe(page, 100., 100., 0., TouchPhase::Started),
+        &|page| swipe(page, 100., 100., -60., TouchPhase::Moved),
+        &|page| swipe(page, 100., 100., -60., TouchPhase::Moved),
+        &|page| swipe(page, 100., 100., 0., TouchPhase::Ended),
+    ];
+    steps.extend([&(|page: &Page| page.wait(0.2)) as &dyn Fn(&Page); 8]);
+    let heard = run(PAGES, [200., 200.], &steps);
+    assert_eq!(heard, ["first true", "first false", "second true", "turned 1"]);
+}
+
+#[test]
+fn a_wheel_step_tells_the_view_that_left_the_resting_pointer_and_the_one_that_came() {
+    let source = r#"
+        ScrollView {
+            VStack(spacing: 0) {
+                Rect().fillWidth().frame(height: 40).onHover { emit("pad", hovering, x, y) }
+                Rect().frame(width: 200, height: 400)
+            }
+        }.frame(width: 200, height: 200)
+    "#;
+    let heard = run(source, [200., 200.], &[
+        &|page| mouse_at(page, 10., 20., false),
+        &|page| page.input(PlatformInput::Scroll(ScrollEvent { position: at(10., 20.), delta: ScrollDelta::Pixels(at(0., -60.)), ..Default::default() })),
+        &|_| (),
+    ]);
+    assert_eq!(heard, ["pad true 10.0 20.0", "pad false 10.0 80.0"]);
 }
