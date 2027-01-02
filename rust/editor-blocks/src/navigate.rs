@@ -134,7 +134,6 @@ impl Editor {
         let local = local.min(text.len());
         let start = (0..local).rfind(breaks).map_or(0, |at| at + 1);
         match (local..text.len()).find(breaks) {
-            Some(at) if text[at] == 13 => (start, at + 1, at + 1),
             Some(at) => (start, at, at + 1),
             None => (start, text.len(), text.len()),
         }

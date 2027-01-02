@@ -568,13 +568,25 @@ fn delete_to_word_does_not_change_the_other_table_cell() {
 
 #[test]
 fn delete_to_document_edge_preserves_the_line_separator() {
-    for separator in ["\n", "\r\n", "\u{2029}"] {
+    for separator in ["\n", "\r\n", "\u{2029}", "\r"] {
         let source = format!("e\u{301} one{separator}two");
         let mut editor = editor(vec![paragraph("p", &source)], 2, 2);
         editor.execute(Command::DeleteTo { movement: Movement::DocumentEnd, forward: true });
         let Kind::Paragraph(paragraph) = &editor.document().blocks[0].kind else { panic!("expected a paragraph") };
-        assert_eq!(paragraph.runs, run(&format!("{separator}two")));
-        assert_eq!(editor.selection(), (1, 1));
+        assert_eq!(paragraph.runs, run(&format!("{separator}two")), "{separator:?}");
+        assert_eq!(editor.selection(), (1, 1), "{separator:?}");
+    }
+}
+
+#[test]
+fn paragraph_forward_stops_after_a_carriage_return() {
+    for separator in ["\n", "\r\n", "\u{2029}", "\r"] {
+        let source = format!("one{separator}two");
+        let next = 1 + 3 + separator.encode_utf16().count();
+        let end = 1 + source.encode_utf16().count();
+        let mut editor = editor(vec![paragraph("p", &source), paragraph("q", "last")], 1, 1);
+        assert_eq!(move_by(&mut editor, Movement::ParagraphForward), next, "{separator:?}");
+        assert_eq!(move_by(&mut editor, Movement::ParagraphForward), end + 2, "{separator:?}");
     }
 }
 
