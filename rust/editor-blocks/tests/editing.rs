@@ -382,6 +382,89 @@ fn a_word_is_deleted_no_further_than_the_line() {
 }
 
 #[test]
+fn delete_to_word_from_inside_a_combining_letter_removes_the_whole_letter() {
+    let source = "one e\u{301} two";
+    for (movement, forward) in [(Movement::WordLeft, false), (Movement::WordRight, true)] {
+        let mut editor = editor(vec![paragraph("p", source)], 6, 6);
+        editor.execute(Command::DeleteTo { movement, forward });
+        assert_state(&editor, "'one  two'", 5);
+        editor.execute(Command::Undo);
+        assert_state(&editor, "'one e\u{301} two'", 6);
+        editor.execute(Command::Redo);
+        assert_state(&editor, "'one  two'", 5);
+    }
+}
+
+#[test]
+fn delete_to_word_keeps_multi_scalar_symbols_whole_in_both_directions() {
+    for symbol in ["👍", "👨\u{200d}👩\u{200d}👧", "🇺🇳"] {
+        let source = format!("a{symbol}b");
+        let end = 2 + symbol.encode_utf16().count();
+        for caret in 3..end {
+            let mut backward = editor(vec![paragraph("p", &source)], caret, caret);
+            backward.execute(Command::DeleteTo { movement: Movement::WordLeft, forward: false });
+            assert_state(&backward, "'b'", 1);
+
+            let mut forward = editor(vec![paragraph("p", &source)], caret, caret);
+            forward.execute(Command::DeleteTo { movement: Movement::WordRight, forward: true });
+            assert_state(&forward, "'a'", 2);
+        }
+    }
+}
+
+#[test]
+fn delete_to_word_across_style_runs_preserves_the_surrounding_runs() {
+    let runs = vec![
+        Run { text: "a ".into(), number: 0 },
+        Run { text: "e".into(), number: 1 },
+        Run { text: "\u{301}".into(), number: 2 },
+        Run { text: " b".into(), number: 3 },
+    ];
+    for (movement, forward) in [(Movement::WordLeft, false), (Movement::WordRight, true)] {
+        let paragraph = block("p", Kind::Paragraph(Paragraph { runs: runs.clone(), ..Paragraph::default() }));
+        let mut editor = editor(vec![paragraph], 4, 4);
+        editor.execute(Command::DeleteTo { movement, forward });
+        assert_state(&editor, "'a  b'", 3);
+        let Kind::Paragraph(paragraph) = &editor.document().blocks[0].kind else { panic!("expected a paragraph") };
+        assert_eq!(paragraph.runs, vec![runs[0].clone(), runs[3].clone()]);
+    }
+}
+
+#[test]
+fn delete_to_word_keeps_a_cluster_at_an_already_valid_caret_boundary() {
+    let mut backward = editor(vec![paragraph("p", "one e\u{301}")], 5, 5);
+    backward.execute(Command::DeleteTo { movement: Movement::WordLeft, forward: false });
+    assert_state(&backward, "'e\u{301}'", 1);
+
+    let mut forward = editor(vec![paragraph("p", "e\u{301} two")], 3, 3);
+    forward.execute(Command::DeleteTo { movement: Movement::WordRight, forward: true });
+    assert_state(&forward, "'e\u{301}'", 3);
+}
+
+#[test]
+fn delete_to_word_does_not_change_the_other_table_cell() {
+    let mut left = editor(vec![table(["e\u{301} left", "right"])], 5, 5);
+    left.execute(Command::DeleteTo { movement: Movement::WordLeft, forward: false });
+    assert_state(&left, "table(' left'|'right')", 4);
+
+    let mut right = editor(vec![table(["left", "right e\u{301}"])], 19, 19);
+    right.execute(Command::DeleteTo { movement: Movement::WordRight, forward: true });
+    assert_state(&right, "table('left'|'right ')", 18);
+}
+
+#[test]
+fn delete_to_document_edge_preserves_the_line_separator() {
+    for separator in ["\n", "\r\n", "\u{2029}"] {
+        let source = format!("e\u{301} one{separator}two");
+        let mut editor = editor(vec![paragraph("p", &source)], 2, 2);
+        editor.execute(Command::DeleteTo { movement: Movement::DocumentEnd, forward: true });
+        let Kind::Paragraph(paragraph) = &editor.document().blocks[0].kind else { panic!("expected a paragraph") };
+        assert_eq!(paragraph.runs, run(&format!("{separator}two")));
+        assert_eq!(editor.selection(), (1, 1));
+    }
+}
+
+#[test]
 fn a_cancelled_composition_leaves_the_document_as_it_was() {
     let mut editor = editor(vec![paragraph("p", "ab")], 2, 2);
     editor.execute(Command::Mark { text: "に".into(), selected: (1, 0) });
