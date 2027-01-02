@@ -4628,6 +4628,7 @@ pub(crate) mod tests {
         let id = test_page(r#"state query = "cat"
             state locked = false
             VStack { SearchField("Search", text: $query).frame(width: 300, height: 30).disabled(locked) }"#);
+        hosted_input(id, &surface, 0., 0., &[List(&[Int(10)])]).unwrap();
         down(id, 282);
         for locked in [true, false] {
             requested(id, &[Text("send"), Int(2), List(&[Int(0), Int(1), Bool(locked)])]);
@@ -4642,6 +4643,7 @@ pub(crate) mod tests {
 
         let id = test_page(r#"state query = "cat"
             VStack { SearchField("Search", text: $query, chrome: false).padding(trailing: 50).frame(width: 300, height: 30) }"#);
+        hosted_input(id, &surface, 0., 0., &[List(&[Int(10)])]).unwrap();
         down(id, 260);
         up(id, 260);
         assert_eq!(slot(id, 0), "");
