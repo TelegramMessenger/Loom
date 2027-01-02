@@ -630,6 +630,9 @@ impl Page {
                 Pointer::Press => (1, 0),
                 Pointer::Release => (2, 0),
                 Pointer::RightPress => {
+                    if !is_own && loom_bridge::selected_text(self.0.id).is_some() {
+                        self.end_typing();
+                    }
                     if let Some(at) = at {
                         is_used |= if is_own { page.press_menu(at, modifiers) } else { page.right_press(at, clicks, modifiers) };
                     }

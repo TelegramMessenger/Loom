@@ -232,3 +232,25 @@ fn a_finger_that_held_a_dragged_view_and_moved_holds_and_then_drags() {
     ]);
     assert_eq!(heard, ["hold", "drag 40 false", "drag 40 true"]);
 }
+
+#[test]
+fn a_right_press_on_a_page_inside_clears_the_selection_of_the_page_below() {
+    let source = r#"VStack(spacing: 0) { Text("Hello").selectable().frame(width: 200, height: 40); Media("one").frame(width: 200, height: 150) }.frame(width: 200, height: 190)"#;
+    let child = r#"Rect().fillWidth().fillHeight().onMenu { emit("menu") }"#;
+    let drag_over = |page: &Page| {
+        hold(page, 2., 20.);
+        mouse_at(page, 100., 20., true);
+        mouse_at(page, 198., 20., true);
+        let_go(page, 198., 20.);
+    };
+    let heard = Heard::default();
+    let told = heard.clone();
+    run(source, [200., 190.], &[
+        &|page| _ = put_inside(page, "one", child, &told, "child"),
+        &drag_over,
+        &|page| assert!(loom_bridge::selected_text(page.0.id).is_some(), "nothing was selected"),
+        &|page| right_click(page, 100., 100.),
+        &|page| assert_eq!(loom_bridge::selected_text(page.0.id), None),
+    ]);
+    assert_eq!(heard.take(), ["child menu"]);
+}
