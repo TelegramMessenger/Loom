@@ -1777,3 +1777,26 @@ fn a_hold_that_left_the_press_point_does_not_lift() {
         assert_eq!(hole(&stage), lifted, "{name}");
     }
 }
+
+#[test]
+fn a_row_scrolled_from_under_a_held_pointer_does_not_lift() {
+    for (name, right_to_left, scrolls, lifted) in [
+        ("still", false, &[][..], Some(0)),
+        ("two rows on", false, &[-80.][..], None),
+        ("to the end", false, &[-2000.][..], None),
+        ("on and back", false, &[-80., 80.][..], Some(0)),
+        ("right to left", true, &[80.][..], None),
+        ("right to left, on and back", true, &[80., -80.][..], Some(0)),
+    ] {
+        let (mut stage, start) = strip(right_to_left);
+        for (step, by) in scrolls.iter().enumerate() {
+            let before = stage.offset("strip");
+            stage.draw(0.05 * (step + 1) as f64, &[]);
+            stage.wheel([start, 20.], *by, 0.);
+            stage.draw(0.05 * (step + 1) as f64 + 0.01, &[]);
+            assert_ne!(stage.offset("strip"), before, "{name}");
+        }
+        stage.draw(0.6, &[]);
+        assert_eq!(hole(&stage), lifted, "{name}");
+    }
+}
