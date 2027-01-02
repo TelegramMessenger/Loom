@@ -126,6 +126,7 @@ pub(super) struct Hands {
     pub(super) keyed: Cell<Option<[f64; 2]>>,
     pub(super) is_pressed: Cell<bool>,
     pub(super) is_uncovered: Cell<bool>,
+    took_press: Cell<bool>,
     pub(super) turns: Cell<bool>,
     sweeps: Cell<bool>,
     begins: Cell<bool>,
@@ -1152,7 +1153,11 @@ extern "C" fn mouse(kind: u32, x: f32, y: f32, button: u32, clicks: u32, modifie
         let is_bare = super::super::wm::is_bare(id);
         let on_ground = told == 1 && button == 0 && (is_bare || super::super::place::covers_title_bar(id)) && page.is_background(at);
         let drags = on_ground && is_bare;
-        if page.host_takes_pointer(told, at, button, clicks, modifiers) {
+        let is_taken = page.host_takes_pointer(told, at, button, clicks, modifiers);
+        if told == 1 && button == 2 {
+            page.0.hands.took_press.set(is_taken || page.has_popup() || page.shows_menu());
+        }
+        if is_taken {
             return;
         }
         page.pointer(told, at, button, clicks, modifiers);
@@ -1192,6 +1197,13 @@ extern "C" fn glide(x: f32, y: f32, dx: f32, dy: f32) -> bool {
 
 extern "C" fn lift(x: f64, y: f64, _: window::LoomScrollState) -> bool {
     touched().is_some_and(|page| page.end_scroll([x, y]))
+}
+
+extern "C" fn scrolls_for_press(x: f32, y: f32) -> bool {
+    touched().is_some_and(|page| {
+        let is_held_off = page.is_looking() || page.0.hands.took_press.get() || page.has_popup() || page.shows_menu();
+        !is_held_off && page.scrolls([x.into(), y.into()], false)
+    })
 }
 
 extern "C" fn reset_scroll(is_started: bool, is_finger: bool, _: window::LoomScrollState) {
@@ -1266,6 +1278,7 @@ pub(super) fn hooks() -> window::Input {
     window::loom_host_on_glide(glide);
     window::loom_host_on_lift(lift);
     window::loom_host_on_scroll_reset(reset_scroll);
+    super::super::wheel_press::loom_host_on_wheel_press(scrolls_for_press);
     super::gestures::listen();
     super::drops::listen();
     super::access::listen();
