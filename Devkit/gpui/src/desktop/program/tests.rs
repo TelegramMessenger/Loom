@@ -1183,6 +1183,7 @@ fn a_page_gives_its_pointer_to_the_inner_page_under_it() {
     assert_eq!(picture.get_pixel(50, 60).0, [0, 255, 0, 255]);
 }
 
+mod gestures;
 mod hosted_page;
 
 const TYPES: &str = r#"
@@ -1340,6 +1341,14 @@ fn read_aloud(page: &Page) -> Vec<Row> {
     let rows = screen_access::told_for_test();
     screen_access::set_active_for_test(false);
     rows.into_iter().map(|(id, part, frame, flags, texts)| Row { id, part, frame, flags, texts }).collect()
+}
+
+pub(in crate::desktop) fn spoken_in_window() -> Vec<(u64, u32, String)> {
+    read_aloud(&running().unwrap()).into_iter().map(|Row { id, part, texts: [label, ..], .. }| (id, part, label)).collect()
+}
+
+pub(in crate::desktop) fn act_in_window(id: u64, part: u32, action: u32, text: &str) {
+    running().unwrap().perform(id, part, action, f64::NAN, text);
 }
 
 fn labels(rows: &[Row]) -> Vec<&str> {
