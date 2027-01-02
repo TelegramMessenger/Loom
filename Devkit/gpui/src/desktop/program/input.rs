@@ -777,7 +777,7 @@ impl Page {
                 self.publish();
                 self.offer_selection(hands.before_press.take(), clicks > 1 || is_shifted);
             }
-            (1, 2) if cfg!(target_os = "linux") => self.paste_selection_at(at),
+            (1, 2) if cfg!(target_os = "linux") => self.paste_selection_at(at, self),
             (3, _) => self.leave(None),
             (4, _) => {
                 if let Some(at) = hands.pointer.get().filter(|_| self.is_right_dragged()) {

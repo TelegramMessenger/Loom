@@ -3,8 +3,8 @@ use gpui::{ScrollDelta, ScrollEvent};
 
 #[test]
 fn a_click_on_the_padding_of_a_search_field_takes_the_keys_there() {
-    let bare = r#"SearchField("Search", text: $query, chrome: false).padding(10).frame(width: 200, height: 50)"#;
-    let around = r#"VStack(spacing: 0) { SearchField("Search", text: $query).frame(width: 160, height: 30) }.padding(10)"#;
+    let bare = r#"SearchField("Search", text: $query, chrome: false).padding(10).frame(width: 200, height: 50).onChange { emit("query", newValue) }"#;
+    let around = r#"VStack(spacing: 0) { SearchField("Search", text: $query).frame(width: 160, height: 30).onChange { emit("query", newValue) } }.padding(10)"#;
     for (search, points) in [(bare, [[5., 65.], [195., 65.], [100., 43.]]), (around, [[25., 45.], [100., 45.], [100., 85.]])] {
         let source = format!(
             r#"
@@ -12,7 +12,7 @@ fn a_click_on_the_padding_of_a_search_field_takes_the_keys_there() {
             state name = ""
             VStack(spacing: 0) {{
                 TextField("Name", text: $name).id("name").frame(width: 200, height: 40).onChange {{ emit("name", newValue) }}
-                {search}.onChange {{ emit("query", newValue) }}
+                {search}
             }}
         "#
         );
