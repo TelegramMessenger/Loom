@@ -1742,3 +1742,38 @@ fn a_widened_neighbor_keeps_its_place_through_return_cancel_and_removal() {
     stage.draw(1.5, &[]);
     assert_eq!(stage.release([103., 20.]), Vec::<String>::new());
 }
+
+fn strip(right_to_left: bool) -> (Stage, f64) {
+    let mut stage = Stage::open(r#"ScrollView(.horizontal) { HStack(spacing: 0) {
+        for n in range(20) key n { Image("p\(n)").frame(width: 40, height: 40).onTap { emit("tap", n) } }.onMove(hold: true) { emit("move", from, to) }
+    } }.frame(width: 200, height: 40).id("strip")"#);
+    stage.size = [200., 40.];
+    stage.right_to_left = right_to_left;
+    stage.draw(0., &[]);
+    let start = stage.pictures()["p0"].x + 20.;
+    stage.press([start, 20.]);
+    (stage, start)
+}
+
+fn hole(stage: &Stage) -> Option<usize> {
+    stage.page(|live| live.page.lifted_row_hole())
+}
+
+#[test]
+fn a_hold_that_left_the_press_point_does_not_lift() {
+    for (name, moves, lifted) in [
+        ("still", &[][..], Some(0)),
+        ("at the tolerance", &[2.][..], Some(0)),
+        ("past the tolerance and back", &[2.5, 0.][..], None),
+        ("out and back", &[65., 0.][..], None),
+        ("out and back twice", &[65., 0., -65., 0.][..], None),
+    ] {
+        let (mut stage, start) = strip(false);
+        for (step, by) in moves.iter().enumerate() {
+            stage.draw(0.02 * (step + 1) as f64, &[]);
+            stage.touch(6, [start + by, 20.], &[Int(4)]);
+        }
+        stage.draw(0.6, &[]);
+        assert_eq!(hole(&stage), lifted, "{name}");
+    }
+}
