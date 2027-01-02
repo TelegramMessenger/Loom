@@ -719,6 +719,17 @@ fn a_middle_click_needs_a_field_that_takes_text() {
     }
 }
 
+fn themed(source: &str, size: [f32; 2], selection: Option<[f32; 4]>, step: impl FnMut(u32, &Page) -> bool) -> image::RgbaImage {
+    let _guard = exclusive();
+    let libraries = Libraries::standard();
+    let options = Options { trust: loom_compiler::Trust::App, prelude: None, libraries: &libraries, resolver: None, source_id: None, lints: false, pixels: false };
+    let bytes = loom_compiler::compile(source, &options).unwrap().document.encoded().unwrap();
+    let environment = Environment::new(&[], &[]).unwrap().with_palette(selection.map(|ink| ("selection", ink))).unwrap();
+    let pictures: PictureSource = Rc::new(|_| None);
+    let document = Document { bytes: &bytes, trust: Trust::App, is_dark: false, is_right_to_left: false, is_fixture: false, background: None, glass: None, state: &[], functions: &[], environment, pictures, models: Vec::new(), sounds: None, fonts: None, menu: None, checks_words: false };
+    picture(document, size, 1., Told(Heard::default()), step).unwrap()
+}
+
 #[test]
 fn selected_page_text_takes_the_selection_colour_of_the_theme_and_grey_in_a_window_without_the_keys() {
     let leave = |is_left| {
@@ -726,9 +737,9 @@ fn selected_page_text_takes_the_selection_colour_of_the_theme_and_grey_in_a_wind
         window::loom_host_redraw();
     };
     let brave = spot(WORDS, [300., 120.], 20., "brave");
-    for [is_left, is_dark] in [[false, false], [true, false], [false, true], [true, true]] {
+    for [is_left, is_dark, is_themed] in [[false, false, false], [true, false, false], [false, true, false], [true, true, false], [false, false, true], [true, false, true]] {
         let mut wanted = [0u8; 3];
-        let (_, picture) = film(WORDS, [300., 120.], |index, page| {
+        let picture = themed(WORDS, [300., 120.], is_themed.then_some([1., 0., 1., 0.5]), |index, page| {
             match index {
                 0 => page.follow_system(System { is_dark, ..System::default() }),
                 1 => left(page, brave, 2),
@@ -750,6 +761,6 @@ fn selected_page_text_takes_the_selection_colour_of_the_theme_and_grey_in_a_wind
         set_test_left(false);
         let is_wanted = |pixel: &&image::Rgba<u8>| pixel.0.iter().zip(wanted).all(|(&part, wanted)| part.abs_diff(wanted) <= 3);
         let filled = picture.pixels().filter(is_wanted).count();
-        assert!(filled > 300, "{filled} pixels of {wanted:?}, left: {is_left}, dark: {is_dark}");
+        assert!(filled > 300, "{filled} pixels of {wanted:?}, left: {is_left}, dark: {is_dark}, themed: {is_themed}");
     }
 }
